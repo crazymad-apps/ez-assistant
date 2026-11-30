@@ -1,3 +1,4 @@
+import { Checkbox } from "../../../components/Checkbox";
 import { observer } from "mobx-react-lite";
 import { useEffect, useMemo, useState } from "react";
 import type {
@@ -5,7 +6,6 @@ import type {
   PermissionCommandMatch,
   PermissionDocumentSnapshot,
   PermissionFileOperationDefinition,
-  PermissionGrantSnapshot,
   PermissionPathMatch,
   PermissionProcessModeDefinition,
   PermissionRuleDefinition,
@@ -24,22 +24,13 @@ import { SessionActionDialog } from "../../sessions/SessionActionDialog";
 import styles from "./index.module.scss";
 
 type MatcherType = "general" | "file" | "shell" | "mcp";
-type RulePicker = "effect" | "matcher_type" | "file_operation" | "path_match" | "command_match" | "process_mode" | "mcp_scope" | "ttl";
+type RulePicker = "effect" | "matcher_type" | "file_operation" | "path_match" | "command_match" | "process_mode" | "mcp_scope";
 type McpScope = "tool" | "server" | "all";
-type GrantTtlChoice = "600" | "3600" | "86400" | "604800" | "never";
 const MCP_SCOPE_OPTIONS: readonly SelectionOption<McpScope>[] = [
   { value: "tool", label: "指定服务的单个工具" },
   { value: "server", label: "指定服务的全部工具" },
   { value: "all", label: "全部 MCP 工具" },
 ];
-const GRANT_TTL_OPTIONS: readonly SelectionOption<GrantTtlChoice>[] = [
-  { value: "600", label: "10 分钟" },
-  { value: "3600", label: "1 小时" },
-  { value: "86400", label: "24 小时" },
-  { value: "604800", label: "7 天" },
-  { value: "never", label: "永不过期" },
-];
-
 const EFFECT_OPTIONS: readonly SelectionOption<PermissionRuleEffect>[] = [
   { value: "allow", label: "允许" },
   { value: "ask", label: "询问" },
@@ -94,13 +85,6 @@ type RuleForm = MatcherForm & {
   variants: AgentVariant[];
 };
 
-type GrantForm = MatcherForm & {
-  variants: AgentVariant[];
-  max_uses_text: string;
-  ttl: GrantTtlChoice;
-  note: string;
-};
-
 type Props = Readonly<{ onDirtyChange: (dirty: boolean) => void }>;
 
 export const PermissionSettingsPage = observer(function PermissionSettingsPage(props: Props) {
@@ -108,7 +92,6 @@ export const PermissionSettingsPage = observer(function PermissionSettingsPage(p
   const { onDirtyChange } = props;
   const [selected_key, setSelectedKey] = useState("session");
   const [editing, setEditing] = useState<RuleForm | null>(null);
-  const [grant_editing, setGrantEditing] = useState<GrantForm | null>(null);
   const [pending_scope_key, setPendingScopeKey] = useState<string | null>(null);
   const [deleting_rule, setDeletingRule] = useState<PermissionRuleDefinition | null>(null);
   const documents = settings.permission_documents;
@@ -125,9 +108,9 @@ export const PermissionSettingsPage = observer(function PermissionSettingsPage(p
   }, [documents, selected, selected_key]);
 
   useEffect(() => {
-    onDirtyChange(editing !== null || grant_editing !== null);
+    onDirtyChange(editing !== null);
     return () => onDirtyChange(false);
-  }, [editing, grant_editing, onDirtyChange]);
+  }, [editing, onDirtyChange]);
 
   async function saveRule() {
     if (!selected || !editing) return;
@@ -147,33 +130,6 @@ export const PermissionSettingsPage = observer(function PermissionSettingsPage(p
     if (saved) setEditing(null);
   }
 
-  async function saveGrant() {
-    if (!grant_editing) return;
-    if (grant_editing.variants.length === 0) {
-      settings.showError("请至少选择一种适用模式。");
-      return;
-    }
-    const matcher = buildMatcher(grant_editing);
-    if (!matcher) {
-      settings.showError("请完整填写预授权的工具匹配条件。");
-      return;
-    }
-    const max_uses = Number(grant_editing.max_uses_text);
-    if (!Number.isInteger(max_uses) || max_uses < 1 || max_uses > 100) {
-      settings.showError("可用次数必须为 1 到 100 之间的整数。");
-      return;
-    }
-    const ttl_seconds = grant_editing.ttl === "never" ? undefined : Number(grant_editing.ttl);
-    const saved = await settings.createPermissionGrant({
-      variants: grant_editing.variants,
-      matcher,
-      max_uses,
-      ttl_seconds,
-      note: grant_editing.note.trim(),
-    });
-    if (saved) setGrantEditing(null);
-  }
-
   async function confirmDeleteRule() {
     if (!selected || !deleting_rule) return;
     const deleted = await settings.replacePermissionDocument(
@@ -188,7 +144,7 @@ export const PermissionSettingsPage = observer(function PermissionSettingsPage(p
   }
 
   function selectScope(scope_key: string) {
-    if (editing || grant_editing) {
+    if (editing) {
       setPendingScopeKey(scope_key);
       return;
     }
@@ -198,7 +154,6 @@ export const PermissionSettingsPage = observer(function PermissionSettingsPage(p
   function confirmScopeChange() {
     if (!pending_scope_key) return;
     setEditing(null);
-    setGrantEditing(null);
     setSelectedKey(pending_scope_key);
     setPendingScopeKey(null);
   }
@@ -222,7 +177,7 @@ export const PermissionSettingsPage = observer(function PermissionSettingsPage(p
           </div>
           <button
             disabled={settings.pending_action === "permission:reload"}
-            onClick={() => void settings.reloadPermissions(selected?.scope.type)}
+            onClick={() => void settings.reloadPermissions()}
             type="button"
           >
             <Icon name="refresh" size={14} />重新加载
@@ -244,7 +199,6 @@ export const PermissionSettingsPage = observer(function PermissionSettingsPage(p
             </div>
             {selected.editable && !editing && (
               <button
-                disabled={grant_editing !== null}
                 onClick={() => setEditing(emptyRuleForm())}
                 type="button"
               >
@@ -296,7 +250,6 @@ export const PermissionSettingsPage = observer(function PermissionSettingsPage(p
                     <div className={styles.permission_rule_actions}>
                       <button
                         aria-label="编辑规则"
-                        disabled={grant_editing !== null}
                         onClick={() => setEditing(formFromRule(rule))}
                         type="button"
                       >
@@ -304,7 +257,6 @@ export const PermissionSettingsPage = observer(function PermissionSettingsPage(p
                       </button>
                       <button
                         aria-label="删除规则"
-                        disabled={grant_editing !== null}
                         onClick={() => setDeletingRule(rule)}
                         type="button"
                       >
@@ -320,62 +272,6 @@ export const PermissionSettingsPage = observer(function PermissionSettingsPage(p
             </div>
           )}
 
-          {selected.scope.type === "controller" && (
-            <section className={styles.permission_grants_section}>
-              <div className={styles.permission_summary}>
-                <div>
-                  <strong>后台一次性预授权</strong>
-                  <span>{settings.permission_grants.length} 条生效中</span>
-                </div>
-                {!grant_editing && (
-                  <button
-                    disabled={editing !== null}
-                    onClick={() => setGrantEditing(emptyGrantForm())}
-                    type="button"
-                  >
-                    <Icon name="plus" size={14} />新增预授权
-                  </button>
-                )}
-              </div>
-
-              {grant_editing ? (
-                <GrantEditor
-                  form={grant_editing}
-                  onCancel={() => setGrantEditing(null)}
-                  onChange={setGrantEditing}
-                  onSave={() => void saveGrant()}
-                  pending={settings.pending_action === "permission_grant:create"}
-                />
-              ) : (
-                <div className={styles.permission_rule_list}>
-                  {settings.permission_grants.map((grant) => (
-                    <article className={styles.permission_grant_row} key={grant.grant_id}>
-                      <span className={styles.permission_grant_badge}>
-                        剩余 {grant.remaining_uses} / {grant.max_uses} 次
-                      </span>
-                      <div>
-                        <strong>{matcherTitle(grant.matcher)}</strong>
-                        <small>{grantDescription(grant)}</small>
-                      </div>
-                      <div className={styles.permission_rule_actions}>
-                        <button
-                          aria-label="撤销预授权"
-                          disabled={settings.pending_action === "permission_grant:revoke"}
-                          onClick={() => void settings.revokePermissionGrant(grant.grant_id)}
-                          type="button"
-                        >
-                          <Icon name="trash" size={14} />
-                        </button>
-                      </div>
-                    </article>
-                  ))}
-                  {settings.permission_grants.length === 0 && (
-                    <p className={styles.permission_empty}>当前没有生效中的一次性预授权。</p>
-                  )}
-                </div>
-              )}
-            </section>
-          )}
         </>
       )}
       <PresenceBoundary present={pending_scope_key !== null}>
@@ -461,78 +357,6 @@ function RuleEditor(props: Readonly<{
       <div className={styles.permission_editor_actions}>
         <button onClick={props.onCancel} type="button">取消</button>
         <button className={styles.primary_button} disabled={props.pending} onClick={props.onSave} type="button">保存规则</button>
-      </div>
-    </div>
-  );
-}
-
-function GrantEditor(props: Readonly<{
-  form: GrantForm;
-  onCancel: () => void;
-  onChange: (form: GrantForm) => void;
-  onSave: () => void;
-  pending: boolean;
-}>) {
-  const [open_picker, setOpenPicker] = useState<RulePicker | null>(null);
-
-  const update = <Key extends keyof GrantForm>(key: Key, value: GrantForm[Key]) => {
-    props.onChange({ ...props.form, [key]: value });
-  };
-
-  const toggleVariant = (variant: AgentVariant) => {
-    update("variants", props.form.variants.includes(variant)
-      ? props.form.variants.filter((candidate) => candidate !== variant)
-      : [...props.form.variants, variant]);
-  };
-
-  return (
-    <div className={styles.permission_editor}>
-      <div className={styles.permission_editor_header}>
-        <strong>新增预授权</strong>
-        <span>预授权仅对助理会话生效，按创建时间先进先出消耗次数，显式拒绝规则始终优先。</span>
-      </div>
-      <div className={styles.permission_form}>
-        <PermissionSelect
-          aria_label="选择有效期"
-          label="有效期"
-          on_open_change={(open) => setOpenPicker(open ? "ttl" : null)}
-          on_select={(value) => update("ttl", value)}
-          open={open_picker === "ttl"}
-          options={GRANT_TTL_OPTIONS}
-          selected={props.form.ttl}
-        />
-        <label>
-          可用次数
-          <input
-            aria-label="可用次数"
-            max={100}
-            min={1}
-            onChange={(event) => update("max_uses_text", event.currentTarget.value)}
-            type="number"
-            value={props.form.max_uses_text}
-          />
-        </label>
-        <MatcherFields
-          form={props.form}
-          on_change={(patch) => props.onChange({ ...props.form, ...patch })}
-          on_picker_change={setOpenPicker}
-          open_picker={open_picker}
-        />
-        <label className={styles.full_field}>
-          备注
-          <input
-            aria-label="预授权备注"
-            maxLength={256}
-            onChange={(event) => update("note", event.currentTarget.value)}
-            placeholder="例如：允许语音触发一次重启或读取日志"
-            value={props.form.note}
-          />
-        </label>
-        <VariantFieldset on_toggle={toggleVariant} variants={props.form.variants} />
-      </div>
-      <div className={styles.permission_editor_actions}>
-        <button onClick={props.onCancel} type="button">取消</button>
-        <button className={styles.primary_button} disabled={props.pending} onClick={props.onSave} type="button">保存预授权</button>
       </div>
     </div>
   );
@@ -678,8 +502,8 @@ function VariantFieldset(props: Readonly<{
   return (
     <fieldset className={styles.permission_variants}>
       <legend>适用模式</legend>
-      <label><input checked={props.variants.includes("build")} onChange={() => props.on_toggle("build")} type="checkbox" />构建</label>
-      <label><input checked={props.variants.includes("plan")} onChange={() => props.on_toggle("plan")} type="checkbox" />规划</label>
+      <label><Checkbox checked={props.variants.includes("build")} onChange={() => props.on_toggle("build")} />构建</label>
+      <label><Checkbox checked={props.variants.includes("plan")} onChange={() => props.on_toggle("plan")} />规划</label>
     </fieldset>
   );
 }
@@ -733,16 +557,6 @@ function emptyRuleForm(): RuleForm {
     effect: "allow",
     variants: ["build"],
     ...emptyMatcherForm(),
-  };
-}
-
-function emptyGrantForm(): GrantForm {
-  return {
-    ...emptyMatcherForm(),
-    variants: ["build"],
-    max_uses_text: "1",
-    ttl: "3600",
-    note: "",
   };
 }
 
@@ -851,23 +665,3 @@ function matcherDescription(matcher: PermissionRuleMatcher): string {
   return `${matcher.payload.command_match === "prefix" ? "前缀" : "完整"} · ${matcher.payload.working_directory}`;
 }
 
-function formatGrantExpiry(timestamp_ms: number): string {
-  return new Intl.DateTimeFormat("zh-CN", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(new Date(timestamp_ms));
-}
-
-function grantDescription(grant: PermissionGrantSnapshot): string {
-  const parts = [
-    matcherDescription(grant.matcher),
-    grant.variants.map(variantLabel).join(" / "),
-    grant.expires_at_ms != null ? `有效期至 ${formatGrantExpiry(grant.expires_at_ms)}` : "永不过期",
-  ];
-  if (grant.note) parts.push(grant.note);
-  return parts.join(" · ");
-}

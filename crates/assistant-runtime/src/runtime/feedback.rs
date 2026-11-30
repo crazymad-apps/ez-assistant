@@ -31,7 +31,7 @@ impl AssistantRuntime {
         let _mutation = session.mutation().await;
         session.ensure_active()?;
         session.ensure_healthy()?;
-        let mut feedback = session
+        let feedback = session
             .lock_state()?
             .feedback
             .get(&request.request_id)
@@ -101,8 +101,19 @@ impl AssistantRuntime {
         if active.as_ref().is_none_or(|token| token.is_cancelled()) {
             return Err(invalid("等待已经结束，不能提交迟到回复"));
         }
+        self.commit_wait_answer(&session, feedback, request.answers)
+            .await
+    }
+
+    /// 调用方持有提问所属会话的 mutation gate，成功持久化后才唤醒原工具。
+    pub(super) async fn commit_wait_answer(
+        &self,
+        session: &crate::session::SessionController,
+        mut feedback: FeedbackRequestSnapshot,
+        answers: Vec<assistant_protocol::FeedbackAnswer>,
+    ) -> RuntimeResult<FeedbackRequestSnapshot> {
         feedback.status = FeedbackStatus::Answered;
-        feedback.answers = Some(request.answers);
+        feedback.answers = Some(answers);
         self.store
             .mutate_feedback(FeedbackMutation {
                 request: feedback.clone(),

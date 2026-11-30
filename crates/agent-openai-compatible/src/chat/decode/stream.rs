@@ -164,6 +164,16 @@ impl ChunkAssembler {
         Ok(events)
     }
 
+    /// Minimal gateways may terminate a text-only turn with an explicit [DONE].
+    pub(crate) fn finish_compatible_text(&mut self) {
+        if self.adapter.compatible_stream
+            && self.tool_calls.is_empty()
+            && self.finish_reason.is_none()
+        {
+            self.finish_reason = Some(FinishReason::Stop);
+        }
+    }
+
     /// 结束流并产出唯一的 `TurnFinished`。
     ///
     /// 严格语义：没见过任何 chunk、或流在没有 finish_reason 的情况下结束，都属于
@@ -433,22 +443,35 @@ impl ChunkAssembler {
         let arguments = if state.args.is_empty() {
             Value::Object(serde_json::Map::new())
         } else {
-            serde_json::from_str(&state.args).map_err(|error| {
-                ModelError::ToolArguments(format!(
-                    "tool call at index {index} has malformed arguments JSON: {error}"
-                ))
-            })?
+            match serde_json::from_str(&state.args) {
+                Ok(value) => value,
+                Err(_) if self.adapter.compatible_stream => Value::Null,
+                Err(error) => {
+                    return Err(ModelError::ToolArguments(format!(
+                        "tool call at index {index} has malformed arguments JSON: {error}"
+                    )));
+                }
+            }
         };
         state.completed = true;
         events.push(ModelEvent::ToolCallFinished {
             id: call_id.clone(),
             arguments: arguments.clone(),
         });
+        // Keep original spelling (including malformed JSON) for replay to the same Chat route.
+        // The executable value for invalid input is null, which fails object schema validation.
         self.parts.push(AssistantPart::ToolCall(ToolCall {
             id: call_id,
             name: tool_name,
             arguments,
         }));
+        if self.adapter.compatible_stream {
+            super::super::retain_chat_arguments(
+                &mut self.parts,
+                &self.adapter.provider,
+                &state.args,
+            )?;
+        }
         Ok(())
     }
 }

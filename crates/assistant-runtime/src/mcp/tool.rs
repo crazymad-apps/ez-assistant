@@ -19,11 +19,27 @@ const MAX_ARGUMENT_BYTES: usize = 256 * 1024;
 #[derive(Clone, Debug)]
 pub(crate) struct McpDisclosureScope {
     server_keys: BTreeSet<McpServerKey>,
+    allowlist: Option<Arc<[assistant_protocol::AgentCapabilityReference]>>,
 }
 
 impl McpDisclosureScope {
     pub(crate) fn new(server_keys: BTreeSet<McpServerKey>) -> Self {
-        Self { server_keys }
+        Self {
+            server_keys,
+            allowlist: None,
+        }
+    }
+
+    pub(super) fn restrict(
+        &mut self,
+        allowlist: Option<&[assistant_protocol::AgentCapabilityReference]>,
+    ) {
+        self.allowlist = allowlist.map(Arc::from);
+    }
+
+    /// 同名的独立 Server 和插件 Server 不能交换资格。检查与读取目录或绑定连接使用同一份来源事实。
+    pub(super) fn permits_source(&self, key: &McpServerKey, plugin: Option<&str>) -> bool {
+        permits_source(self.allowlist.as_deref(), key, plugin)
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -33,6 +49,18 @@ impl McpDisclosureScope {
     pub(crate) fn contains(&self, server_key: &McpServerKey) -> bool {
         self.server_keys.contains(server_key)
     }
+}
+
+pub(super) fn permits_source(
+    allowlist: Option<&[assistant_protocol::AgentCapabilityReference]>,
+    key: &McpServerKey,
+    plugin: Option<&str>,
+) -> bool {
+    allowlist.is_none_or(|entries| {
+        entries
+            .iter()
+            .any(|entry| entry.name == key.as_str() && entry.plugin.as_deref() == plugin)
+    })
 }
 
 /// 权限、审批和审计只读取实际 MCP 身份，不按固定网关名称授权。
@@ -133,6 +161,12 @@ impl Tool for CallMcpTool {
             .registry
             .resolve_identity(&server_key, &input.tool, arguments)
             .map_err(resolve_failure)?;
+        if !self
+            .scope
+            .permits_source(&server_key, invocation.plugin_name.as_deref())
+        {
+            return Err(ToolError::invalid_input("mcp_server_outside_scope"));
+        }
         let semantic_arguments = json!({
             "server": invocation.server_key.as_str(),
             "tool": &invocation.tool_name,

@@ -1,3 +1,4 @@
+import { AssistantList, ModePicker } from "../../assistants/AssistantList";
 import { PINS, WORKSPACES, sessionScope } from "../../../stores/SidebarOrderStore";
 import type { ResetSidebarOrderRequest } from "@ez-assistant/protocol";
 import { ResetOrderDialog } from "./ResetOrderDialog";
@@ -30,6 +31,7 @@ export const SessionSidebar = observer(function SessionSidebar({ hidden = false,
   on_conversation?: () => void;
 }>) {
   const store = useRootStore();
+  const assistant_mode = store.assistants.mode === "assistant";
   const scroll_ref = useSidebarDrag(store);
   const [reset_scope, setResetScope] = useState<ResetSidebarOrderRequest | null>(null);
   const order = store.sidebar_order;
@@ -45,8 +47,6 @@ export const SessionSidebar = observer(function SessionSidebar({ hidden = false,
   const workspaces = order.rows(WORKSPACES, application?.workspaces.filter(workspace => workspace.lifecycle === "active") ?? [], (workspace) => workspace.workspace_id);
   const list_state = store.sidebar_projection.listLoadState("workspaces");
   const pinned = local_application?.pinned_sessions ?? [];
-  const controller_id = local_application?.controller_availability.status === "available"
-    ? local_application.controller_availability.session_id : null;
 
   return (
     <aside
@@ -63,10 +63,11 @@ export const SessionSidebar = observer(function SessionSidebar({ hidden = false,
       inert={hidden}
       >
       <div className={styles.native_control_region} data-tauri-drag-region="deep">
-        <SessionNavigation on_search={on_search} on_toggle={on_toggle} sidebar_open />
+        <SessionNavigation assistant_mode={assistant_mode} on_search={on_search} on_toggle={on_toggle} sidebar_open />
       </div>
       <div className={styles.primary_actions}>
-        <button
+        <ModePicker on_change={() => on_conversation?.()} />
+        {assistant_mode ? <button className={styles.quick_action} disabled={!store.assistants.client} onClick={() => store.assistants.openDialog({kind: "create"})} type="button"><Icon name="plus" size={17} />新建助理</button> : <button
           aria-label="新建会话"
           aria-current={!schedules_open && store.navigation.selected_draft_key === draftKeyForWorkspace(null) ? "page" : undefined}
           className={styles.quick_action}
@@ -74,16 +75,7 @@ export const SessionSidebar = observer(function SessionSidebar({ hidden = false,
           disabled={store.local_connection.state !== "connected" || store.pending_session_action || store.pending_workspace_action}
           onClick={() => store.openNewSessionDraft(null, store.network.browsing_device)}
           type="button"
-        ><Icon name="plus" size={17} /><span>新建会话</span></button>
-        <button
-          aria-label="助理会话"
-          aria-current={!schedules_open && controller_id && store.navigation.selected_session_id === controller_id ? "page" : undefined}
-          className={styles.quick_action}
-          data-navigation-action
-          disabled={!controller_id || store.local_connection.state !== "connected"}
-          onClick={() => { if (controller_id) void store.selectSession(controller_id, null); }}
-          type="button"
-        ><Icon name="bot" size={17} /><span>助理会话</span></button>
+        ><Icon name="plus" size={17} /><span>新建会话</span></button>}
         {on_schedules && <button
           aria-current={schedules_open ? "page" : undefined}
           className={styles.quick_action}
@@ -112,9 +104,10 @@ export const SessionSidebar = observer(function SessionSidebar({ hidden = false,
         </button>
       </div>
 
-      {order.visibleError && <p role="alert" className={styles.order_error}>{order.visibleError}</p>}
+      {!assistant_mode && order.visibleError && <p role="alert" className={styles.order_error}>{order.visibleError}</p>}
+      {/* 拖拽监听只在挂载时注册一次，两种模式都要挂上；助理列表没有拖拽把手，不会触发排序。 */}
       <div className={styles.session_scroll} ref={scroll_ref}>
-          <>
+          {assistant_mode ? <AssistantList on_select={() => on_conversation?.()} /> : <>
             {(store.local_files.desktop ? store.pins.value.items.length > 0 || !!store.pins.error : pinned.length > 0) && <section aria-label="置顶会话" className={styles.pinned_section}>
               <div className={styles.section_header}>
                 <button
@@ -244,7 +237,7 @@ export const SessionSidebar = observer(function SessionSidebar({ hidden = false,
               </section>
             )}
             {store.sidebar_connection.state === "connected" && workspaces.length === 0 && store.sidebar_projection.sessionGroup(null, store.sidebar_navigation.list_mode)?.sessions.length === 0 && <div className={styles.empty_list}>暂无会话</div>}
-          </>
+          </>}
       </div>
       {application_connection && <AccountMenu connection={application_connection} sidebar />}
       {reset_scope && <ResetOrderDialog scope={reset_scope} title={reset_scope.scope === "workspaces" ? "恢复项目的默认顺序？" : "恢复独立会话的默认顺序？"} on_close={() => setResetScope(null)} />}

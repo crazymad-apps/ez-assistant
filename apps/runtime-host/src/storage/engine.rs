@@ -49,6 +49,8 @@ pub(super) struct StorageEngine {
     pub(super) allow_legacy_history: bool,
     // 迁移期间按 v1 完成原有回执，源 SQL 幂等键留待同一次换代交接。
     pub(super) retain_input_identities: bool,
+    /// 个人版用户域发布 Ready 后首次正文回收开启；升级专用 Engine 和企业用户域保持关闭。
+    pub(super) blob_collection_started: bool,
 }
 
 impl StorageEngine {
@@ -171,6 +173,7 @@ impl StorageEngine {
             recall_index_available: false,
             allow_legacy_history: true,
             retain_input_identities: true,
+            blob_collection_started: false,
         })
     }
 
@@ -288,6 +291,7 @@ impl StorageEngine {
             recall_index_available,
             allow_legacy_history: false,
             retain_input_identities: false,
+            blob_collection_started: false,
         };
         if let Some(progress) = progress {
             progress.send_modify(|current| {
@@ -350,6 +354,19 @@ impl StorageEngine {
         session: NewStoredSession,
     ) -> StorageResult<StoredSession> {
         super::filesystem::validate_session_component(&session.session_id)?;
+        if let Some(owner) = &session.work_owner {
+            if session.role != assistant_runtime::SessionRole::Standard
+                || session.assistant.is_some()
+            {
+                return Err(super::conflict("invalid work session owner"));
+            }
+            if let Some(existing) = self.load_sessions_scoped(Some(&session.session_id))?.pop() {
+                if existing.assistant_id.as_ref() == Some(owner) && existing.role == session.role {
+                    return Ok(existing);
+                }
+                return Err(super::conflict("work session id already in use"));
+            }
+        }
         let prompt_json = serde_json::to_string(&session.system_prompt)
             .map_err(|source| internal_error("system prompt could not be encoded", source))?;
         let skill_catalog_json = "{}";
@@ -373,14 +390,28 @@ impl StorageEngine {
                 .map_err(|source| {
                     database_write_error("session transaction could not be started", source)
                 })?;
+            if let Some(owner) = &session.work_owner {
+                let allowed: bool = transaction.query_row("SELECT EXISTS(SELECT 1 FROM assistants WHERE assistant_id=?1 AND deleting_at_ms IS NULL) AND (SELECT count(*) FROM sessions WHERE assistant_id=?1 AND role='standard' AND lifecycle='active' AND session_id LIKE 'work\\_%' ESCAPE '\\') < ?2",
+                    params![owner.as_str(), assistant_runtime::MAX_ASSISTANT_WORK_SESSIONS as i64], |row| row.get(0))
+                    .map_err(|e| internal_error("work session limit could not be checked", e))?;
+                if !allowed {
+                    return Err(super::conflict(
+                        "work session owner unavailable or capacity reached",
+                    ));
+                }
+            }
+            // 同一事务建立助理和唯一主控；提交失败由下方移除本次新建的会话目录。
+            if let Some(assistant) = &session.assistant {
+                super::assistant::insert(&transaction, assistant)?;
+            }
             transaction
                 .execute(
                     "INSERT INTO sessions (
                         session_id, title, model_id, reasoning_effort, system_prompt_json, skill_catalog_json, current_variant,
                         approval_mode, role, lifecycle, body_generation, message_count, created_at_ms,
                         updated_at_ms, archived_at_ms, is_pinned, title_origin,
-                        materialization_key, automatic_title_pending, model_provider_instance_id, agent_shell_kind, agent_shell_environment_json, model_source
-                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'active', 1, 0, ?10, ?10, NULL, 0, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+                        materialization_key, automatic_title_pending, model_provider_instance_id, agent_shell_kind, agent_shell_environment_json, model_source, assistant_id, custom_agent_json
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'active', 1, 0, ?10, ?10, NULL, 0, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
                     params![
                         session.session_id.as_str(),
                         session.title,
@@ -405,6 +436,8 @@ impl StorageEngine {
                         session.agent_shell_kind.map(super::mode::shell_kind_value),
 super::agent_shell::encode_environment(session.agent_shell_environment.as_ref())?,
                         super::model_management::selection_source(session.model_selection.as_ref()),
+                        session.assistant.as_ref().map(|a|a.snapshot.assistant_id.as_str()).or_else(|| session.work_owner.as_ref().map(|id| id.as_str())),
+                        session.custom_agent.as_ref().map(serde_json::to_string).transpose().map_err(|e| internal_error("custom agent could not be encoded", e))?,
                     ],
                 )
                 .map_err(|source| {
@@ -438,6 +471,10 @@ super::agent_shell::encode_environment(session.agent_shell_environment.as_ref())
         let _ = self.initialize_recall_owner(&recall_owner, 1, session.created_at_ms);
 
         Ok(StoredSession {
+            assistant_id: session
+                .assistant
+                .map(|a| a.snapshot.assistant_id)
+                .or(session.work_owner),
             context_management_mode: None,
             server_history_key: None,
             custom_agent: session.custom_agent,
@@ -685,7 +722,7 @@ super::agent_shell::encode_environment(session.agent_shell_environment.as_ref())
                         sessions.updated_at_ms,
                         archived_at_ms, is_pinned, title_origin,
                         sessions.pc_output_device_id, devices.display_name,
-                        sessions.materialization_key, sessions.automatic_title_pending, sessions.agent_shell_kind, sessions.agent_shell_environment_json, sessions.custom_agent_json, sessions.server_history_key, sessions.context_management_mode
+                        sessions.materialization_key, sessions.automatic_title_pending, sessions.agent_shell_kind, sessions.agent_shell_environment_json, sessions.custom_agent_json, sessions.server_history_key, sessions.context_management_mode, sessions.assistant_id
                  FROM sessions
                  LEFT JOIN devices ON devices.device_id = sessions.pc_output_device_id
                  WHERE {predicate} ORDER BY created_at_ms, session_id"))
@@ -723,6 +760,7 @@ super::agent_shell::encode_environment(session.agent_shell_environment.as_ref())
                         row.get::<_, Option<String>>(25)?,
                         row.get::<_, Option<String>>(26)?,
                         row.get::<_, Option<String>>(27)?,
+                        row.get::<_, Option<String>>(28)?,
                     ))
                 },
             )
@@ -759,6 +797,7 @@ super::agent_shell::encode_environment(session.agent_shell_environment.as_ref())
                 custom_agent_json,
                 server_history_key,
                 context_management_mode,
+                assistant_id,
             ) = row.map_err(|source| {
                 internal_error("runtime session row could not be read", source)
             })?;
@@ -781,6 +820,10 @@ super::agent_shell::encode_environment(session.agent_shell_environment.as_ref())
                 _ => return Err(invalid_data("stored session lifecycle is invalid")),
             };
             sessions.push(StoredSession {
+                assistant_id: assistant_id
+                    .map(assistant_protocol::AssistantId::new)
+                    .transpose()
+                    .map_err(|_| invalid_data("invalid assistant identity"))?,
                 context_management_mode: context_management_mode
                     .as_deref()
                     .map(super::mode::parse_context_management_mode)

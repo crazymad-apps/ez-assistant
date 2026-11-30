@@ -233,7 +233,10 @@ fn recover_registries_with_identities(
                 crate::InputOrigin::Runtime,
                 Some(
                     crate::CrossSessionInputBinding::ProxyReport { .. }
-                    | crate::CrossSessionInputBinding::ScheduleReport { .. },
+                    | crate::CrossSessionInputBinding::AssistantPeerDeleted { .. }
+                    | crate::CrossSessionInputBinding::AssistantMessage { .. }
+                    | crate::CrossSessionInputBinding::WorkSessionQuestion { .. }
+                    | crate::CrossSessionInputBinding::AssistantHostRestart,
                 ),
             ) => {
                 input.goal_binding.is_none()
@@ -243,6 +246,21 @@ fn recover_registries_with_identities(
                             crate::SessionRole::Controller,
                             crate::StoredSessionLifecycle::Active,
                         ))
+            }
+            // F03：定时结果可汇报给主控（旧主控与助理主控）或活动中的协作会话。
+            (
+                crate::InputOrigin::Runtime,
+                Some(crate::CrossSessionInputBinding::ScheduleReport { .. }),
+            ) => {
+                input.goal_binding.is_none()
+                    && input.channel_source.is_none()
+                    && matches!(
+                        target_role,
+                        Some((
+                            crate::SessionRole::Controller | crate::SessionRole::Standard,
+                            crate::StoredSessionLifecycle::Active,
+                        ))
+                    )
             }
             (crate::InputOrigin::User, Some(_)) => false,
         };

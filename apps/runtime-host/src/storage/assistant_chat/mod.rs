@@ -1,0 +1,337 @@
+//! IM 是独立的追加记录。所有筛选、引用和幂等键均限定在同一个助理。
+mod browse;
+mod files;
+
+use super::{StorageEngine, StorageResult, database_write_error, invalid_data};
+use assistant_protocol::{
+    AssistantChatFile, AssistantChatMessage, AssistantChatSender, AssistantFileId, AssistantId,
+    AssistantMessageId, AssistantOwnerStatus, IdempotencyKey,
+};
+use assistant_runtime::{
+    ChatHandoff, ChatPartLayout, ChatRead, ChatReceipt, NewChatMessage, StoreError, StoreErrorKind,
+};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+
+fn sql_error(source: rusqlite::Error) -> StoreError {
+    database_write_error("assistant chat storage operation failed", source)
+}
+fn invalid_reference() -> StoreError {
+    StoreError::new(
+        StoreErrorKind::InvalidInput,
+        "invalid assistant chat reference",
+    )
+}
+
+/// 私聊使用自身消息 ID 作为接纳键。在接纳事务内记录关联，避免极快的 Run 先于转交回执结算。
+pub(super) fn bind_input(
+    db: &Connection,
+    input: &assistant_runtime::NewStoredInput,
+) -> StorageResult<()> {
+    let Some(key) = input
+        .idempotency_key
+        .as_ref()
+        .filter(|key| key.as_str().starts_with("im_"))
+    else {
+        return Ok(());
+    };
+    db.execute(
+        "UPDATE assistant_chat_messages SET controller_input_id=?3, owner_failed=0
+         WHERE assistant_id=(SELECT assistant_id FROM sessions WHERE session_id=?1)
+           AND message_id=?2 AND sender='owner' AND controller_input_id IS NULL",
+        params![
+            input.session_id.as_str(),
+            key.as_str(),
+            input.input_id.as_str()
+        ],
+    )
+    .map_err(sql_error)?;
+    Ok(())
+}
+
+/// 与 Run 的失败终态一并提交；只有通过来信关联的 Run 能改变对应 IM 消息的状态。
+pub(super) fn mark_run_failure(
+    db: &Connection,
+    session: &assistant_protocol::SessionId,
+    run: &assistant_protocol::RunId,
+) -> StorageResult<()> {
+    db.execute(
+        "UPDATE assistant_chat_messages SET owner_failed=1
+         WHERE assistant_id=(SELECT assistant_id FROM sessions WHERE session_id=?1)
+           AND controller_input_id=(SELECT input_id FROM runs WHERE run_id=?2)",
+        params![session.as_str(), run.as_str()],
+    )
+    .map_err(sql_error)?;
+    Ok(())
+}
+
+impl StorageEngine {
+    pub(super) fn chat_messages(
+        &self,
+        assistant_id: AssistantId,
+        read: ChatRead,
+    ) -> StorageResult<Vec<AssistantChatMessage>> {
+        read_messages(&self.connection, &assistant_id, &read)
+    }
+
+    /// 先回读幂等结果，再在同一事务核对引用和所有上传文件。中途失败回滚整条消息及其关联。
+    pub(super) fn append_chat_message(
+        &mut self,
+        new: NewChatMessage,
+    ) -> StorageResult<AssistantChatMessage> {
+        if let Some(message) = read_messages(
+            &self.connection,
+            &new.assistant_id,
+            &ChatRead::Receipt(new.receipt.clone()),
+        )?
+        .pop()
+        {
+            return Ok(message);
+        }
+        // 同一个 Store worker 串行处理命令，解码放在取回回执之后、持有数据库写锁之前。
+        let media = new
+            .parts
+            .iter()
+            .filter(|part| !matches!(part, ChatPartLayout::Text { .. }));
+        for (part, file_id) in media.zip(&new.files) {
+            if matches!(part, ChatPartLayout::Image) {
+                let stored = self
+                    .get_chat_file(new.assistant_id.clone(), file_id.clone())?
+                    .ok_or_else(|| {
+                        StoreError::new(
+                            StoreErrorKind::ResourceUnavailable,
+                            "chat upload is no longer available",
+                        )
+                    })?;
+                crate::image::validate_chat_image(std::path::Path::new(&stored.blob_path))
+                    .map_err(|error| {
+                        StoreError::with_source(
+                            StoreErrorKind::InvalidInput,
+                            ChatPartLayout::INVALID_IMAGE,
+                            std::io::Error::other(format!("file_id={file_id} reason={error}")),
+                        )
+                    })?;
+            }
+        }
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(sql_error)?;
+        if let Some(reply) = &new.reply_to {
+            let exists: bool = tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM assistant_chat_messages
+                               WHERE assistant_id=?1 AND message_id=?2)",
+                    params![new.assistant_id.as_str(), reply.as_str()],
+                    |row| row.get(0),
+                )
+                .map_err(sql_error)?;
+            if !exists {
+                return Err(invalid_reference());
+            }
+        }
+        let (sender, owner_key, call_id) = match &new.receipt {
+            ChatReceipt::Owner(key) => ("owner", Some(key.as_str()), None),
+            ChatReceipt::Publish(call) => ("assistant", None, Some(call.as_str())),
+        };
+        let inserted = tx
+            .execute(
+                "INSERT INTO assistant_chat_messages(message_id,assistant_id,sender,body_text,parts_json,
+                    reply_to_message_id,client_idempotency_key,source_tool_call_id,created_at_ms)
+             SELECT ?1,assistant_id,?3,'',?4,?5,?6,?7,?8 FROM assistants
+             WHERE assistant_id=?2 AND deleting_at_ms IS NULL",
+                params![
+                    new.message_id.as_str(),
+                    new.assistant_id.as_str(),
+                    sender,
+                    serde_json::to_string(&new.parts).map_err(|_| invalid_data("invalid chat parts"))?,
+                    new.reply_to.as_ref().map(AssistantMessageId::as_str),
+                    owner_key,
+                    call_id,
+                    new.created_at_ms,
+                ],
+            )
+            .map_err(sql_error)?;
+        if inserted != 1 {
+            return Err(invalid_reference());
+        }
+        for (position, file) in new.files.iter().enumerate() {
+            let changed = tx
+                .execute(
+                    "UPDATE assistant_chat_files SET message_id=?1,position=?2
+                 WHERE assistant_id=?3 AND file_id=?4 AND message_id IS NULL",
+                    params![
+                        new.message_id.as_str(),
+                        i64::try_from(position).map_err(|_| invalid_reference())?,
+                        new.assistant_id.as_str(),
+                        file.as_str()
+                    ],
+                )
+                .map_err(sql_error)?;
+            if changed != 1 {
+                return Err(StoreError::new(
+                    StoreErrorKind::ResourceUnavailable,
+                    "chat upload is no longer available",
+                ));
+            }
+        }
+        let message = read_messages(&tx, &new.assistant_id, &ChatRead::Message(new.message_id))?
+            .pop()
+            .ok_or_else(invalid_reference)?;
+        tx.commit().map_err(sql_error)?;
+        Ok(message)
+    }
+    pub(super) fn record_chat_handoff(&mut self, handoff: ChatHandoff) -> StorageResult<()> {
+        // Run 可能先于转交回执结算。已绑定的失败状态只能由 Run 结算事实改变。
+        self.connection.execute(
+            "UPDATE assistant_chat_messages SET controller_input_id=?3,owner_failed=(?3 IS NULL)
+             WHERE assistant_id=?1 AND message_id=?2 AND sender='owner' AND controller_input_id IS NULL",
+            params![
+                handoff.assistant_id.as_str(), handoff.message_id.as_str(),
+                handoff.input_id.as_ref().map(|i| i.as_str()),
+            ],
+        ).map_err(sql_error)?;
+        Ok(())
+    }
+    pub(super) fn expire_chat_files(&mut self, cutoff: i64) -> StorageResult<()> {
+        let expired = self
+            .connection
+            .execute(
+                "DELETE FROM assistant_chat_files WHERE message_id IS NULL AND created_at_ms<=?1",
+                [cutoff],
+            )
+            .map_err(sql_error)?;
+        if expired > 0 {
+            self.collect_released_blobs();
+        }
+        Ok(())
+    }
+}
+
+fn read_messages(
+    db: &Connection,
+    id: &AssistantId,
+    read: &ChatRead,
+) -> StorageResult<Vec<AssistantChatMessage>> {
+    let (predicate, order, value, limit) = match read {
+        ChatRead::Message(id) => (
+            "message_id=?2",
+            "DESC",
+            rusqlite::types::Value::Text(id.to_string()),
+            1,
+        ),
+        ChatRead::Receipt(ChatReceipt::Owner(key)) => (
+            "client_idempotency_key=?2",
+            "DESC",
+            key.as_str().to_owned().into(),
+            1,
+        ),
+        ChatRead::Receipt(ChatReceipt::Publish(call)) => {
+            ("source_tool_call_id=?2", "DESC", call.clone().into(), 1)
+        }
+        ChatRead::Page { before, limit } => (
+            "(?2 IS NULL OR sequence<?2)",
+            "DESC",
+            (*before).into(),
+            *limit,
+        ),
+        ChatRead::Pending { after, limit } => (
+            "sender='owner' AND controller_input_id IS NULL AND sequence>?2",
+            "ASC",
+            (*after).into(),
+            *limit,
+        ),
+    };
+    let mut statement = db.prepare(&format!(
+            "SELECT message_id,sequence,sender,body_text,reply_to_message_id,created_at_ms,owner_failed,client_idempotency_key,parts_json
+        FROM assistant_chat_messages WHERE assistant_id=?1 AND {predicate}
+        AND EXISTS(SELECT 1 FROM assistants WHERE assistant_id=?1 AND deleting_at_ms IS NULL) ORDER BY sequence {order} LIMIT ?3")).map_err(sql_error)?;
+    let mut rows = statement
+        .query(params![id.as_str(), value, limit])
+        .map_err(sql_error)?;
+    let mut result = Vec::new();
+    let mut file_query = db.prepare(
+            "SELECT f.file_id,f.original_name,b.size_bytes,b.media_type FROM assistant_chat_files f JOIN attachment_blobs b USING(blob_hash)
+        WHERE f.assistant_id=?1 AND f.message_id=?2 ORDER BY f.position").map_err(sql_error)?;
+    while let Some(row) = rows.next().map_err(sql_error)? {
+        let message_id = AssistantMessageId::new(row.get::<_, String>(0).map_err(sql_error)?)
+            .map_err(|_| invalid_data("invalid chat message identity"))?;
+        let mut files = Vec::new();
+        let mut file_rows = file_query
+            .query(params![id.as_str(), message_id.as_str()])
+            .map_err(sql_error)?;
+        while let Some(row) = file_rows.next().map_err(sql_error)? {
+            files.push(file_meta(row)?);
+        }
+        let sender = match row.get::<_, String>(2).map_err(sql_error)?.as_str() {
+            "owner" => AssistantChatSender::Owner,
+            "assistant" => AssistantChatSender::Assistant,
+            _ => return Err(invalid_data("invalid chat sender")),
+        };
+        let failed = row.get::<_, bool>(6).map_err(sql_error)?;
+        let owner_status = (sender == AssistantChatSender::Owner).then_some(if failed {
+            AssistantOwnerStatus::Failed
+        } else {
+            AssistantOwnerStatus::Delivered
+        });
+        let client_idempotency_key = row.get::<_, Option<String>>(7).map_err(sql_error)?.and_then(|key| {
+            IdempotencyKey::new(key).inspect_err(|error| {
+                eprintln!("event=chat_receipt_unreadable assistant_id={id} message_id={message_id} error={error}");
+            }).ok()
+        });
+        let serialized: Option<String> = row.get(8).map_err(sql_error)?;
+        let layout = serialized.as_deref().and_then(|json| {
+            match serde_json::from_str::<Vec<ChatPartLayout>>(json) {
+                Ok(layout) if layout.iter().filter(|p| !matches!(p, ChatPartLayout::Text { .. })).count() == files.len() => Some(layout),
+                result => {
+                    let reason = result.err().map(|e| e.to_string()).unwrap_or_else(|| "unmatched media bindings".into());
+                    eprintln!("event=chat_parts_unreadable assistant_id={id} message_id={message_id} reason={reason}");
+                    None
+                }
+            }
+        });
+        let layout = match layout {
+            Some(layout) => layout,
+            None => {
+                let body: String = row.get(3).map_err(sql_error)?;
+                let mut layout = Vec::new();
+                if !body.is_empty() {
+                    layout.push(ChatPartLayout::Text { text: body });
+                }
+                if serialized.is_some() {
+                    layout.push(ChatPartLayout::Text {
+                        text: "这条消息的部分内容无法读取。".into(),
+                    });
+                }
+                layout.extend(files.iter().map(|_| ChatPartLayout::File));
+                layout
+            }
+        };
+        result.push(AssistantChatMessage {
+            message_id,
+            client_idempotency_key,
+            sequence: row.get(1).map_err(sql_error)?,
+            sender,
+            parts: ChatPartLayout::with_files(layout, files)?,
+            reply_to_message_id: row
+                .get::<_, Option<String>>(4)
+                .map_err(sql_error)?
+                .map(AssistantMessageId::new)
+                .transpose()
+                .map_err(|_| invalid_data("invalid IM reply id"))?,
+            created_at_ms: row.get(5).map_err(sql_error)?,
+            owner_status,
+        });
+    }
+    Ok(result)
+}
+
+fn file_meta(row: &rusqlite::Row<'_>) -> StorageResult<AssistantChatFile> {
+    Ok(AssistantChatFile {
+        file_id: AssistantFileId::new(row.get::<_, String>(0).map_err(sql_error)?)
+            .map_err(|_| invalid_data("invalid chat file identity"))?,
+        original_name: row.get(1).map_err(sql_error)?,
+        size_bytes: u64::try_from(row.get::<_, i64>(2).map_err(sql_error)?)
+            .map_err(|_| invalid_data("invalid chat file size"))?,
+        media_type: row.get(3).map_err(sql_error)?,
+    })
+}

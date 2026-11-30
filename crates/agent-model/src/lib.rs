@@ -52,8 +52,8 @@ pub use insertion::{
 };
 pub use lifecycle::LifecycleValidator;
 pub use request::{
-    GenerationConfig, ModelRequest, ProviderOptions, ProviderOptionsError, ReasoningConfig,
-    ReasoningEffort, SystemPromptSnapshot,
+    GenerationConfig, ModelProtocol, ModelRequest, ProviderOptions, ProviderOptionsError,
+    ReasoningConfig, ReasoningEffort, SystemPromptSnapshot,
 };
 pub use retry::{
     ModelAttemptEvent, ModelAttemptObserver, ModelRetryPolicy, ModelRetryReason,

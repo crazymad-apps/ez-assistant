@@ -1,6 +1,13 @@
 //! AssistantRuntime 生命周期门禁和 Session Registry。
 
 mod approval;
+mod assistant;
+mod assistant_capability;
+pub(crate) mod assistant_chat;
+mod assistant_deletion;
+mod assistant_work;
+mod legacy_controller;
+pub(crate) use assistant_work::is_work_session;
 mod attachment;
 mod background;
 mod cards;
@@ -129,8 +136,11 @@ pub struct AssistantRuntime {
     store: Arc<dyn RuntimeStore>,
     operation_gate: Arc<AsyncRwLock<()>>,
     model_binding_gate: Arc<AsyncRwLock<()>>,
+    assistant_mutation_gate: AsyncMutex<()>,
+    chat_workers: Mutex<BTreeMap<assistant_protocol::AssistantId, bool>>,
     workspace_mutation_gate: AsyncMutex<()>,
     schedule_mutation_gate: AsyncMutex<()>,
+    assistant_runtime: std::sync::OnceLock<std::sync::Weak<Self>>,
     scheduler: schedule::Scheduler,
     device_mutation_gate: AsyncMutex<()>,
     config_registry: Arc<ConfigRegistry>,
@@ -157,9 +167,14 @@ pub struct AssistantRuntime {
 }
 
 #[derive(Clone)]
+enum DeleteTarget {
+    Session(SessionId, DeleteSessionImpact),
+    Assistant(assistant_protocol::AssistantId),
+}
+
+#[derive(Clone)]
 struct PendingDeleteConfirmation {
-    session_id: SessionId,
-    impact: DeleteSessionImpact,
+    target: DeleteTarget,
     expires_at_ms: i64,
 }
 
@@ -329,8 +344,11 @@ impl AssistantRuntime {
             store,
             operation_gate: Arc::new(AsyncRwLock::new(())),
             model_binding_gate: Arc::new(AsyncRwLock::new(())),
+            assistant_mutation_gate: AsyncMutex::new(()),
+            chat_workers: Mutex::new(BTreeMap::new()),
             workspace_mutation_gate: AsyncMutex::new(()),
             schedule_mutation_gate: AsyncMutex::new(()),
+            assistant_runtime: Default::default(),
             scheduler: schedule::Scheduler::new(),
             device_mutation_gate: AsyncMutex::new(()),
             config_registry: Arc::new(ConfigRegistry::new(
@@ -613,7 +631,6 @@ impl AssistantRuntime {
             })
             .await?;
         drop(_binding);
-        let _ = self.ensure_controller_session(false).await;
         Ok(ReloadConfigResult {
             status: self.configuration_status(&snapshot),
         })
@@ -638,6 +655,19 @@ impl AssistantRuntime {
         role: crate::SessionRole,
         generated_title: &str,
     ) -> RuntimeResult<CreateSessionResult> {
+        self.create_owned_session(request, role, generated_title, None, None)
+            .await
+    }
+
+    /// 助理调用方持有助理变更 gate，Store 原子创建资料与主控后才登记内存并通知客户端。
+    async fn create_owned_session(
+        &self,
+        request: CreateSessionRequest,
+        role: crate::SessionRole,
+        generated_title: &str,
+        assistant: Option<crate::NewAssistant>,
+        work: Option<assistant_work::NewWorkSession>,
+    ) -> RuntimeResult<CreateSessionResult> {
         let (title, title_origin) = match request.title {
             Some(title) => (title, assistant_protocol::SessionTitleOrigin::User),
             None => (
@@ -659,7 +689,9 @@ impl AssistantRuntime {
             None => None,
         };
 
-        let session_id = {
+        let session_id = if let Some(work) = &work {
+            work.session_id.clone()
+        } else {
             let sessions =
                 self.sessions
                     .read()
@@ -697,16 +729,26 @@ impl AssistantRuntime {
         let skill_catalog = self
             .prepare_session_skill_catalog(workspace.as_ref().map(workspace_directories))
             .await?;
-        let system_prompt = skill_catalog.augment_system_prompt(prepared.system_prompt);
+        let system_prompt = skill_catalog.augment_system_prompt(custom_agents::with_agent_prompt(
+            prepared.system_prompt,
+            work.as_ref().and_then(|work| work.specialist.as_ref()),
+        ));
         let _binding = self.model_binding_gate.read().await;
         if let Some(prepared) = &prepared_model {
             prepared.ensure_current(&self.config_registry)?;
         }
         let (agent_shell_kind, agent_shell_environment) = self.initial_agent_shell().await?;
+        let approval_mode = if assistant.is_some() || work.is_some() {
+            ApprovalMode::Auto
+        } else {
+            ApprovalMode::Ask
+        };
         let stored = self
             .store
             .create_session(NewStoredSession {
-                custom_agent: None,
+                assistant,
+                work_owner: work.as_ref().map(|work| work.owner.clone()),
+                custom_agent: work.and_then(|work| work.specialist),
                 agent_shell_kind,
                 agent_shell_environment,
                 session_id: session_id.clone(),
@@ -718,7 +760,7 @@ impl AssistantRuntime {
 
                 environment: prepared.environment,
                 current_variant: AgentVariant::Build,
-                approval_mode: ApprovalMode::Ask,
+                approval_mode,
                 role,
                 materialization_key: None,
                 automatic_title_pending: role == crate::SessionRole::Standard
@@ -758,50 +800,18 @@ impl AssistantRuntime {
         drop(sessions);
 
         let summary = session.summary()?;
-        self.publish(RuntimeEvent::SessionCreated {
-            session: summary.clone(),
-        });
+        if session.assistant_id.is_none() {
+            self.publish(RuntimeEvent::SessionCreated {
+                session: summary.clone(),
+            });
+        }
         Ok(CreateSessionResult { session: summary })
-    }
-
-    /// 模型配置与计划汇报共用同一个主控创建边界。结果通知可在只装配脚本的用户域落账。
-    async fn ensure_controller_session(
-        &self,
-        allow_without_model: bool,
-    ) -> RuntimeResult<Arc<SessionController>> {
-        let _creation = self.workspace_mutation_gate.lock().await;
-        if let Some(controller) = self.controller_sessions().await?.into_iter().next() {
-            return Ok(controller);
-        }
-        if !allow_without_model && self.config_registry.snapshot()?.active().is_none() {
-            return Err(RuntimeError::ControllerUnavailable);
-        }
-        let created = self
-            .create_session_inner(
-                CreateSessionRequest {
-                    title: None,
-                    model_selection: None,
-                    workspace_id: None,
-                },
-                crate::SessionRole::Controller,
-                "主控会话",
-            )
-            .await?;
-        self.session(&created.session.session_id).await
-    }
-
-    /// 设备路由直接按角色取得当前主控，不依赖普通列表首页。
-    pub async fn controller_summary(&self) -> RuntimeResult<SessionSummary> {
-        self.controller_summaries()
-            .await?
-            .into_iter()
-            .next()
-            .ok_or(RuntimeError::ControllerUnavailable)
     }
 
     async fn controller_summaries(&self) -> RuntimeResult<Vec<SessionSummary>> {
         let mut rows = self
             .query_session_summaries(crate::SessionSummaryQuery {
+                assistant_id: None,
                 group: None,
                 pinned_only: false,
                 filter: assistant_protocol::SessionListFilter::Active,
@@ -818,14 +828,6 @@ impl AssistantRuntime {
                 .then_with(|| a.session_id.cmp(&b.session_id))
         });
         Ok(rows)
-    }
-
-    pub(crate) async fn controller_sessions(&self) -> RuntimeResult<Vec<Arc<SessionController>>> {
-        let mut result = Vec::new();
-        for row in self.controller_summaries().await? {
-            result.push(self.session(&row.session_id).await?);
-        }
-        Ok(result)
     }
 
     async fn prepare_session_skill_catalog(
@@ -850,6 +852,7 @@ impl AssistantRuntime {
         let limit = request.limit.unwrap_or(100).clamp(1, u32::MAX - 1);
         let mut summaries = self
             .query_session_summaries(crate::SessionSummaryQuery {
+                assistant_id: None,
                 group: request.group,
                 pinned_only: false,
                 filter: request.filter,
@@ -888,6 +891,7 @@ impl AssistantRuntime {
     pub async fn get_session(&self, request: GetSessionRequest) -> RuntimeResult<GetSessionResult> {
         let session = self
             .query_session_summaries(crate::SessionSummaryQuery {
+                assistant_id: None,
                 group: None,
                 pinned_only: false,
                 filter: assistant_protocol::SessionListFilter::All,

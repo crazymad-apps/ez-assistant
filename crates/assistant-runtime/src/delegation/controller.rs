@@ -61,6 +61,7 @@ pub(crate) struct ParentDelegationController {
     approval_registry: Arc<ApprovalRegistry>,
     channel_source: Option<crate::InputChannelSource>,
     infrastructure_policies: Vec<Arc<dyn ToolPolicy>>,
+    attachment_read_source: Option<Arc<dyn agent_tools::FileReadSource>>,
     default_rules: Option<Arc<dyn crate::PermissionRuleSource>>,
     events: ObservationCoordinator,
     limits: crate::DelegationConfig,
@@ -93,6 +94,7 @@ pub(crate) struct ParentDelegationResources {
     pub(crate) approval_registry: Arc<ApprovalRegistry>,
     pub(crate) channel_source: Option<crate::InputChannelSource>,
     pub(crate) infrastructure_policies: Vec<Arc<dyn ToolPolicy>>,
+    pub(crate) attachment_read_source: Option<Arc<dyn agent_tools::FileReadSource>>,
     pub(crate) default_rules: Option<Arc<dyn crate::PermissionRuleSource>>,
     pub(crate) events: ObservationCoordinator,
     pub(crate) limits: crate::DelegationConfig,
@@ -129,6 +131,7 @@ impl ParentDelegationController {
             approval_registry: resources.approval_registry,
             channel_source: resources.channel_source,
             infrastructure_policies: resources.infrastructure_policies,
+            attachment_read_source: resources.attachment_read_source,
             default_rules: resources.default_rules,
             events: resources.events,
             limits: resources.limits,
@@ -421,6 +424,7 @@ impl ParentDelegationController {
                 self.infrastructure_policies.clone(),
                 self.session.environment(),
                 Arc::new(RuntimeApprovalResolver {
+                    assistant: self.session.assistant_id.is_some(),
                     scheduled: self.session.scheduled.clone(),
                     registry: self.approval_registry.clone(),
                     session_id: self.session.id().clone(),
@@ -434,6 +438,7 @@ impl ParentDelegationController {
             )
             .map(|authorizer| {
                 authorizer
+                    .with_attachment_read_source(self.attachment_read_source.clone())
                     .with_default_rules(self.default_rules.clone())
                     .with_permission_grants(Some(self.permission_grants.clone()))
                     .with_mcp_registry(self.mcp_registry.clone())

@@ -221,6 +221,9 @@ fn media_routes() -> Router<HttpState> {
     Router::new()
         .route("/schedule-results/{execution_id}/files/{file_id}/download", get(resources::download_schedule_result_file))
         .route("/schedule-results/{execution_id}/files/download", post(resources::download_schedule_result_bundle).layer(DefaultBodyLimit::max(32 * 1024)))
+        .route("/assistants/{assistant_id}/avatar",get(attachments::get_assistant_avatar))
+        .route("/assistants/{assistant_id}/chat/files/{file_id}/preview",get(resources::preview_assistant_chat_file))
+        .route("/assistants/{assistant_id}/chat/files/{file_id}/download",get(resources::download_assistant_chat_file))
         .route("/sessions/{session_id}/attachments/{attachment_id}/download", get(resources::download_attachment))
         .route("/sessions/{session_id}/messages/{message_id}/resources/{resource_ref_id}/download", get(resources::download_tool_file))
         .route("/sessions/{session_id}/child-tasks/{child_task_id}/messages/{message_id}/resources/{resource_ref_id}/download", get(resources::download_child_tool_file))
@@ -258,6 +261,14 @@ fn file_routes() -> Router<HttpState> {
         .route(
             "/session-materializations",
             post(materializations::materialize_session).layer(DefaultBodyLimit::disable()),
+        )
+        .route(
+            "/assistants/{assistant_id}/avatar",
+            post(attachments::upload_assistant_avatar).layer(DefaultBodyLimit::disable()),
+        )
+        .route(
+            "/assistants/{assistant_id}/chat/files",
+            post(attachments::upload_assistant_chat_file).layer(DefaultBodyLimit::disable()),
         )
         .route(
             "/sessions/{session_id}/attachments",

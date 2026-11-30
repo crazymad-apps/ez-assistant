@@ -1,0 +1,27 @@
+[package]
+name = "ez-agent-c"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "ez_agent"
+crate-type = ["cdylib"]
+
+# Only the exported C functions and their borrowed-string decoder handle raw pointers.
+[lints.rust]
+unsafe_code = "deny"
+
+[dependencies]
+agent-core = { path = "../../crates/agent-core" }
+agent-sdk = { path = "../../crates/agent-sdk", features = ["providers"] }
+agent-model = { path = "../../crates/agent-model" }
+agent-tools = { path = "../../crates/agent-tools" }
+agent-types = { path = "../../crates/agent-types" }
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+tokio-util.workspace = true
+futures-util.workspace = true
+async-stream.workspace = true

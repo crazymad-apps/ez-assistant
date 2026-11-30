@@ -28,6 +28,7 @@ export type ModelPickerProps = Readonly<{
   trigger_class_name?: string;
   trigger_variant?: "field";
   follow_default?: boolean;
+  follow_default_label?: string;
   vision_only?: boolean;
   clearable?: boolean;
   show_manage_providers?: boolean;
@@ -223,7 +224,7 @@ export const ModelPicker = observer(function ModelPicker(props: ModelPickerProps
         props.follow_default
           ? [
               {
-                label: management ? '跟随组织默认' : '默认模型',
+                label: props.follow_default_label ?? (management ? '跟随组织默认' : '默认模型'),
                 selected: props.selection === null,
                 on_select: () => props.onSelect(null),
               },

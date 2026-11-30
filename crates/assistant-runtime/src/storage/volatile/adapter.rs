@@ -12,6 +12,24 @@ impl RuntimeStore for VolatileRuntimeStore {
         Box::pin(async move { self.mark_schedule_deleting_inner(id) })
     }
 
+    fn retire_legacy_controller(&self, id: assistant_protocol::SessionId) -> StoreFuture<'_, bool> {
+        Box::pin(async move { self.retire_legacy_controller_inner(id) })
+    }
+
+    fn drop_schedule_report_target(
+        &self,
+        id: assistant_protocol::ScheduleExecutionId,
+    ) -> StoreFuture<'_, ()> {
+        Box::pin(async move { self.drop_schedule_report_target_inner(id) })
+    }
+
+    fn invalidate_schedule_targets(
+        &self,
+        target: assistant_protocol::ScheduleReportTarget,
+    ) -> StoreFuture<'_, u32> {
+        Box::pin(async move { self.invalidate_schedule_targets_inner(target) })
+    }
+
     fn archive_schedule_result(
         &self,
         id: assistant_protocol::ScheduleExecutionId,
@@ -87,12 +105,18 @@ impl RuntimeStore for VolatileRuntimeStore {
         &self,
         offset: u32,
         limit: u32,
+        owner: Option<assistant_protocol::ScheduleOwner>,
     ) -> StoreFuture<'_, crate::StoredSchedulePage> {
         Box::pin(async move {
             let state = self.lock()?;
-            let schedules = state
+            let matching = state
                 .schedules
                 .values()
+                .filter(|schedule| owner.as_ref().is_none_or(|owner| &schedule.owner == owner))
+                .collect::<Vec<_>>();
+            let total = matching.len();
+            let schedules = matching
+                .into_iter()
                 .skip(offset as usize)
                 .take(limit as usize)
                 .cloned()
@@ -102,7 +126,7 @@ impl RuntimeStore for VolatileRuntimeStore {
                 page: assistant_protocol::ContextPage {
                     offset,
                     limit,
-                    total: u32::try_from(state.schedules.len()).unwrap_or(u32::MAX),
+                    total: u32::try_from(total).unwrap_or(u32::MAX),
                 },
             })
         })
@@ -387,6 +411,104 @@ impl RuntimeStore for VolatileRuntimeStore {
         VolatileRuntimeStore::set_skill_enabled(self, change)
     }
 
+    fn chat_messages(
+        &self,
+        assistant_id: assistant_protocol::AssistantId,
+        read: crate::ChatRead,
+    ) -> StoreFuture<'_, Vec<assistant_protocol::AssistantChatMessage>> {
+        Box::pin(async move { self.chat_messages_inner(assistant_id, read) })
+    }
+
+    fn browse_chat(
+        &self,
+        assistant_id: assistant_protocol::AssistantId,
+        browse: crate::ChatBrowse,
+    ) -> StoreFuture<'_, crate::ChatBrowseResult> {
+        Box::pin(async move { self.browse_chat_inner(assistant_id, browse) })
+    }
+    fn append_chat_message(
+        &self,
+        message: crate::NewChatMessage,
+    ) -> StoreFuture<'_, assistant_protocol::AssistantChatMessage> {
+        Box::pin(async move { self.append_chat_message_inner(message) })
+    }
+    fn record_chat_handoff(&self, handoff: crate::ChatHandoff) -> StoreFuture<'_, ()> {
+        Box::pin(async move { self.record_chat_handoff_inner(handoff) })
+    }
+    fn save_chat_file(
+        &self,
+        request: crate::NewChatFile,
+    ) -> StoreFuture<'_, assistant_protocol::AssistantChatFile> {
+        Box::pin(async move { self.save_chat_file_inner(request) })
+    }
+    fn get_chat_file(
+        &self,
+        assistant_id: assistant_protocol::AssistantId,
+        file_id: assistant_protocol::AssistantFileId,
+    ) -> StoreFuture<'_, Option<crate::StoredChatFile>> {
+        Box::pin(async move { self.get_chat_file_inner(assistant_id, file_id) })
+    }
+    fn import_session_files(
+        &self,
+        request: crate::ImportSessionFiles,
+    ) -> StoreFuture<'_, Vec<crate::StoredAttachment>> {
+        Box::pin(async move { self.import_session_files_inner(request).await })
+    }
+    fn link_chat_file(
+        &self,
+        link: crate::ChatFileLink,
+    ) -> StoreFuture<'_, crate::StoredAttachment> {
+        Box::pin(async move { self.link_chat_file_inner(link) })
+    }
+    fn assistant_deletion_scope(
+        &self,
+        id: assistant_protocol::AssistantId,
+    ) -> StoreFuture<'_, Option<crate::AssistantDeletionScope>> {
+        Box::pin(async move { self.assistant_deletion_scope_inner(id) })
+    }
+    fn mark_assistant_deleting(
+        &self,
+        id: assistant_protocol::AssistantId,
+        now: i64,
+    ) -> StoreFuture<'_, ()> {
+        Box::pin(async move { self.mark_assistant_deleting_inner(id, now) })
+    }
+    fn finish_assistant_deletion(
+        &self,
+        id: assistant_protocol::AssistantId,
+    ) -> StoreFuture<'_, Vec<AcceptedInput>> {
+        Box::pin(async move { self.finish_assistant_deletion_inner(id) })
+    }
+    fn set_assistant_avatar(
+        &self,
+        id: assistant_protocol::AssistantId,
+        upload: crate::StagedBlobUpload,
+        now: i64,
+    ) -> StoreFuture<'_, ()> {
+        Box::pin(self.set_assistant_avatar_inner(id, upload, now))
+    }
+    fn assistant_avatar(
+        &self,
+        id: assistant_protocol::AssistantId,
+    ) -> StoreFuture<'_, Option<crate::StoredAssistantAvatar>> {
+        Box::pin(async move { self.assistant_avatar_inner(id) })
+    }
+    fn expire_chat_files(&self, cutoff: i64) -> StoreFuture<'_, ()> {
+        Box::pin(async move { self.expire_chat_files_inner(cutoff) })
+    }
+    fn assistants(
+        &self,
+        lookup: crate::AssistantLookup,
+    ) -> StoreFuture<'_, Vec<crate::StoredAssistant>> {
+        VolatileRuntimeStore::assistants(self, lookup)
+    }
+    fn update_assistant(
+        &self,
+        snapshot: assistant_protocol::AssistantSnapshot,
+    ) -> StoreFuture<'_, ()> {
+        VolatileRuntimeStore::update_assistant(self, snapshot)
+    }
+
     fn list_custom_agents(&self) -> StoreFuture<'_, Vec<StoredCustomAgent>> {
         VolatileRuntimeStore::list_custom_agents(self)
     }
@@ -641,6 +763,14 @@ impl RuntimeStore for VolatileRuntimeStore {
             }
             Ok(result)
         })
+    }
+
+    fn accept_assistant_message(
+        &self,
+        send: crate::PeerSend,
+        input: Option<NewStoredInput>,
+    ) -> StoreFuture<'_, crate::PeerAdmission> {
+        Box::pin(async move { self.route_peer_message(send, input) })
     }
 
     fn accept_input(&self, input: NewStoredInput) -> StoreFuture<'_, AcceptedInput> {

@@ -2,6 +2,7 @@
 //! schema/compile 只解释全局 TOML；managed_model 编译在线或固定参数；registry 是配置唯一 owner。
 
 mod capabilities;
+mod collaboration;
 mod compile;
 mod domain;
 mod external;
@@ -19,6 +20,7 @@ pub use capabilities::{
     ReasoningEffortKey, ReasoningEffortWireValue, ResolvedModelCapabilities,
     ResolvedReasoningCapability, ResolvedReasoningEffort,
 };
+pub use collaboration::{CollaborationConfig, CollaborationLimit};
 pub use compile::compile_runtime_config;
 pub use domain::{
     ConfigCompilation, ConfigIssue, ConfigIssueCode, ConfigProjection, ConfigState,

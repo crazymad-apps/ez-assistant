@@ -212,7 +212,7 @@ export function DropdownMenuContent(props: DropdownMenuContentProps) {
   }, [content_ref, menu.open, menu.trigger_ref, presence.mounted, props.align]);
 
   useEffect(() => {
-    if (!menu.open || !position.ready) {
+    if (!menu.open || !position.ready || presence.state === "exiting") {
       return;
     }
     const focus_intent = menu.focus_item_on_open_ref.current;
@@ -222,7 +222,7 @@ export function DropdownMenuContent(props: DropdownMenuContentProps) {
       target?.focus();
       menu.focus_item_on_open_ref.current = null;
     }
-  }, [content_ref, menu.focus_item_on_open_ref, menu.open, position.ready, presence.mounted]);
+  }, [content_ref, menu.focus_item_on_open_ref, menu.open, position.ready, presence.state]);
 
   if (!presence.mounted) {
     return null;

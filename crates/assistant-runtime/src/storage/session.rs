@@ -21,7 +21,7 @@ pub enum StoredSessionLifecycle {
     Archived,
 }
 
-/// Session 的持久产品角色。存储允许存在多个 Controller，产品层只选择一个当前主控。
+/// Session 的持久产品角色。旧路由选用未归属助理的主控；每个助理另有自己的主控。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum SessionRole {
     #[default]
@@ -48,6 +48,10 @@ pub enum StoredConversationState {
 /// 创建持久化 Session 所需的完整冻结事实。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NewStoredSession {
+    /// 与主控在同一存储事务内创建。普通创建、分支和物化均为空。
+    pub assistant: Option<crate::NewAssistant>,
+    /// 给已有助理创建工作会话，与新建主控互斥。
+    pub work_owner: Option<assistant_protocol::AssistantId>,
     pub custom_agent: Option<assistant_protocol::CustomAgentSnapshot>,
     /// 最近一次初始化或显式刷新确认的环境；普通输入直接复用。
     pub agent_shell_environment: Option<crate::FrozenShellEnvironment>,
@@ -187,6 +191,7 @@ pub struct SessionHistoryCompactionFinish {
 /// 从存储恢复或创建完成的 Session 投影。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StoredSession {
+    pub assistant_id: Option<assistant_protocol::AssistantId>,
     /// NULL 只表示尚未绑定；已迁移的历史会话固定本地机制。
     pub context_management_mode: Option<agent_model::ContextManagementMode>,
     /// 模型切换后替换的续接身份；None 为旧会话/初始周期，owner 仍按 Session 唯一。
@@ -244,6 +249,8 @@ pub struct StoredSessionUsage {
 /// 原子切换 Session 归档状态。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ArchiveChange {
+    /// 主控可以归档自己名下仍有排队输入的工作会话。
+    pub work_owner: Option<assistant_protocol::AssistantId>,
     pub session_id: SessionId,
     pub archived: bool,
     pub changed_at_ms: i64,

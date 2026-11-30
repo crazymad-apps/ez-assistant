@@ -273,14 +273,10 @@ impl ModelService for OpenAiChatCompletionsService {
                 trace: context.trace.clone(),
                 method: "POST".to_owned(),
                 url: self.completion_url(),
-                headers: vec![
+                headers: self.credential.headers(vec![
                     ("content-type".to_owned(), "application/json".to_owned()),
                     ("accept".to_owned(), "text/event-stream".to_owned()),
-                    (
-                        "authorization".to_owned(),
-                        self.credential.authorization_header(),
-                    ),
-                ],
+                ]),
                 body,
             };
             crate::shared::apply_identity(
@@ -303,7 +299,12 @@ impl ModelService for OpenAiChatCompletionsService {
                 let sample = read_error_sample(response.body, &context.cancellation).await?;
                 return Err(classify_http_error(status, &headers, &sample));
             }
-            let events = event_stream(response.body, self.adapter.clone(), context.cancellation);
+            let events = event_stream(
+                response.body,
+                self.adapter.clone(),
+                self.model.clone(),
+                context.cancellation,
+            );
             Ok(Box::pin(LifecycleValidator::new(Box::pin(events))) as ModelEventStream)
         })
     }
@@ -420,12 +421,17 @@ fn map_transport_error(error: TransportError) -> ModelError {
 fn event_stream(
     body: BodyStream,
     adapter: ChatProtocolAdapter,
+    model: String,
     cancellation: CancellationToken,
 ) -> impl Stream<Item = ModelEvent> + Send {
     async_stream::stream! {
         let mut body = body;
         let mut parser = SseParser::new();
+        let compatible = adapter.compatible_stream;
         let mut assembler = ChunkAssembler::new(adapter);
+        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let mut response_id = None;
+        let mut response_model = None;
         let mut saw_done = false;
         while !saw_done {
             if cancellation.is_cancelled() {
@@ -472,7 +478,7 @@ fn event_stream(
                     saw_done = true;
                     break;
                 }
-                let chunk: ChatChunk = match serde_json::from_str(&frame.data) {
+                let mut chunk: ChatChunk = match serde_json::from_str(&frame.data) {
                     Ok(chunk) => chunk,
                     Err(chunk_error) => match serde_json::from_str::<ChatErrorBody>(&frame.data) {
                         Ok(body) => {
@@ -491,6 +497,30 @@ fn event_stream(
                         }
                     },
                 };
+                if compatible {
+                    if chunk.id.is_empty() {
+                        let id = response_id.get_or_insert_with(|| {
+                            let next = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            format!("sdk_chat_{next}")
+                        });
+                        chunk.id.clone_from(id);
+                    } else if response_id.is_none() {
+                        response_id = Some(chunk.id.clone());
+                    }
+                    if chunk.model.is_empty() {
+                        chunk.model.clone_from(response_model.get_or_insert_with(|| model.clone()));
+                    } else if response_model.is_none() {
+                        response_model = Some(chunk.model.clone());
+                    }
+                    for choice in &mut chunk.choices {
+                        if choice.finish_reason.as_deref() == Some("") {
+                            choice.finish_reason = None;
+                        }
+                    }
+                } else if chunk.id.is_empty() || chunk.model.is_empty() {
+                    yield ModelEvent::TurnFailed { error: ModelError::Protocol("missing chat chunk identity".into()) };
+                    return;
+                }
                 let events = match assembler.push_chunk(&chunk) {
                     Ok(events) => events,
                     Err(error) => {
@@ -517,6 +547,11 @@ fn event_stream(
             return;
         }
         // `[DONE]` 或字节流结束：finalize 产出唯一终态。
+        if compatible && !saw_done {
+            yield ModelEvent::TurnFailed { error: ModelError::Protocol("chat stream ended before [DONE]".into()) };
+            return;
+        }
+        if saw_done { assembler.finish_compatible_text(); }
         match assembler.finalize() {
             Ok(events) => {
                 for event in events {

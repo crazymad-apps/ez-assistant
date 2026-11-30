@@ -1,6 +1,7 @@
 import { SidebarOrderStore } from "./SidebarOrderStore";
 import { childKey } from "./liveExecutionProjection";
 import { DesktopPinsStore, pinReference, type DesktopPins, type DesktopPin } from "./DesktopPinsStore";
+import { AssistantStore, chatExcerpt } from "../features/assistants/AssistantStore";
 import { parseDesktopWorkspace, type DesktopWorkspaceSnapshot } from "../features/resource-workspace/desktopWorkspaceSnapshot";
 import { ClientResources } from "../runtime-client/ClientResources";
 import type { ResourceWorkspaceSnapshot } from "../features/resource-workspace/resourceWorkspaceSnapshot";
@@ -108,6 +109,7 @@ export class RootStore {
   readonly local_projection = new RuntimeProjectionStore();
   readonly local_live_execution = new LiveExecutionStore();
   readonly navigation = new NavigationStore();
+  readonly assistants = new AssistantStore(this.navigation, () => this.#schedulePreferencesSave());
   readonly local_resource_workspace = new ResourceWorkspaceStore(() => this.#local_runtime.client, (id) => this.network.devices.some((device) => device.id === id && device.desktop_control));
   readonly local_files: ClientResources;
   readonly network: NetworkDevicesStore;
@@ -136,7 +138,6 @@ export class RootStore {
   interaction_error: string | null = null;
   pending_queue_input_id: InputId | null = null;
   pending_approval_id: ApprovalId | null = null;
-  pending_proxy_session_id: SessionId | null = null;
   pending_compaction_session_id: SessionId | null = null;
   pending_compaction_cancel_session_id: SessionId | null = null;
   session_notice: Readonly<{
@@ -186,11 +187,29 @@ export class RootStore {
     this.#local_runtime = new RuntimeLifecycleCoordinator({
       on_event: (event) => {
         this.notifications.ingest(event, this.notificationScopeFor(this.#local_runtime.client));
+        const source = this.#local_runtime.client;
+        const scope = this.notificationScopeFor(source);
+        const change = event.event;
+        if (source && scope && change.type === "assistant_chat_changed") {
+          const { assistant_id, sequence } = change;
+          void this.notifications.publishScoped(JSON.stringify([scope,"assistant",assistant_id,sequence]), scope, async () => {
+            const page = await source.command({type:"get_assistant_chat", payload:{assistant_id, before_sequence:sequence+1, limit:1}});
+            const message = page.payload.messages[0];
+            if (!message || message.sender !== "assistant" || message.sequence !== sequence) return null;
+            const list = await source.command({type:"list_assistants", payload:{}});
+            const item = list.payload.assistants.find(i => i.assistant_id === assistant_id);
+            // 消息免打扰：只抑制系统通知，列表与私聊照常更新。
+            if (!item || item.notifications_muted) return null;
+            return {title:item.name, body:(chatExcerpt(message) || "新消息").slice(0,180)};
+          }, async () => {
+            await this.notifications.platform.focus();
+            if (scope !== this.notificationScopeFor(this.local_runtime_client)) return;
+            await this.assistants.list();
+            if (this.assistants.items.some(i => i.assistant_id === assistant_id)) this.assistants.select(assistant_id);
+          });
+        }
         this.history_edit.observe(event, this.#local_runtime.client);
         this.#publishRuntimeEvent(this.#local_runtime.client, event.event);
-        if (event.event.type === "permission_grants_changed") {
-          void this.settings.refreshPermissionGrants();
-        }
         if (this.navigation.target_device) return;
         this.conversation_navigation.observe(event.event, this.#local_runtime.client);
         this.feedback.setScope(this.notificationScope());
@@ -408,7 +427,6 @@ export class RootStore {
       interaction_error: observable,
       pending_queue_input_id: observable,
       pending_approval_id: observable,
-      pending_proxy_session_id: observable,
       pending_compaction_session_id: observable,
       pending_compaction_cancel_session_id: observable,
       session_notice: observable,
@@ -438,7 +456,6 @@ export class RootStore {
       compactSession: action,
       generateSessionTitle: action,
       cancelSessionCompaction: action,
-      setSessionProxy: action,
       clearSessionNotice: action,
       addWorkspace: action,
       openWorkspaceEditor: action,
@@ -550,7 +567,7 @@ export class RootStore {
       const device_name = pin.device ? this.network.devices.find((device) => device.id === pin.device)?.name ?? pin.device_name : pin.device_name;
       return { ...pin, title: current?.title ?? pin.title, device_name };
     }) };
-    return { version: 1, owner: this.target_options.target_address ?? "local", pins: named_pins,
+    return { version: 1, owner: this.target_options.target_address ?? "local", pins: named_pins, assistant_view: this.assistants.preference,
       devices: [...retained.values()] };
   }
 
@@ -635,6 +652,7 @@ export class RootStore {
         );
       });
       this.#workspace_snapshot = this.local_files.desktop ? parseDesktopWorkspace(preferences.desktop_workspace, this.target_options.target_address ?? "local") : null;
+      this.assistants.restore(this.local_files.desktop ? this.#workspace_snapshot?.assistant_view : preferences.assistant_view);
       if (this.#workspace_snapshot) this.pins.load(this.#workspace_snapshot.pins);
       this.#pending_snapshot = this.target_options.restore_resources === false ? null : viewingSnapshot(preferences.resource_workspace, this.files.desktop, this.files.native_host);
     } catch (failure) {
@@ -753,6 +771,7 @@ export class RootStore {
         this.interaction_error = "这项审批已处理或已失效，当前显示会话最新状态。";
       }
     });
+    if (this.assistants.mode !== "collaboration") this.assistants.setMode("collaboration");
     // 子任务审批仍位于父会话唯一的审批区，不能创建第二份等待列表。
     if (target.kind !== "approval" && target.owner.type === "child_task") {
       await this.openChildTask(target.owner.session_id, target.owner.child_task_id);
@@ -1193,10 +1212,6 @@ export class RootStore {
 
   cancelSessionCompaction(session_id: SessionId, operation_id: string): Promise<boolean> {
     return this.#session_management.cancelSessionCompaction(session_id, operation_id);
-  }
-
-  setSessionProxy(session_id: SessionId, enabled: boolean): Promise<boolean> {
-    return this.#session_management.setSessionProxy(session_id, enabled);
   }
 
   clearSessionNotice(session_id?: SessionId): void {
@@ -1946,6 +1961,7 @@ export class RootStore {
     if (this.#disposed) return;
     this.#flush_view_state();
     this.#disposed = true;
+    this.assistants.dispose();
     this.cancelConversationLocation();
     this.conversation_navigation.dispose();
     this.#history_edit_selection_disposer();
@@ -2023,10 +2039,11 @@ export class RootStore {
           ? this.local_new_session_drafts.default_model_selection
           : null,
         resource_workspace: null,
+        assistant_view: this.assistants.preference,
         desktop_workspace: this.local_files.desktop ? this.captureDesktopWorkspace(pins) : undefined,
       };
       if (!this.local_files.desktop) {
-        await saveDesktopPreferences(preferences);
+        await saveDesktopPreferences(preferences, this.target_options.target_address);
         return;
       }
       const serialized = JSON.stringify(preferences);

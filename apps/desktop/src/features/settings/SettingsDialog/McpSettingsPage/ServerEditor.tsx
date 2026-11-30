@@ -1,3 +1,4 @@
+import { Checkbox } from '../../../../components/Checkbox';
 import { UiResources } from './UiResources';
 import { ManagedServerEditor } from "./ManagedServerEditor";
 import { copyText } from "../../../../platform/clipboard";
@@ -81,7 +82,7 @@ const IndependentServerEditor = observer(function IndependentServerEditor(props:
         <p>用于工具身份和权限规则，创建后不可修改。</p>
         <label>显示名称<input autoFocus={props.server !== null} onChange={(event) => update({ display_name: event.target.value })} placeholder={draft.server_key || "请输入"} value={draft.display_name} /></label>
         <label>业务范围说明<textarea onChange={(event) => update({ description: event.target.value })} placeholder="例如：查询 GitHub 仓库、管理 Issue" rows={2} value={draft.description} /></label>
-        <label className={styles.checkbox}><input checked={draft.enabled} onChange={(event) => update({ enabled: event.target.checked })} type="checkbox" />启用此服务</label>
+        <label className={styles.checkbox}><Checkbox checked={draft.enabled} onChange={(event) => update({ enabled: event.target.checked })} />启用此服务</label>
       </fieldset>
       <fieldset disabled={busy || settings.testing}>
         <legend>连接方式</legend>

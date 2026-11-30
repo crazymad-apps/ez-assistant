@@ -864,11 +864,12 @@ mod tests {
             set_active
         );
 
-        let delete_profile = DeviceGatewayCommand::DeleteSpeechProfile(DeleteSpeechProfileRequest {
-            expected_revision: Some("rev-4".to_owned()),
-            capability: SpeechCapabilityKind::Asr,
-            profile_id: "asr-1".to_owned(),
-        });
+        let delete_profile =
+            DeviceGatewayCommand::DeleteSpeechProfile(DeleteSpeechProfileRequest {
+                expected_revision: Some("rev-4".to_owned()),
+                capability: SpeechCapabilityKind::Asr,
+                profile_id: "asr-1".to_owned(),
+            });
         let delete_wire = serde_json::to_value(&delete_profile).expect("serialize delete profile");
         assert_eq!(delete_wire["type"], "delete_speech_profile");
         assert_eq!(

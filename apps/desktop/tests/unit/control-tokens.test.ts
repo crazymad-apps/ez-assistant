@@ -16,9 +16,9 @@ describe("Desktop control height contract", () => {
   });
 
   it("keeps the Composer primary action readable on hover", () => {
-    const composer = compile("src/features/composer/ComposerDock/index.module.scss", { logger: Logger.silent }).css;
-    expect(composer).toMatch(/\.send_button:hover:not\(:disabled\)\s*\{[^}]*color: var\(--ez-on-primary\);[^}]*background: var\(--ez-primary-hover\)/s);
-    expect(composer).not.toMatch(/\.send_button:hover[^{}]*\{[^}]*background: var\(--ez-surface-muted\)/s);
+    const composer = compile("src/components/MessageComposer/index.module.scss", { logger: Logger.silent }).css;
+    expect(composer).toMatch(/\.primary_button:hover:not\(:disabled\)\s*\{[^}]*color: var\(--ez-on-primary\);[^}]*background: var\(--ez-primary-hover\)/s);
+    expect(composer).not.toMatch(/\.primary_button:hover[^{}]*\{[^}]*background: var\(--ez-surface-muted\)/s);
   });
 
   it("keeps text fields and composite focus regions free of extra rings", () => {
@@ -66,7 +66,6 @@ describe("Desktop control height contract", () => {
         if (!control) continue;
         // 图片缩略图和代理开关有独立的内容/轨道尺寸，不是普通单行按钮。
         if (path.endsWith("ConversationView/index.module.scss") && selector.trim() === ".user_images button") continue;
-        if (path.endsWith("AppShell/index.module.scss") && selector.trim() === ".proxy_control button") continue;
         // 服务商列表行含名称与地址两行内容，保留内容型最小高度，不按单行按钮约束。
         if (path.endsWith("SettingsDialog/index.module.scss") && selector.trim() === ".model_provider_rows > button") continue;
         if (/(?:^|;)\s*(?:min-)?height:\s*\d+(?:\.\d+)?px\s*;/.test(body)) violations.push(`${path}: ${selector.trim()}`);

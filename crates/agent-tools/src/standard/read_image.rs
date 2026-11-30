@@ -18,16 +18,27 @@ pub struct ReadImageInput {
 }
 
 pub struct ReadImageTool {
+    read_source: Option<std::sync::Arc<dyn crate::FileReadSource>>,
     materializer: SharedImageMaterializer,
     resolver: crate::SessionPathResolver,
 }
 
 impl ReadImageTool {
+    /// 绑定宿主提供的受限读取来源，继续按模型给出的逻辑路径授权。
+    pub fn with_read_source(
+        mut self,
+        source: Option<std::sync::Arc<dyn crate::FileReadSource>>,
+    ) -> Self {
+        self.read_source = source;
+        self
+    }
+
     pub fn new(
         materializer: SharedImageMaterializer,
         resolver: crate::SessionPathResolver,
     ) -> Self {
         Self {
+            read_source: None,
             materializer,
             resolver,
         }
@@ -66,10 +77,15 @@ impl Tool for ReadImageTool {
 
     fn execute<'a>(
         &'a self,
-        input: Self::ResolvedInput,
+        mut input: Self::ResolvedInput,
         context: ToolContext,
     ) -> ToolExecuteFuture<'a, Self::Output> {
         Box::pin(async move {
+            if let Some(source) = &self.read_source {
+                input.path = source.source(&input.path).ok_or_else(|| {
+                    ToolError::invalid_input("image read outside allowed sources")
+                })?;
+            }
             self.materializer
                 .materialize(input, &context.cancellation)
                 .await
@@ -100,10 +116,11 @@ mod tests {
     impl ImageMaterializer for FixtureMaterializer {
         fn materialize<'a>(
             &'a self,
-            _request: ReadImageRequest,
+            request: ReadImageRequest,
             _cancellation: &'a tokio_util::sync::CancellationToken,
         ) -> ImageMaterializationFuture<'a> {
             Box::pin(async move {
+                assert_eq!(request.path.as_str(), CHART);
                 agent_types::ToolImageReference::new(format!("{}.png", "a".repeat(64)), "image/png")
                     .map_err(|_| ImageMaterializerError::Failed)
             })
@@ -171,6 +188,30 @@ mod tests {
             invocation.execution_mode(),
             ToolExecutionMode::ParallelEligible
         );
+    }
+
+    #[test]
+    fn restricted_image_opens_only_the_registered_source() {
+        struct Attachment;
+        impl crate::FileReadSource for Attachment {
+            fn source(&self, logical: &crate::AbsolutePath) -> Option<crate::AbsolutePath> {
+                logical
+                    .as_path()
+                    .ends_with("attachment.png")
+                    .then(|| crate::AbsolutePath::new(CHART).unwrap())
+            }
+        }
+        let tool = tool().with_read_source(Some(Arc::new(Attachment)));
+        let read = |name| {
+            block_on(tool.execute(
+                ReadImageRequest {
+                    path: tool.resolver.resolve(name).unwrap(),
+                },
+                ToolContext::default(),
+            ))
+        };
+        assert!(read("attachment.png").is_ok());
+        assert!(read(CHART).is_err());
     }
 
     #[test]

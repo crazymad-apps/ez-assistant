@@ -896,7 +896,8 @@ pub(crate) fn wav_bytes_to_pcm16_16k_mono(wav: &[u8]) -> Result<Vec<u8>, SpeechP
     if out_len.saturating_mul(2) > MAX_TTS_PCM_BYTES {
         return Err(SpeechProviderError::OutputTooLarge);
     }
-    let resampled = resample_pcm16_windowed_sinc(&mono, sample_rate, TARGET_SAMPLE_RATE_HZ, out_len);
+    let resampled =
+        resample_pcm16_windowed_sinc(&mono, sample_rate, TARGET_SAMPLE_RATE_HZ, out_len);
     let mut out = Vec::with_capacity(resampled.len() * 2);
     for sample in resampled {
         out.extend_from_slice(&sample.to_le_bytes());
@@ -1602,8 +1603,10 @@ mod tests {
         };
         let rms_mid = |pcm: &[u8]| -> f64 {
             let samples: Vec<i16> = pcm
-                .chunks_exact(2)
-                .map(|c| i16::from_le_bytes([c[0], c[1]]))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| i16::from_le_bytes(*c))
                 .collect();
             let slice = &samples[200..samples.len() - 200];
             let sum_sq: f64 = slice.iter().map(|&s| f64::from(s) * f64::from(s)).sum();

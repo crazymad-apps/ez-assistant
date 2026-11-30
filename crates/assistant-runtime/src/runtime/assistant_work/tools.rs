@@ -1,0 +1,371 @@
+//! 只在所属助理的主控父 Run 装配。含文件的派工走与私聊发布相同的逐路径授权。
+use super::super::{
+    assistant_chat::publish::{PublishFile, resolve_files},
+    controller::ControllerAuthorizationFacts,
+};
+use super::*;
+use agent_tools::{
+    FileBatchAuthorizationFacts, FileOperation, Tool, ToolContext, ToolError, ToolExecuteFuture,
+    ToolRegistry, ToolResolution, ToolSetSnapshot,
+};
+use agent_types::ToolName;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+enum Source {
+    Personal,
+    Center {
+        center_id: String,
+        organization_id: Option<String>,
+    },
+}
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Specialist {
+    name: String,
+    source: Source,
+}
+impl From<Specialist> for CustomAgentSelection {
+    fn from(value: Specialist) -> Self {
+        Self {
+            name: value.name,
+            source: match value.source {
+                Source::Personal => assistant_protocol::CustomAgentSource::Personal,
+                Source::Center {
+                    center_id,
+                    organization_id,
+                } => assistant_protocol::CustomAgentSource::Center {
+                    center_id,
+                    organization_id,
+                },
+            },
+        }
+    }
+}
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CreateInput {
+    title: String,
+    workspace_id: Option<String>,
+    specialist: Option<Specialist>,
+}
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ListInput {}
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ArchiveInput {
+    session_id: String,
+}
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SendInput {
+    session_id: String,
+    message: String,
+    #[serde(default)]
+    files: Vec<String>,
+    #[serde(default)]
+    start_goal: bool,
+    #[serde(default)]
+    interrupt: bool,
+}
+
+struct Create(WorkController);
+struct List(WorkController);
+struct Answer(WorkController);
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct AnswerInput {
+    session_id: String,
+    request_id: String,
+    answers: Vec<AnswerItem>,
+}
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct AnswerItem {
+    #[serde(default)]
+    selected_options: Vec<u32>,
+    #[serde(default)]
+    text: String,
+}
+impl Tool for Answer {
+    type Input = AnswerInput;
+    type ResolvedInput = AnswerInput;
+    type Output = &'static str;
+    fn name(&self) -> ToolName {
+        ToolName::new("answer_work_session_question").expect("static tool name")
+    }
+    fn description(&self) -> String {
+        "Answer one of your work session's pending questions. Supply one answer per question in order, with zero-based selected_options and/or text. A live wait continues immediately; a stopped session receives a new task.".into()
+    }
+    fn resolve(&self, input: AnswerInput) -> Result<ToolResolution<AnswerInput>, ToolError> {
+        facts(input)
+    }
+    fn execute<'a>(
+        &'a self,
+        input: AnswerInput,
+        context: ToolContext,
+    ) -> ToolExecuteFuture<'a, Self::Output> {
+        Box::pin(async move {
+            self.0
+                .answer(
+                    &session_id(input.session_id)?,
+                    input.request_id,
+                    input
+                        .answers
+                        .into_iter()
+                        .map(|a| assistant_protocol::FeedbackAnswer {
+                            selected_options: a.selected_options,
+                            text: a.text,
+                        })
+                        .collect(),
+                    call_id(&context)?,
+                )
+                .await
+                .map_err(tool_error)
+        })
+    }
+}
+struct Archive(WorkController);
+struct SendTask {
+    controller: WorkController,
+    resources: Option<Arc<dyn crate::ArtifactFiles>>,
+    restricted: bool,
+}
+#[derive(Serialize)]
+struct SendResolved {
+    session: SessionId,
+    message: String,
+    files: Vec<PublishFile>,
+    start_goal: bool,
+    interrupt: bool,
+}
+
+fn facts<T: Serialize>(value: T) -> Result<ToolResolution<T>, ToolError> {
+    let semantic =
+        serde_json::to_value(&value).map_err(|_| ToolError::invalid_input("invalid arguments"))?;
+    Ok(ToolResolution::with_facts(
+        value,
+        ControllerAuthorizationFacts,
+        semantic,
+    ))
+}
+fn tool_error(error: RuntimeError) -> ToolError {
+    ToolError::execution(error.to_protocol_info().message)
+}
+fn call_id(context: &ToolContext) -> Result<ToolCallId, ToolError> {
+    let id = context
+        .call_id()
+        .ok_or_else(|| ToolError::execution("missing tool call identity"))?;
+    ToolCallId::new(id.as_str()).map_err(|_| ToolError::invalid_input("invalid tool call identity"))
+}
+fn receipt(
+    controller: &WorkController,
+    context: &ToolContext,
+    tool: &str,
+) -> Result<IdempotencyKey, ToolError> {
+    let call = context
+        .call_id()
+        .ok_or_else(|| ToolError::execution("missing tool call identity"))?;
+    let state = controller.session.lock_state().map_err(tool_error)?;
+    let (exchange, index) = state
+        .journal
+        .as_ref()
+        .and_then(|journal| journal.pending_tool_position(&controller.run, call, tool))
+        .ok_or_else(|| ToolError::execution("missing pending work exchange"))?;
+    let identity = ToolCallId::new(crate::ChatReceipt::publish_key(exchange, index))
+        .map_err(|_| ToolError::execution("invalid work exchange identity"))?;
+    controller.key(&identity).map_err(tool_error)
+}
+fn session_id(raw: String) -> Result<SessionId, ToolError> {
+    SessionId::new(raw).map_err(|_| ToolError::invalid_input("invalid session id"))
+}
+impl Tool for Create {
+    type Input = CreateInput;
+    type ResolvedInput = CreateInput;
+    type Output = SessionId;
+    fn name(&self) -> ToolName {
+        ToolName::new("create_work_session").expect("static tool name")
+    }
+    fn description(&self) -> String {
+        "Create an empty work session for this assistant. Optionally select an equipped specialist by exact name and source. Send its first task separately.".into()
+    }
+    fn resolve(&self, input: CreateInput) -> Result<ToolResolution<CreateInput>, ToolError> {
+        facts(input)
+    }
+    fn execute<'a>(
+        &'a self,
+        input: CreateInput,
+        context: ToolContext,
+    ) -> ToolExecuteFuture<'a, SessionId> {
+        Box::pin(async move {
+            self.0
+                .create(
+                    input.title,
+                    input
+                        .workspace_id
+                        .map(WorkspaceId::new)
+                        .transpose()
+                        .map_err(|_| ToolError::invalid_input("invalid workspace id"))?,
+                    input.specialist.map(Into::into),
+                    &receipt(&self.0, &context, "create_work_session")?,
+                )
+                .await
+                .map_err(tool_error)
+        })
+    }
+}
+impl Tool for List {
+    type Input = ListInput;
+    type ResolvedInput = ListInput;
+    type Output = Vec<super::WorkSummary>;
+    fn name(&self) -> ToolName {
+        ToolName::new("list_work_sessions").expect("static tool name")
+    }
+    fn description(&self) -> String {
+        "List this assistant's active work sessions, running flag, queue length and pending questions. A null field means that detail could not be read. An empty question list means there are no pending questions.".into()
+    }
+    fn resolve(&self, input: ListInput) -> Result<ToolResolution<ListInput>, ToolError> {
+        facts(input)
+    }
+    fn execute<'a>(&'a self, _: ListInput, _: ToolContext) -> ToolExecuteFuture<'a, Self::Output> {
+        Box::pin(async move { self.0.list().await.map_err(tool_error) })
+    }
+}
+impl Tool for Archive {
+    type Input = ArchiveInput;
+    type ResolvedInput = SessionId;
+    type Output = SessionId;
+    fn name(&self) -> ToolName {
+        ToolName::new("archive_work_session").expect("static tool name")
+    }
+    fn description(&self) -> String {
+        "Archive one of this assistant's work sessions and stop its ongoing work.".into()
+    }
+    fn resolve(&self, input: ArchiveInput) -> Result<ToolResolution<SessionId>, ToolError> {
+        facts(session_id(input.session_id)?)
+    }
+    fn execute<'a>(&'a self, id: SessionId, _: ToolContext) -> ToolExecuteFuture<'a, SessionId> {
+        Box::pin(async move {
+            self.0.archive(&id).await.map_err(tool_error)?;
+            Ok(id)
+        })
+    }
+}
+impl Tool for SendTask {
+    type Input = SendInput;
+    type ResolvedInput = SendResolved;
+    type Output = super::super::controller::DeliveryReceipt;
+    fn name(&self) -> ToolName {
+        ToolName::new("send_to_work_session").expect("static tool name")
+    }
+    fn description(&self) -> String {
+        "Send a task to an owned work session, optionally with files. Use interrupt to redirect current work, or start_goal to start a long-running goal.".into()
+    }
+    fn resolve(&self, input: SendInput) -> Result<ToolResolution<SendResolved>, ToolError> {
+        let runtime = self.controller.runtime().map_err(tool_error)?;
+        let semantic =
+            serde_json::to_value(&input).map_err(|_| ToolError::invalid_input("invalid task"))?;
+        let (files, paths) = resolve_files(
+            &self.controller.session,
+            &runtime.attachments,
+            self.resources.as_deref(),
+            self.restricted,
+            input.files,
+        )?;
+        let resolved = SendResolved {
+            session: session_id(input.session_id)?,
+            message: input.message,
+            files,
+            start_goal: input.start_goal,
+            interrupt: input.interrupt,
+        };
+        Ok(if paths.is_empty() {
+            ToolResolution::with_facts(resolved, ControllerAuthorizationFacts, semantic)
+        } else {
+            ToolResolution::with_facts(
+                resolved,
+                FileBatchAuthorizationFacts {
+                    operation: FileOperation::Read,
+                    paths,
+                },
+                semantic,
+            )
+        })
+    }
+    fn execute<'a>(
+        &'a self,
+        input: SendResolved,
+        context: ToolContext,
+    ) -> ToolExecuteFuture<'a, Self::Output> {
+        Box::pin(async move {
+            let runtime = self.controller.runtime().map_err(tool_error)?;
+            let _op = runtime.operation_gate.read().await;
+            runtime.ensure_running().map_err(tool_error)?;
+            let _binding = runtime.model_binding_gate.read().await;
+            self.controller
+                .assistant(&runtime)
+                .await
+                .map_err(tool_error)?;
+            let target = self
+                .controller
+                .target(&runtime, &input.session)
+                .await
+                .map_err(tool_error)?;
+            let delivery = super::super::controller::WorkDelivery {
+                key: receipt(&self.controller, &context, "send_to_work_session")?,
+                controller: &self.controller,
+                runtime: &runtime,
+                files: input.files,
+                resources: self.resources.as_deref(),
+                interrupt: input.interrupt,
+            };
+            let call = call_id(&context)?;
+            runtime
+                .controller_tool_coordinator()
+                .deliver_to(
+                    super::super::controller::TaskDelivery {
+                        controller: self.controller.session.id(),
+                        run: &self.controller.run,
+                        call: &call,
+                        message: input.message,
+                        start_goal: input.start_goal,
+                    },
+                    &target,
+                    Some(delivery),
+                )
+                .await
+                .map_err(tool_error)
+        })
+    }
+}
+mod peers;
+
+pub(in crate::runtime) fn work_tool_set(
+    controller: WorkController,
+    resources: Option<Arc<dyn crate::ArtifactFiles>>,
+    restricted: bool,
+    restricted_requests: bool,
+) -> Result<ToolSetSnapshot, agent_tools::RegisterToolError> {
+    let mut registry = ToolRegistry::new();
+    registry.register(Create(controller.clone()))?;
+    registry.register(List(controller.clone()))?;
+    registry.register(Archive(controller.clone()))?;
+    registry.register(Answer(controller.clone()))?;
+    peers::register(
+        &mut registry,
+        &controller,
+        resources.clone(),
+        restricted,
+        restricted_requests,
+    )?;
+    registry.register(SendTask {
+        controller,
+        resources,
+        restricted,
+    })?;
+    Ok(registry.snapshot())
+}

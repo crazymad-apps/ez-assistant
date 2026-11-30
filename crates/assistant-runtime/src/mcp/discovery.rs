@@ -84,11 +84,7 @@ impl McpRunDisclosure {
         if let Some(context) = &self.context {
             return Ok(Some(context.clone()));
         }
-        let had_mcp = conversation.messages.iter().any(|message| matches!(message,
-            agent_types::ConversationMessage::User(user) if user.parts.iter().any(|part| matches!(part,
-                agent_types::UserPart::InternalContext(part) if matches!(part.kind.as_str(),
-                    "mcp_server_directory" | "mcp_server_selection")))));
-        if had_mcp {
+        if previous_disclosures(conversation).next_back().is_some() {
             empty_directory().map(Some)
         } else {
             Ok(None)
@@ -101,23 +97,57 @@ impl McpRunDisclosure {
         permission_scopes: &[PermissionFileScope],
         variant: AgentVariant,
         selection: Option<&StoredMcpSelection>,
+        allowlist: Option<&[assistant_protocol::AgentCapabilityReference]>,
     ) -> RuntimeResult<Self> {
-        match selection {
+        let mut disclosure = match selection {
             Some(selection) => compile_selected_disclosure(
                 registry,
                 permission_coordinator,
                 permission_scopes,
                 variant,
                 selection,
-            ),
-            None => Ok(compile_default_disclosure(
+                allowlist,
+            )?,
+            None => compile_default_disclosure(
                 registry,
                 permission_coordinator,
                 permission_scopes,
                 variant,
-            )),
-        }
+                allowlist,
+            ),
+        };
+        disclosure.scope.restrict(allowlist);
+        Ok(disclosure)
     }
+}
+
+fn disclosure_parts(
+    user: &UserMessage,
+) -> impl DoubleEndedIterator<Item = &agent_types::InternalContextPart> {
+    user.parts.iter().filter_map(|part| match part {
+        agent_types::UserPart::InternalContext(part)
+            if matches!(
+                part.kind.as_str(),
+                "mcp_server_directory" | "mcp_server_selection"
+            ) =>
+        {
+            Some(part)
+        }
+        _ => None,
+    })
+}
+
+fn previous_disclosures(
+    conversation: &agent_types::ConversationSnapshot,
+) -> impl DoubleEndedIterator<Item = &agent_types::InternalContextPart> {
+    conversation
+        .messages
+        .iter()
+        .filter_map(|message| match message {
+            agent_types::ConversationMessage::User(user) => Some(user),
+            _ => None,
+        })
+        .flat_map(disclosure_parts)
 }
 
 /// 按当前会话中最新目录摘要对比变化：新增、变更或清空都会在下一次输入增量刷新，
@@ -174,9 +204,15 @@ pub(crate) fn refresh_directory(
     permission_coordinator: &PermissionCoordinator,
     permission_scopes: &[PermissionFileScope],
     variant: AgentVariant,
+    allowlist: Option<&[assistant_protocol::AgentCapabilityReference]>,
 ) -> RuntimeResult<UserMessage> {
-    let disclosure =
-        compile_default_disclosure(registry, permission_coordinator, permission_scopes, variant);
+    let disclosure = compile_default_disclosure(
+        registry,
+        permission_coordinator,
+        permission_scopes,
+        variant,
+        allowlist,
+    );
     if let Some(context) = disclosure.context {
         return Ok(context);
     }
@@ -294,6 +330,12 @@ impl Tool for DiscoverMcpTools {
                 .catalog_server(&input.server_key)
                 .map_err(|_| ToolError::execution("mcp_catalog_unavailable"))?
                 .ok_or_else(|| ToolError::execution("mcp_catalog_changed"))?;
+            if !self
+                .scope
+                .permits_source(&server.server_key, server.plugin_name.as_deref())
+            {
+                return Err(ToolError::execution("mcp_server_outside_scope"));
+            }
             let mut denied = BTreeSet::new();
             for tool in &server.tools {
                 if self
@@ -551,6 +593,7 @@ fn compile_default_disclosure(
     permission_coordinator: &PermissionCoordinator,
     permission_scopes: &[PermissionFileScope],
     variant: AgentVariant,
+    allowlist: Option<&[assistant_protocol::AgentCapabilityReference]>,
 ) -> McpRunDisclosure {
     let servers = match registry.catalog_snapshot() {
         Ok(servers) => servers,
@@ -559,6 +602,13 @@ fn compile_default_disclosure(
     let mut entries = Vec::new();
     let mut keys = BTreeSet::new();
     for server in servers {
+        if !super::tool::permits_source(
+            allowlist,
+            &server.server_key,
+            server.plugin_name.as_deref(),
+        ) {
+            continue;
+        }
         let visible = server.tools.iter().any(|tool| {
             permission_coordinator
                 .mcp_tool_is_explicitly_denied(
@@ -604,10 +654,21 @@ fn compile_selected_disclosure(
     permission_scopes: &[PermissionFileScope],
     variant: AgentVariant,
     selection: &StoredMcpSelection,
+    allowlist: Option<&[assistant_protocol::AgentCapabilityReference]>,
 ) -> RuntimeResult<McpRunDisclosure> {
+    if allowlist.is_some_and(|entries| {
+        !entries
+            .iter()
+            .any(|entry| entry.name == selection.server_key.as_str())
+    }) {
+        return Ok(empty_disclosure());
+    }
     let server = registry
         .catalog_server(&selection.server_key)?
         .ok_or(RuntimeError::McpServerUnavailable)?;
+    if !super::tool::permits_source(allowlist, &server.server_key, server.plugin_name.as_deref()) {
+        return Ok(empty_disclosure());
+    }
     let mut visible = Vec::new();
     for tool in &server.tools {
         if !permission_coordinator.mcp_tool_is_explicitly_denied(

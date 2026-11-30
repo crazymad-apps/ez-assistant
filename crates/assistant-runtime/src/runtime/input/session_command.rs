@@ -231,11 +231,19 @@ pub(super) async fn execute_session_command(
         crate::shell::append_switch_previous(&mut message, *previous_shell)?;
     }
     if matches!(result, StoredSessionCommandResult::Mcp(_)) {
+        let capabilities = super::super::assistant_capability::load(
+            context.store.as_ref(),
+            session.assistant_id.as_ref(),
+        )
+        .await?;
         let directory = crate::mcp::refresh_directory(
             context.mcp_registry.as_ref(),
             context.permission_coordinator.as_ref(),
             &session.permission_scopes(),
             command.agent_variant,
+            capabilities
+                .as_ref()
+                .map(|c| c.capabilities.mcp_allowlist.as_slice()),
         )?;
         message.parts.extend(directory.parts);
     }

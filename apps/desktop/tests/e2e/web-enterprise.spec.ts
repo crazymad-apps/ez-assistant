@@ -108,6 +108,14 @@ const center = createServer(async (request, response) => {
     response.writeHead(200, { 'Content-Type': 'text/event-stream' });
     const id = `f02-response-${model_calls.length}`;
     const text = `${organization_request ? '企业' : '个人'}回复 ${body.model} ${model_calls.length}`;
+    if (organization_request && body.model === 'f01-assistant' && body.messages.at(-1)?.role === 'user'
+        && body.tools?.some((tool: { function?: { name: string } }) => tool.function?.name === 'publish_message')) {
+      const call = { index: 0, id: 'publish-' + id, type: 'function',
+        function: { name: 'publish_message', arguments: JSON.stringify({ parts: [{ type: 'text', text: '已收到本人的报价单。' }] }) } };
+      const choice = { index: 0, delta: { role: 'assistant', tool_calls: [call] }, finish_reason: 'tool_calls' };
+      response.write(`data: ${JSON.stringify({ id, model: body.model, choices: [choice] })}\n\n`);
+      return response.end('data: [DONE]\n\n');
+    }
     for (const [delta, finish_reason] of [[{ role: 'assistant', content: text }, null], [{}, 'stop']]) {
       response.write(`data: ${JSON.stringify({ id, model: body.model, choices: [{ index: 0, delta, finish_reason }] })}\n\n`);
     }
@@ -442,12 +450,87 @@ test('中心模型只读展示、刷新切换与失败保留', async ({ page }, 
   await page.screenshot({ path: info.outputPath('managed-model-unavailable.png'), animations: 'disabled' });
 });
 
-test('企业与个人模型同名时按来源执行，组织切换后恢复独立配置', async ({ page }, info) => {
+test('企业工作台按登录用户隔离助理、私聊、头像、文件及换号后的阅读状态', async ({ page }) => {
+  const model = 'f01-assistant';
+  managed_model = organizationChatConfiguration(model, [model], '测试组织模型');
+  const switchMode = async () => {
+    await page.getByRole('radio', { name: '助理模式' }).click();
+  };
+  const create = async (name: string, with_avatar = false) => {
+    await page.getByRole('button', { name: '新建助理', exact: true }).first().click();
+    const dialog = page.getByRole('dialog', { name: '新建助理' });
+    await dialog.getByLabel('名称', { exact: true }).fill(name);
+    if (with_avatar) {
+      await dialog.locator('input[type=file]').setInputFiles({
+        name: 'avatar.png', mimeType: 'image/png',
+        buffer: await readFile(join(import.meta.dirname, '../../src-tauri/icons/32x32.png')),
+      });
+      await page.getByRole('dialog', { name: '裁剪头像' }).getByRole('button', { name: '使用', exact: true }).click();
+    }
+    await dialog.getByRole('button', { name: '创建', exact: true }).click();
+    await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+  };
+  const chat = page.getByRole('region', { name: '助理私聊' });
+  const input = chat.getByRole('textbox', { name: '输入消息' });
+  try {
+    await login(page, 'alice');
+    await switchMode();
+    await create('Alice 的采购助理', true);
+    await expect(page.getByRole('navigation', { name: '助理列表' }).getByRole('button', { name: /Alice 的采购助理/ }).locator('img')).toBeVisible();
+    await expect(chat.locator('header img')).toHaveCount(0);
+    const uploaded = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/chat/files'));
+    await chat.locator('input[type=file]:not([accept])').setInputFiles({
+      name: '报价单.txt', mimeType: 'text/plain', buffer: Buffer.from('Alice 的私聊附件'),
+    });
+    const response = await uploaded;
+    expect(response.ok()).toBe(true);
+    const { file_id } = await response.json();
+    expect(file_id).toEqual(expect.any(String));
+    const assistant_path = new URL(response.url()).pathname.split('/chat/files')[0];
+    const assistant_id = assistant_path.split('/').at(-1);
+    await input.fill('请核对我的报价单');
+    await chat.getByRole('button', { name: '发送', exact: true }).click();
+    await expect(chat.getByText('已收到本人的报价单。')).toBeVisible();
+    const downloading = page.waitForEvent('download');
+    await chat.getByRole('button', { name: '下载' }).click();
+    expect(await readFile((await (await downloading).path())!, 'utf8')).toBe('Alice 的私聊附件');
+    await input.fill('Alice 的未发送草稿');
+    await logout(page, 'Alice');
+    await login(page, 'bob');
+    await expect(page.getByRole('radio', { name: '协作模式' })).toHaveAttribute('aria-checked', 'true');
+    await switchMode();
+    await expect(chat.getByText('还没有助理')).toBeVisible();
+    await create('Bob 的采购助理');
+    await expect(input).toHaveValue('');
+    await expect(chat.getByText('请核对我的报价单')).toHaveCount(0);
+    expect(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).not.toContain('Alice 的未发送草稿');
+
+    const { token } = await nativeLogin('bob');
+    const headers = { ...compatibilityHeaders(), Authorization: 'Bearer ' + token };
+    for (const type of ['get_assistant_chat', 'prepare_delete_assistant']) {
+      const read = await fetch(address + '/commands', { method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ request_id: crypto.randomUUID(), command: { scope: 'runtime', payload: { type, payload: { assistant_id } } } }),
+      });
+      expect(read.status).toBe(404);
+    }
+    for (const path of ['/avatar', '/chat/files/' + file_id + '/download']) {
+      const read = await fetch(address + assistant_path + path, { headers });
+      expect([400, 404]).toContain(read.status);
+    }
+    await logout(page, 'Bob');
+    await login(page, 'alice');
+    await expect(chat.getByRole('heading', { name: 'Alice 的采购助理' })).toBeVisible();
+    await expect(chat.getByText('已收到本人的报价单。')).toBeVisible();
+    await expect(page.getByText('Bob 的采购助理')).toHaveCount(0);
+  } finally {
+    managed_model = null;
+  }
+});
+
+function organizationChatConfiguration(default_model: string, visible: string[], provider_name: string) {
   const port = (center.address() as { port: number }).port;
   const provider_instance_id = identity(1).center_id;
-  const default_id = 'gpt-4.1';
-  const alternative_id = 'f02-organization-alt';
-  const provider_name = '同名服务商';
   const parameters = {
     context_window_tokens: { state: 'known', value: 16384 },
     max_input_tokens: { state: 'unknown' },
@@ -464,7 +547,7 @@ test('企业与个人模型同名时按来源执行，组织切换后恢复独�
     reasoning_efforts: null,
     default_reasoning_effort: null,
   };
-  const configuration = (default_model: string, visible: string[]) => ({
+  return {
     center_id: identity(1).center_id, organization_id,
     allow_member_selection: visible.length > 1,
     default_model: { provider_instance_id, model_id: default_model },
@@ -475,10 +558,22 @@ test('企业与个人模型同名时按来源执行，组织切换后恢复独�
       server_history_enabled: false, server_history_support: 'unsupported',
       models: visible.map(model_id => ({ state: 'ready', model_id, parameters, server_history_binding: null })),
     }],
-  });
+  };
+}
+
+test('企业与个人模型同名时按来源执行，组织切换后恢复独立配置', async ({ page }, info) => {
+  const port = (center.address() as { port: number }).port;
+  const default_id = 'gpt-4.1';
+  const alternative_id = 'f02-organization-alt';
+  const provider_name = '同名服务商';
+  const configuration = (default_model: string, visible: string[]) => organizationChatConfiguration(default_model, visible, provider_name);
   const model_trigger = page.getByRole('button', { name: '模型设置', exact: true });
   const model_menu = page.getByRole('menu', { name: '模型设置', exact: true });
   const follow = page.getByRole('menuitemradio', { name: '跟随组织默认', exact: true });
+  // 管理服务商、推理强度均有独立分隔线，只核对企业和个人模型的分组边界。
+  const sourceDividers = () => model_menu.getByRole('separator').evaluateAll(
+    lines => lines.filter(line => line.nextElementSibling?.textContent === '个人模型').length,
+  );
   const dialog = page.getByRole('dialog', { name: '设置', exact: true });
   const button = (name: string) => dialog.getByRole('button', { name, exact: true });
   const provider_options = () => page.getByRole('menuitem', { name: provider_name, exact: true });
@@ -512,7 +607,7 @@ test('企业与个人模型同名时按来源执行，组织切换后恢复独�
     await expect(model_trigger).toContainText('跟随组织默认');
     await model_trigger.click();
     await expect(follow).toHaveAttribute('aria-checked', 'true');
-    await expect(model_menu.getByRole('separator')).toHaveCount(0);
+    await expect.poll(sourceDividers).toBe(0);
     await expect(provider_options()).toHaveCount(1);
     await page.keyboard.press('Escape');
     await pick(0, alternative_id);
@@ -563,10 +658,7 @@ test('企业与个人模型同名时按来源执行，组织切换后恢复独�
     await expect(follow).toHaveAttribute('aria-checked', 'false');
     await expect(model_menu.getByText('企业模型', { exact: true })).toBeVisible();
     await expect(model_menu.getByText('个人模型', { exact: true })).toBeVisible();
-    // 推理强度另有分隔线，来源分隔线应紧靠个人分组标题。
-    await expect.poll(() => model_menu.getByRole('separator').evaluateAll(
-      lines => lines.filter(line => line.nextElementSibling?.textContent === '个人模型').length,
-    )).toBe(1);
+    await expect.poll(sourceDividers).toBe(1);
     await expect(provider_options().first()).toHaveAccessibleDescription('企业模型');
     await expect(provider_options().last()).toHaveAccessibleDescription('个人模型');
     await expect(follow).toBeFocused();
@@ -616,7 +708,7 @@ test('企业与个人模型同名时按来源执行，组织切换后恢复独�
     await expect(dialog.getByText('管理员尚未配置组织默认模型。', { exact: true })).toBeVisible();
     await closeSettings();
     await model_trigger.click();
-    await expect(model_menu.getByRole('separator')).toHaveCount(0);
+    await expect.poll(sourceDividers).toBe(0);
     await expect(provider_options()).toHaveCount(1);
     await page.keyboard.press('Escape');
 
@@ -626,7 +718,7 @@ test('企业与个人模型同名时按来源执行，组织切换后恢复独�
     await expect(follow).toHaveAttribute('aria-checked', 'true');
     await expect(model_menu.getByText('暂无服务商', { exact: true })).toBeVisible();
     await expect(provider_options()).toHaveCount(0);
-    await expect(model_menu.getByRole('separator')).toHaveCount(0);
+    await expect.poll(sourceDividers).toBe(0);
     await page.keyboard.press('Escape');
     await switchOrganization('空模型组织', '测试组织');
     await openSettings();
@@ -635,7 +727,7 @@ test('企业与个人模型同名时按来源执行，组织切换后恢复独�
     await button('删除服务商').click();
     const delete_dialog = page.getByRole('dialog', { name: `删除“${provider_name}”？` });
     await delete_dialog.getByRole('button', { name: '删除服务商', exact: true }).click();
-    await expect(dialog.getByText('添加服务商后即可配置个人模型。', { exact: true })).toBeVisible();
+    await expect(dialog.getByText('暂无个人服务商', { exact: true })).toBeVisible();
   } finally {
     hold_prompt = undefined;
     release_model?.();

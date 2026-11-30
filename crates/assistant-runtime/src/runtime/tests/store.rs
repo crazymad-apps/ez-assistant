@@ -291,6 +291,21 @@ impl RuntimeStore for FaultInjectingStore {
     fn mark_schedule_deleting(&self, id: assistant_protocol::ScheduleId) -> StoreFuture<'_, bool> {
         self.inner.mark_schedule_deleting(id)
     }
+    fn retire_legacy_controller(&self, id: assistant_protocol::SessionId) -> StoreFuture<'_, bool> {
+        self.inner.retire_legacy_controller(id)
+    }
+    fn drop_schedule_report_target(
+        &self,
+        id: assistant_protocol::ScheduleExecutionId,
+    ) -> StoreFuture<'_, ()> {
+        self.inner.drop_schedule_report_target(id)
+    }
+    fn invalidate_schedule_targets(
+        &self,
+        target: assistant_protocol::ScheduleReportTarget,
+    ) -> StoreFuture<'_, u32> {
+        self.inner.invalidate_schedule_targets(target)
+    }
 
     fn archive_schedule_result(
         &self,
@@ -364,8 +379,9 @@ impl RuntimeStore for FaultInjectingStore {
         &self,
         offset: u32,
         limit: u32,
+        owner: Option<assistant_protocol::ScheduleOwner>,
     ) -> StoreFuture<'_, crate::StoredSchedulePage> {
-        self.inner.list_schedules(offset, limit)
+        self.inner.list_schedules(offset, limit, owner)
     }
     fn get_schedule(
         &self,
@@ -724,6 +740,104 @@ impl RuntimeStore for FaultInjectingStore {
         self.inner.set_skill_enabled(change)
     }
 
+    fn chat_messages(
+        &self,
+        assistant_id: assistant_protocol::AssistantId,
+        read: crate::ChatRead,
+    ) -> StoreFuture<'_, Vec<assistant_protocol::AssistantChatMessage>> {
+        self.inner.chat_messages(assistant_id, read)
+    }
+
+    fn browse_chat(
+        &self,
+        assistant_id: assistant_protocol::AssistantId,
+        browse: crate::ChatBrowse,
+    ) -> StoreFuture<'_, crate::ChatBrowseResult> {
+        self.inner.browse_chat(assistant_id, browse)
+    }
+    fn append_chat_message(
+        &self,
+        message: crate::NewChatMessage,
+    ) -> StoreFuture<'_, assistant_protocol::AssistantChatMessage> {
+        self.inner.append_chat_message(message)
+    }
+    fn record_chat_handoff(&self, handoff: crate::ChatHandoff) -> StoreFuture<'_, ()> {
+        self.inner.record_chat_handoff(handoff)
+    }
+    fn save_chat_file(
+        &self,
+        request: crate::NewChatFile,
+    ) -> StoreFuture<'_, assistant_protocol::AssistantChatFile> {
+        self.inner.save_chat_file(request)
+    }
+    fn get_chat_file(
+        &self,
+        assistant_id: assistant_protocol::AssistantId,
+        file_id: assistant_protocol::AssistantFileId,
+    ) -> StoreFuture<'_, Option<crate::StoredChatFile>> {
+        self.inner.get_chat_file(assistant_id, file_id)
+    }
+    fn import_session_files(
+        &self,
+        request: crate::ImportSessionFiles,
+    ) -> StoreFuture<'_, Vec<crate::StoredAttachment>> {
+        self.inner.import_session_files(request)
+    }
+    fn link_chat_file(
+        &self,
+        link: crate::ChatFileLink,
+    ) -> StoreFuture<'_, crate::StoredAttachment> {
+        self.inner.link_chat_file(link)
+    }
+    fn assistant_deletion_scope(
+        &self,
+        id: assistant_protocol::AssistantId,
+    ) -> StoreFuture<'_, Option<crate::AssistantDeletionScope>> {
+        self.inner.assistant_deletion_scope(id)
+    }
+    fn mark_assistant_deleting(
+        &self,
+        id: assistant_protocol::AssistantId,
+        now: i64,
+    ) -> StoreFuture<'_, ()> {
+        self.inner.mark_assistant_deleting(id, now)
+    }
+    fn finish_assistant_deletion(
+        &self,
+        id: assistant_protocol::AssistantId,
+    ) -> StoreFuture<'_, Vec<AcceptedInput>> {
+        self.inner.finish_assistant_deletion(id)
+    }
+    fn set_assistant_avatar(
+        &self,
+        id: assistant_protocol::AssistantId,
+        upload: crate::StagedBlobUpload,
+        now: i64,
+    ) -> StoreFuture<'_, ()> {
+        self.inner.set_assistant_avatar(id, upload, now)
+    }
+    fn assistant_avatar(
+        &self,
+        id: assistant_protocol::AssistantId,
+    ) -> StoreFuture<'_, Option<crate::StoredAssistantAvatar>> {
+        self.inner.assistant_avatar(id)
+    }
+    fn expire_chat_files(&self, cutoff: i64) -> StoreFuture<'_, ()> {
+        self.inner.expire_chat_files(cutoff)
+    }
+    fn assistants(
+        &self,
+        lookup: crate::AssistantLookup,
+    ) -> StoreFuture<'_, Vec<crate::StoredAssistant>> {
+        self.inner.assistants(lookup)
+    }
+    fn update_assistant(
+        &self,
+        snapshot: assistant_protocol::AssistantSnapshot,
+    ) -> StoreFuture<'_, ()> {
+        self.inner.update_assistant(snapshot)
+    }
+
     fn list_custom_agents(&self) -> StoreFuture<'_, Vec<crate::StoredCustomAgent>> {
         self.inner.list_custom_agents()
     }
@@ -1042,6 +1156,14 @@ impl RuntimeStore for FaultInjectingStore {
         key: &assistant_protocol::IdempotencyKey,
     ) -> StoreFuture<'_, Option<crate::StoredRequestAcceptance>> {
         self.inner.find_request_acceptance(session, key)
+    }
+
+    fn accept_assistant_message(
+        &self,
+        send: crate::PeerSend,
+        input: Option<NewStoredInput>,
+    ) -> StoreFuture<'_, crate::PeerAdmission> {
+        self.inner.accept_assistant_message(send, input)
     }
 
     fn accept_input(&self, input: NewStoredInput) -> StoreFuture<'_, AcceptedInput> {

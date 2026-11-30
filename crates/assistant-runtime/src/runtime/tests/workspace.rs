@@ -613,35 +613,6 @@ async fn workspace_update_changes_current_projection_but_not_existing_session_en
     assert_eq!(context.additional_directories, vec!["/workspace/docs"]);
     assert!(!context.directories_match_current);
 
-    let controller_session_id = runtime
-        .create_session_inner(
-            CreateSessionRequest::default(),
-            crate::SessionRole::Controller,
-            "Controller",
-        )
-        .await
-        .expect("create controller")
-        .session
-        .session_id;
-    let managed = runtime
-        .controller_tool_coordinator()
-        .list_managed_sessions(&controller_session_id)
-        .await
-        .expect("managed sessions");
-    let managed_existing = managed
-        .iter()
-        .find(|session| session.session_id == existing.session_id.as_str())
-        .expect("existing session is managed");
-    assert_eq!(managed_existing.workspace_label.as_deref(), Some("Renamed"));
-    assert_eq!(
-        managed_existing.workspace_primary_directory.as_deref(),
-        Some("/workspace/primary")
-    );
-    assert_eq!(
-        managed_existing.workspace_additional_directories,
-        vec!["/workspace/docs"]
-    );
-
     let new_session = runtime
         .create_session(CreateSessionRequest {
             title: None,

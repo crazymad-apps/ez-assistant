@@ -23,6 +23,7 @@ pub enum ReasoningReplayPolicy {
 /// Codec 不判断 Provider 名称；reasoning 字段名、generation 参数支持和
 /// max tokens 字段名等差异都通过 ChatProtocolAdapter 显式表达，测试可以直接用字面量构造方言。
 pub struct ChatProtocolAdapter {
+    pub(crate) compatible_stream: bool,
     /// Provider 标识；同时用作 ProviderOptions 命名空间和响应模型的 provider。
     pub(crate) provider: ProviderId,
     /// Provider 使用的通信协议标识；本 crate 固定为 `openai.chat_completions`。
@@ -78,6 +79,12 @@ pub struct ChatProtocolAdapter {
 }
 
 impl ChatProtocolAdapter {
+    /// Permit minimal gateway chunks and retain raw arguments for tool-error feedback.
+    pub fn with_compatible_stream(mut self, enabled: bool) -> Self {
+        self.compatible_stream = enabled;
+        self
+    }
+
     /// OpenCode 的显式兼容方言；模型能力由宿主固定配置提供。
     pub fn opencode() -> Self {
         Self::openai_compatible(ProviderId::new("opencode").expect("static OpenCode provider id"))
@@ -91,6 +98,7 @@ impl ChatProtocolAdapter {
     pub fn openai_compatible(provider: ProviderId) -> Self {
         Self {
             provider,
+            compatible_stream: false,
             protocol: ProtocolId::new("openai.chat_completions")
                 .expect("`openai.chat_completions` is a valid protocol id"),
             reasoning_response_fields: Vec::new(),
@@ -145,6 +153,7 @@ impl ChatProtocolAdapter {
     pub fn deepseek() -> Self {
         Self {
             provider: ProviderId::new("deepseek").expect("`deepseek` is a valid provider id"),
+            compatible_stream: false,
             protocol: ProtocolId::new("openai.chat_completions")
                 .expect("`openai.chat_completions` is a valid protocol id"),
             reasoning_response_fields: vec!["reasoning_content".to_owned()],
@@ -173,6 +182,7 @@ impl ChatProtocolAdapter {
     pub fn vllm() -> Self {
         Self {
             provider: ProviderId::new("vllm").expect("`vllm` is a valid provider id"),
+            compatible_stream: false,
             protocol: ProtocolId::new("openai.chat_completions")
                 .expect("`openai.chat_completions` is a valid protocol id"),
             reasoning_response_fields: vec!["reasoning".to_owned(), "reasoning_content".to_owned()],

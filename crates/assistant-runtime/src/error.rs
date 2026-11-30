@@ -16,6 +16,20 @@ use crate::{
 /// Runtime 操作失败。
 #[derive(Debug, Error)]
 pub enum RuntimeError {
+    #[error("invalid assistant chat reference")]
+    AssistantChatReferenceInvalid,
+    #[error("chat upload is no longer available")]
+    AssistantChatUploadUnavailable,
+    #[error("assistant reply was not published")]
+    AssistantReplyUnpublished,
+    #[error("assistant was not found")]
+    AssistantNotFound,
+    #[error("assistant deletion acceptance was not confirmed before the deadline")]
+    AssistantDeletionTimeout,
+    #[error("assistant is being deleted")]
+    AssistantDeleting,
+    #[error("invalid assistant avatar")]
+    AssistantAvatarInvalid,
     #[error("schedule was not found")]
     ScheduleNotFound,
     #[error("schedule execution was not found")]
@@ -303,6 +317,34 @@ impl RuntimeError {
             Self::ScheduleBusy => RuntimeErrorInfo::new(
                 RuntimeErrorCode::ScheduleBusy,
                 "a schedule execution still occupies this plan",
+            ),
+            Self::AssistantDeletionTimeout => RuntimeErrorInfo::new(
+                RuntimeErrorCode::Timeout,
+                "未能在时限内确认删除已受理，请刷新助理列表后重试。",
+            ),
+            Self::AssistantReplyUnpublished => RuntimeErrorInfo::new(
+                RuntimeErrorCode::ModelExecutionFailed,
+                "模型未能将回复发布到私聊。",
+            ),
+            Self::AssistantChatUploadUnavailable => RuntimeErrorInfo::new(
+                RuntimeErrorCode::AttachmentUnavailable,
+                "chat upload is no longer available",
+            ),
+            Self::AssistantChatReferenceInvalid => RuntimeErrorInfo::new(
+                RuntimeErrorCode::AssistantChatReferenceInvalid,
+                "invalid assistant chat reference",
+            ),
+            Self::AssistantNotFound => RuntimeErrorInfo::new(
+                RuntimeErrorCode::AssistantNotFound,
+                "assistant was not found",
+            ),
+            Self::AssistantAvatarInvalid => RuntimeErrorInfo::new(
+                RuntimeErrorCode::AssistantAvatarInvalid,
+                "avatar must be PNG, JPEG or WebP and at most 1 MiB",
+            ),
+            Self::AssistantDeleting => RuntimeErrorInfo::new(
+                RuntimeErrorCode::AssistantDeleting,
+                "assistant is being deleted",
             ),
             Self::ScheduleNotFound => {
                 RuntimeErrorInfo::new(RuntimeErrorCode::ScheduleNotFound, "schedule was not found")

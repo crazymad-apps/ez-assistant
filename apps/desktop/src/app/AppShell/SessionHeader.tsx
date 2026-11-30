@@ -29,15 +29,12 @@ export const SessionHeader = observer(function SessionHeader({ session, sidebar_
   const [title, setTitle] = useState(session?.title ?? "");
   const [delete_preview, setDeletePreview] = useState<PrepareDeleteSessionResult | null>(null);
   const [clear_open, setClearOpen] = useState(false);
-  const [proxy_error, setProxyError] = useState<string | null>(null);
   const cancel_blur_ref = useRef(false);
   const input_method = useInputMethodGuard();
   const is_archived = session?.lifecycle === "archived";
   const new_session_draft = store.new_session_drafts.get(store.navigation.selected_draft_key);
   const session_view = session ? store.projection.session_views.get(session.session_id) : undefined;
   const is_controller = session?.role === "controller";
-  const is_proxied = Boolean(session?.proxy);
-  const controller_available = store.projection.application?.controller_availability.status === "available";
   const blocks_archive = Boolean(
     session?.active_run_id
     || session?.queued_input_count
@@ -56,7 +53,6 @@ export const SessionHeader = observer(function SessionHeader({ session, sidebar_
     setEditing(false);
     setTitle(session?.title ?? "");
     setClearOpen(false);
-    setProxyError(null);
   }, [session?.session_id, session?.title, store.navigation.selected_draft_key]);
 
   function finishEdit() {
@@ -103,17 +99,6 @@ export const SessionHeader = observer(function SessionHeader({ session, sidebar_
     const result = await store.clearSession(session.session_id, session_view.conversation_generation);
     if (result) {
       setClearOpen(false);
-    }
-  }
-
-  async function toggleProxy() {
-    if (!session || is_controller) {
-      return;
-    }
-    setProxyError(null);
-    const saved = await store.setSessionProxy(session.session_id, !is_proxied);
-    if (!saved) {
-      setProxyError(store.interaction_error ?? "未能更新主控代理状态。");
     }
   }
 
@@ -173,31 +158,6 @@ export const SessionHeader = observer(function SessionHeader({ session, sidebar_
         {session?.custom_agent && <span className={styles.session_role_badge} title="创建会话时冻结的智能体配置">
           {session.custom_agent.name} · {session.custom_agent.source.type === "center" ? "企业" : "个人"}
         </span>}
-        {session && !is_controller && !store.remote_device && (
-          <div
-            className={styles.proxy_control}
-            title={!controller_available ? "主控会话暂不可用" : undefined}
-          >
-            <span>主控代理</span>
-            <button
-              aria-checked={is_proxied}
-              aria-label="主控代理"
-              disabled={
-                is_archived
-                || !controller_available
-                || store.pending_proxy_session_id === session.session_id
-              }
-              onClick={() => void toggleProxy()}
-              role="switch"
-              type="button"
-            >
-              <i />
-            </button>
-          </div>
-        )}
-        {is_proxied && session && session.queued_input_count > 0 && (
-          <span className={styles.proxy_queue_hint}>现有队列处理完毕后报告最新结果</span>
-        )}
       </div>
       <div className={styles.session_actions}>
         {<PendingNotifications key={store.pending_notifications.scope} />}
@@ -320,7 +280,6 @@ export const SessionHeader = observer(function SessionHeader({ session, sidebar_
         >
           <p>将永久删除 <strong>{session.title}</strong> 的消息、运行、队列、审批和工作状态，并重建系统上下文。</p>
           <p>会话身份、工作目录、附件文件和私有目录会保留，此操作无法撤销。</p>
-          <p>{is_controller ? "该会话仍保留主控身份。" : is_proxied ? "清空后当前主控代理关系仍保留。" : "该会话仍保持普通会话身份。"}</p>
           {store.interaction_error && <p role="alert">{store.interaction_error}</p>}
         </SessionActionDialog>
       )}
@@ -341,7 +300,6 @@ export const SessionHeader = observer(function SessionHeader({ session, sidebar_
         </SessionActionDialog>
       )}
       </PresenceBoundary>
-      {proxy_error && <div className={styles.session_header_error} role="alert">{proxy_error}</div>}
     </header>
   );
 });

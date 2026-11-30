@@ -268,7 +268,7 @@ impl StorageEngine {
         .collect()
     }
 
-    fn attachment_by_blob_hash(
+    pub(super) fn attachment_by_blob_hash(
         &self,
         session_id: &SessionId,
         blob_hash: &str,
@@ -279,7 +279,7 @@ impl StorageEngine {
         )
     }
 
-    fn attachment_by_id(
+    pub(super) fn attachment_by_id(
         &self,
         attachment_id: &AttachmentId,
     ) -> StorageResult<Option<StoredAttachment>> {
@@ -320,7 +320,7 @@ impl StorageEngine {
             .transpose()
     }
 
-    fn validate_or_repair_attachment(
+    pub(super) fn validate_or_repair_attachment(
         &mut self,
         attachment: &StoredAttachment,
     ) -> StorageResult<()> {

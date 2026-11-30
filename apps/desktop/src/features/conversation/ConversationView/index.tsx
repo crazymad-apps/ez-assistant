@@ -37,9 +37,9 @@ import {
   revealAttachmentInDirectory,
 } from "../../../native-bridge/nativeResource";
 import {
-  ResourceContextMenu,
-  type ResourceMenuLocation,
-} from "../../resource-workspace/ResourceContextMenu";
+  ContextMenu,
+  type ContextMenuLocation,
+} from "../../../components/ContextMenu";
 import styles from "./index.module.scss";
 import { useOutputFollow } from "./useOutputFollow";
 
@@ -107,7 +107,7 @@ export const ConversationView = observer(function ConversationView({ navigation_
   const [attachment_menu, setAttachmentMenu] = useState<Readonly<{
     attachment: AttachmentSummary;
     siblings: readonly AttachmentSummary[];
-    location: ResourceMenuLocation;
+    location: ContextMenuLocation;
   }> | null>(null);
   const [summary_expanded, setSummaryExpanded] = useState(false);
   const [selection_action, setSelectionAction] = useState<{
@@ -710,7 +710,7 @@ export const ConversationView = observer(function ConversationView({ navigation_
         </Tooltip>
       )}
       {attachment_menu && (
-        <ResourceContextMenu
+        <ContextMenu
           items={[
             {
               disabled: !isPreviewableResource(

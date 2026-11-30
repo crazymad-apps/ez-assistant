@@ -289,7 +289,8 @@ impl StorageEngine {
                  WHERE session_id = ?1 AND state = 'queued' AND goal_id IS NULL
                    AND NOT EXISTS(SELECT 1 FROM runs r WHERE r.input_id=inputs.input_id)
                    AND ((input_kind = 'message' AND origin = 'user')
-                        OR input_kind = 'command')",
+                        OR input_kind = 'command'
+                        OR (origin='runtime' AND json_extract(cross_session_json,'$.binding.kind')='controller_delivery' AND EXISTS(SELECT 1 FROM sessions w JOIN sessions c ON c.assistant_id=w.assistant_id WHERE w.session_id=inputs.session_id AND c.session_id=json_extract(cross_session_json,'$.binding.controller_session_id') AND w.role='standard' AND c.role='controller')))",
                 [change.session_id.as_str()],
             )
             .map_err(|source| {
@@ -301,7 +302,8 @@ impl StorageEngine {
                  WHERE session_id = ?2 AND input_id = ?3 AND state = 'queued' AND goal_id IS NULL
                    AND NOT EXISTS(SELECT 1 FROM runs r WHERE r.input_id=inputs.input_id)
                    AND ((input_kind = 'message' AND origin = 'user')
-                        OR input_kind = 'command')",
+                        OR input_kind = 'command'
+                        OR (origin='runtime' AND json_extract(cross_session_json,'$.binding.kind')='controller_delivery' AND EXISTS(SELECT 1 FROM sessions w JOIN sessions c ON c.assistant_id=w.assistant_id WHERE w.session_id=inputs.session_id AND c.session_id=json_extract(cross_session_json,'$.binding.controller_session_id') AND w.role='standard' AND c.role='controller')))",
                 params![0_i64, change.session_id.as_str(), change.input_id.as_str()],
             )
             .map_err(|source| {
@@ -346,7 +348,7 @@ impl StorageEngine {
                 .map_err(|source| {
                     internal_error("feedback input preflight could not begin", source)
                 })?;
-            apply_input_acceptance(&preflight, &input, false)?;
+            apply_input_acceptance(&preflight, &input, false, AcceptancePhase::Admit)?;
             preflight.rollback().map_err(|source| {
                 internal_error("feedback input preflight could not roll back", source)
             })?;
@@ -372,35 +374,21 @@ impl StorageEngine {
                 .connection
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(|source| internal_error("input acceptance could not begin", source))?;
-            let queue_order =
-                apply_input_acceptance(&transaction, &input, self.allow_legacy_history)?;
+            let queue_order = apply_input_acceptance(
+                &transaction,
+                &input,
+                self.allow_legacy_history,
+                AcceptancePhase::Admit,
+            )?;
+            if !self.allow_legacy_history {
+                super::assistant_chat::bind_input(&transaction, &input)?;
+            }
             transaction.commit().map_err(|source| {
                 database_write_error("input acceptance could not be committed", source)
             })?;
             queue_order
         };
-        let stored = StoredInput {
-            agent_shell_target: input.agent_shell_target,
-            queue_order,
-            input_id: input.input_id.clone(),
-            session_id: input.session_id.clone(),
-            idempotency_key: input.idempotency_key,
-            agent_variant: input.agent_variant,
-            origin: input.origin,
-            goal_binding: input.goal_binding,
-            cross_session: input.cross_session,
-            channel_source: input.channel_source,
-            skill_activation: input.skill_activation,
-            user_message_id: input.message.id.clone(),
-            state: StoredInputState::Queued,
-            queued_message: Some(input.message),
-            accepted_at_ms: input.accepted_at_ms,
-        };
-        Ok(AcceptedInput::Control {
-            input: Box::new(stored),
-            run: None,
-            is_duplicate: false,
-        })
+        Ok(input.into_accepted(queue_order))
     }
 
     /// 取消仍可由用户控制的排队 Input。
@@ -1316,50 +1304,19 @@ pub(super) fn insert_proxy_report(
     {
         return Err(invalid_data("proxy report input shape is invalid"));
     }
-    // 报告只属于仍由目标 Controller 托管、且没有其他排队工作的来源会话。
-    let source = transaction
-        .query_row(
-            "SELECT sessions.role, sessions.lifecycle,
-                    sessions.proxy_controller_session_id, runs.status, inputs.goal_id,
-                    EXISTS(SELECT 1 FROM inputs queued
-                           WHERE queued.session_id = sessions.session_id
-                             AND queued.state = 'queued'
-                             AND queued.input_id != inputs.input_id)
-             FROM sessions JOIN runs ON runs.session_id = sessions.session_id
-             JOIN inputs ON inputs.input_id = runs.input_id
-             WHERE sessions.session_id = ?1 AND runs.run_id = ?2",
-            params![source_session_id.as_str(), source_run_id.as_str()],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, Option<String>>(4)?,
-                    row.get::<_, bool>(5)?,
-                ))
-            },
-        )
-        .optional()
-        .map_err(|source| internal_error("proxy report source could not be queried", source))?;
-    let target_valid = transaction
-        .query_row(
-            "SELECT role = 'controller' AND lifecycle = 'active'
-             FROM sessions WHERE session_id = ?1",
-            [input.session_id.as_str()],
-            |row| row.get::<_, bool>(0),
-        )
-        .optional()
-        .map_err(|source| internal_error("proxy report target could not be queried", source))?
-        .unwrap_or(false);
-    if !matches!(source, Some((role, lifecycle, proxy, status, goal_id, false))
-        if role == "standard"
-            && lifecycle == "active"
-            && proxy.as_deref() == Some(input.session_id.as_str())
-            && status == super::run_projection::run_status_value(source_status)
-            && goal_id.as_deref() == source_goal_id.as_ref().map(GoalId::as_str))
-        || !target_valid
-    {
+    // 结算事务重查同助理归属或旧代理关系，队列清空或工作会话有本轮待答问题时投递。
+    let allowed:bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sessions w JOIN runs r ON r.session_id=w.session_id
+         JOIN inputs i ON i.input_id=r.input_id JOIN sessions c ON c.session_id=?3
+         WHERE w.session_id=?1 AND r.run_id=?2 AND r.status=?4 AND i.goal_id IS ?5
+          AND w.role='standard' AND (w.lifecycle='active' OR (w.assistant_id IS NOT NULL AND r.status IN ('cancelled','interrupted'))) AND c.role='controller' AND c.lifecycle='active'
+          AND (NOT EXISTS(SELECT 1 FROM inputs q WHERE q.session_id=w.session_id AND q.input_id!=i.input_id AND q.state='queued')
+            OR (w.assistant_id IS NOT NULL AND EXISTS(SELECT 1 FROM session_feedback f WHERE f.session_id=w.session_id
+                 AND f.run_id=r.run_id AND json_extract(f.snapshot_json,'$.status')='pending')))
+          AND ((w.assistant_id=c.assistant_id AND EXISTS(SELECT 1 FROM assistants a WHERE a.assistant_id=c.assistant_id AND a.deleting_at_ms IS NULL))
+            OR (w.assistant_id IS NULL AND c.assistant_id IS NULL AND w.proxy_controller_session_id=c.session_id)))",
+        params![source_session_id.as_str(),source_run_id.as_str(),input.session_id.as_str(),super::run_projection::run_status_value(source_status),source_goal_id.as_ref().map(GoalId::as_str)], |r|r.get(0)).map_err(|e|internal_error("proxy report eligibility could not be read",e))?;
+    if !allowed {
         return Err(conflict("proxy report is not currently accepted"));
     }
 
@@ -1436,12 +1393,20 @@ fn parse_input_origin(value: &str) -> StorageResult<InputOrigin> {
     }
 }
 
+/// 已暂存的答案已在源主控 Run 活动期间通过准入。重启后该 Run 可能已结算。
+pub(super) enum AcceptancePhase {
+    Admit,
+    AssistantMessage,
+    FinalizeAnswer,
+}
+
 /// 调用方持有唯一 Store worker，所有来源授权、Goal CAS、队列顺序与 Input 写入
 /// 共用传入事务；此函数不提交、不发布事件、不写文件，也不执行模型或工具。
 pub(super) fn apply_input_acceptance(
     transaction: &Transaction<'_>,
     input: &NewStoredInput,
     legacy_feedback: bool,
+    phase: AcceptancePhase,
 ) -> StorageResult<u64> {
     validate_input_message_with_channel_source(
         input.origin,
@@ -1512,7 +1477,11 @@ pub(super) fn apply_input_acceptance(
         .map_err(|source| internal_error("Goal reply route could not be encoded", source))?;
     if let Some(request) = &input.feedback_answer {
         if request.session_id != input.session_id
-            || request.mode != assistant_protocol::FeedbackMode::EndTurn
+            || (request.mode != assistant_protocol::FeedbackMode::EndTurn
+                && !matches!(
+                    input.cross_session.as_ref().map(|e| &e.binding),
+                    Some(CrossSessionInputBinding::ControllerDelivery { .. })
+                ))
             || request.status != assistant_protocol::FeedbackStatus::Answered
         {
             return Err(conflict("feedback input ownership mismatch"));
@@ -1531,6 +1500,14 @@ pub(super) fn apply_input_acceptance(
         .as_ref()
         .map(|envelope| &envelope.binding)
     {
+        Some(
+            CrossSessionInputBinding::AssistantMessage { .. }
+            | CrossSessionInputBinding::AssistantPeerDeleted { .. },
+        ) => {
+            if !matches!(phase, AcceptancePhase::AssistantMessage) {
+                return Err(conflict("peer message requires atomic admission"));
+            }
+        }
         Some(CrossSessionInputBinding::ControllerDelivery {
             controller_session_id,
             controller_run_id,
@@ -1539,69 +1516,52 @@ pub(super) fn apply_input_acceptance(
             // Controller 投递只在来源 Run 仍执行、目标仍受其代理且目标队列为空时接纳。
             let starts_goal = input.new_goal.is_some();
             if input.origin != InputOrigin::Runtime
-                || input.goal_binding.is_some() != starts_goal
+                || input.goal_binding.is_some()
+                    != (starts_goal
+                        || input.feedback_answer.is_some() && input.resumed_goal.is_some())
                 || input.skill_activation.is_some()
-                || input.resumed_goal.is_some()
+                || (input.resumed_goal.is_some() && input.feedback_answer.is_none())
                 || input.generated_title.is_some()
                 || input.idempotency_key.is_none()
             {
                 return Err(invalid_data("controller delivery input shape is invalid"));
             }
-            let source = transaction
-                .query_row(
-                    "SELECT sessions.role, sessions.lifecycle, runs.status
-                         FROM sessions JOIN runs ON runs.session_id = sessions.session_id
-                         WHERE sessions.session_id = ?1 AND runs.run_id = ?2",
-                    params![controller_session_id.as_str(), controller_run_id.as_str()],
-                    |row| {
-                        Ok((
-                            row.get::<_, String>(0)?,
-                            row.get::<_, String>(1)?,
-                            row.get::<_, String>(2)?,
-                        ))
-                    },
-                )
-                .optional()
-                .map_err(|source| {
-                    internal_error("controller delivery source could not be queried", source)
-                })?;
-            let target = transaction
-                .query_row(
-                    "SELECT role, lifecycle, proxy_controller_session_id
-                         FROM sessions WHERE session_id = ?1",
-                    [input.session_id.as_str()],
-                    |row| {
-                        Ok((
-                            row.get::<_, String>(0)?,
-                            row.get::<_, String>(1)?,
-                            row.get::<_, Option<String>>(2)?,
-                        ))
-                    },
-                )
-                .optional()
-                .map_err(|source| {
-                    internal_error("controller delivery target could not be queried", source)
-                })?;
-            let queue_exists = transaction
-                    .query_row(
-                        "SELECT EXISTS(SELECT 1 FROM inputs WHERE session_id = ?1 AND state = 'queued')",
-                        [input.session_id.as_str()],
-                        |row| row.get::<_, bool>(0),
-                    )
-                    .map_err(|source| {
-                        internal_error("controller delivery queue could not be queried", source)
-                    })?;
-            if !matches!(source, Some((role, lifecycle, status))
-                    if role == "controller"
-                        && lifecycle == "active"
-                        && matches!(status.as_str(), "running" | "cancelling"))
-                || !matches!(target, Some((role, lifecycle, proxy))
-                        if role == "standard"
-                            && lifecycle == "active"
-                            && proxy.as_deref() == Some(controller_session_id.as_str()))
-                || queue_exists
-            {
+            // 旧代理保持空队列限制，助理派工按主控与工作会话的共同归属接纳。
+            let allowed: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sessions c JOIN sessions w ON w.session_id=?3
+                 WHERE c.session_id=?1 AND ((?4 AND c.assistant_id IS NOT NULL) OR EXISTS (
+                      SELECT 1 FROM runs r WHERE r.session_id=c.session_id AND r.run_id=?2 AND r.status IN ('running','cancelling')))
+                   AND c.role='controller' AND w.role='standard' AND c.lifecycle='active' AND w.lifecycle='active'
+                   AND ((w.assistant_id=c.assistant_id AND EXISTS(SELECT 1 FROM assistants a WHERE a.assistant_id=c.assistant_id AND a.deleting_at_ms IS NULL))
+                     OR (c.assistant_id IS NULL AND w.assistant_id IS NULL AND w.proxy_controller_session_id=c.session_id
+                         AND NOT EXISTS(SELECT 1 FROM inputs i WHERE i.session_id=w.session_id AND i.state='queued'))))",
+                params![controller_session_id.as_str(),controller_run_id.as_str(),input.session_id.as_str(),matches!(phase, AcceptancePhase::FinalizeAnswer) && input.feedback_answer.is_some()],
+                |r|r.get(0)).map_err(|e|internal_error("controller delivery eligibility could not be read",e))?;
+            if !allowed {
                 return Err(conflict("controller delivery is not currently accepted"));
+            }
+        }
+        Some(
+            CrossSessionInputBinding::AssistantHostRestart
+            | CrossSessionInputBinding::WorkSessionQuestion { .. },
+        ) => {
+            let question = input.cross_session.as_ref().and_then(|e| match &e.binding {
+                CrossSessionInputBinding::WorkSessionQuestion {
+                    source_session_id,
+                    request_id,
+                } => Some((source_session_id.as_str(), request_id.as_str())),
+                _ => None,
+            });
+            let valid: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sessions c JOIN assistants a ON a.assistant_id=c.assistant_id
+                   WHERE c.session_id=?1 AND c.role='controller' AND c.lifecycle='active' AND a.deleting_at_ms IS NULL
+                     AND (?2 IS NULL OR EXISTS (SELECT 1 FROM sessions w JOIN session_feedback q ON q.session_id=w.session_id
+                          WHERE w.session_id=?2 AND w.assistant_id=c.assistant_id AND w.role='standard' AND w.lifecycle='active'
+                            AND q.request_id=?3 AND json_extract(q.snapshot_json,'$.status')='pending')))",
+                params![input.session_id.as_str(),question.map(|q|q.0),question.map(|q|q.1)],|r|r.get(0)
+            ).map_err(|e|internal_error("work notification eligibility unavailable",e))?;
+            if !valid {
+                return Err(conflict("work notification is no longer eligible"));
             }
         }
         Some(CrossSessionInputBinding::ScheduleReport { execution_id }) => {
@@ -1716,7 +1676,7 @@ pub(super) fn apply_input_acceptance(
             || goal.generation != binding.generation
             || goal.turn != binding.turn
             || (input.origin == InputOrigin::Runtime
-                && (input.idempotency_key.is_some()
+                && ((input.idempotency_key.is_some() && input.feedback_answer.is_none())
                     || input.generated_title.is_some()
                     || input.new_goal.is_some()))
         {

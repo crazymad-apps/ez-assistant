@@ -1,3 +1,6 @@
+import { AssistantView } from "../../features/assistants/AssistantView";
+import { AssistantDialogs } from "../../features/assistants/AssistantDialogs";
+import { AssistantInfoPanel } from "../../features/assistants/AssistantInfoPanel";
 import { ConnectionNotice } from "../../components/ConnectionNotice";
 import { DesktopWindowControls } from "../../features/desktop-lifecycle/DesktopWindowControls";
 import { HostDirectoryDialog } from "../../features/workspaces/HostDirectoryDialog";
@@ -63,13 +66,28 @@ export const AppShell = observer(function AppShell() {
     return () => window.removeEventListener("resize", updateViewportWidth);
   }, [navigation]);
 
+  const assistant_mode = store.assistants.mode === "assistant";
+  // 助理右侧栏与资源栏共用右侧栏位：宽度足够时并排，否则以覆盖层显示。
+  const assistant_panel = assistant_mode && !schedules_open && Boolean(store.assistants.active)
+    && !store.assistants.deleted && navigation.assistant_panel_open;
+  const assistant_panel_inline = assistant_panel && navigation.effective_right_sidebar_open;
+  const right_slot_open = assistant_mode ? assistant_panel_inline
+    : !schedules_open && navigation.effective_right_sidebar_open;
+  const assistant_revision = store.assistants.navigation_revision;
+  useEffect(() => { if (assistant_revision) setSchedulesOpen(false); }, [assistant_revision]);
+  const assistant_client = store.local_connection.state === "connected" ? store.local_runtime_client : null;
+  useEffect(() => {
+    store.assistants.connect(assistant_client);
+    const unsubscribe = assistant_client && store.subscribeRuntimeEvents(assistant_client, store.assistants.observe);
+    return () => { unsubscribe?.(); store.assistants.connect(null); };
+  }, [store, assistant_client]);
   const sidebar_expanded = navigation.effective_left_sidebar_open;
 
   return (
     <main
       className={styles.app_shell}
       data-left-sidebar={sidebar_expanded}
-      data-right-sidebar={!schedules_open && navigation.effective_right_sidebar_open}
+      data-right-sidebar={right_slot_open}
       data-platform={desktop_platform}
       style={{
         "--ez-left-sidebar-width": `${navigation.left_sidebar_width}px`,
@@ -88,7 +106,7 @@ export const AppShell = observer(function AppShell() {
         {sidebar_expanded && <SidebarResizeHandle side="left" />}
         {schedules_open ? <SchedulesPage sidebar_open={sidebar_expanded}
           on_toggle_sidebar={() => store.toggleLeftSidebar()} on_close={() => setSchedulesOpen(false)} /> :
-          <section className={styles.conversation_area} data-conversation-area data-new-session={store.navigation.selected_draft_key !== null}>
+          assistant_mode ? <AssistantView /> : <section className={styles.conversation_area} data-conversation-area data-new-session={store.navigation.selected_draft_key !== null}>
           <div className={styles.conversation_headers} data-tauri-drag-region="deep">
             <SessionHeader on_search={() => setSearchDialogOpen(true)} on_toggle_sidebar={() => store.toggleLeftSidebar()} session={session} sidebar_open={sidebar_expanded} />
             <ChildTaskSubheader />
@@ -115,13 +133,21 @@ export const AppShell = observer(function AppShell() {
             {<ComposerDock key={navigation.target_device ?? "local"} read_only={store.navigation.selected_child_task_id !== null} />}
           </div>
         </section>}
-        {!schedules_open && navigation.effective_right_sidebar_open && <SidebarResizeHandle side="right" />}
-        {<ResourceWorkspace key={store.reading_device ?? "local"} hidden={schedules_open || !navigation.effective_right_sidebar_open} overlay_root_ref={overlay_root_ref} />}
+        {right_slot_open && <SidebarResizeHandle side="right" label={assistant_mode ? "助理信息栏" : undefined} />}
+        {assistant_mode && !schedules_open && store.assistants.active && !store.assistants.deleted && (
+          <AssistantInfoPanel
+            key={store.assistants.active.assistant_id}
+            item={store.assistants.active}
+            mode={assistant_panel_inline ? "inline" : assistant_panel ? "overlay" : "hidden"}
+          />
+        )}
+        {<ResourceWorkspace key={store.reading_device ?? "local"} hidden={assistant_mode || schedules_open || !navigation.effective_right_sidebar_open} overlay_root_ref={overlay_root_ref} />}
       </div>
       <div className={styles.window_controls} data-app-title-bar>
         <DesktopWindowControls />
       </div>
       <SettingsDialog />
+      <AssistantDialogs />
       <SessionSearchDialog key={store.network.browsing_device ?? "local"} on_close={() => setSearchDialogOpen(false)} open={search_dialog_open} />
       {store.directory_picker && <HostDirectoryDialog />}
       <DesktopLifecycleDialog />
@@ -143,6 +169,7 @@ export const AppShell = observer(function AppShell() {
 
 const SidebarResizeHandle = observer(function SidebarResizeHandle(props: Readonly<{
   side: "left" | "right";
+  label?: string;
 }>) {
   const store = useRootStore();
   const navigation = store.navigation;
@@ -159,7 +186,7 @@ const SidebarResizeHandle = observer(function SidebarResizeHandle(props: Readonl
   const maximum = props.side === "left"
     ? navigation.left_sidebar_current_max_width
     : navigation.right_sidebar_current_max_width;
-  const label = props.side === "left" ? "会话栏" : "资源栏";
+  const label = props.label ?? (props.side === "left" ? "会话栏" : "资源栏");
 
   function announce(next_width: number) {
     setAnnouncement(`${label}宽度 ${Math.round(next_width)} 像素`);

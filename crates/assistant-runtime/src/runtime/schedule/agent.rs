@@ -35,6 +35,8 @@ pub(in crate::runtime) fn agent_visibility(id: &SessionId) -> RuntimeResult<()> 
 
 pub(crate) struct ScheduledSession {
     pub(crate) execution_id: ScheduleExecutionId,
+    /// 计划所属助理；主人的计划为 `None`。执行会话据此写入归属。
+    pub(crate) owner: Option<assistant_protocol::AssistantId>,
     pub(crate) cancellation: CancellationToken,
     pub(crate) approval_required: AtomicBool,
     pub(crate) queue_finished: watch::Sender<bool>,
@@ -43,9 +45,14 @@ pub(crate) struct ScheduledSession {
 }
 
 impl ScheduledSession {
-    fn new(execution_id: ScheduleExecutionId, cancellation: CancellationToken) -> Self {
+    fn new(
+        execution_id: ScheduleExecutionId,
+        owner: Option<assistant_protocol::AssistantId>,
+        cancellation: CancellationToken,
+    ) -> Self {
         Self {
             execution_id,
+            owner,
             cancellation,
             approval_required: AtomicBool::new(false),
             queue_finished: watch::channel(false).0,
@@ -67,6 +74,7 @@ impl AssistantRuntime {
     pub(super) async fn execute_scheduled_agent(
         &self,
         execution_id: ScheduleExecutionId,
+        owner: Option<assistant_protocol::AssistantId>,
         settings: ScheduleSettings,
         cancellation: CancellationToken,
     ) -> (Status, ScheduleAgentResult) {
@@ -81,6 +89,7 @@ impl AssistantRuntime {
         };
         let scheduled = Arc::new(ScheduledSession::new(
             execution_id.clone(),
+            owner,
             cancellation.clone(),
         ));
         let Ok(idempotency_key) = IdempotencyKey::new(format!(

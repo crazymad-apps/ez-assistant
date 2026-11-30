@@ -39,6 +39,13 @@ mod run;
 mod runtime;
 mod session;
 mod skill;
+pub use storage::{
+    AssistantDeletionScope, AssistantLookup, ChatBrowse, ChatBrowseResult, ChatFileLink,
+    ChatFileSource, ChatHandoff, ChatPartLayout, ChatRead, ChatReceipt, ChatSearchRow,
+    ImportSessionFiles, MAX_ASSISTANT_AVATAR_BYTES, NewAssistant, NewChatFile, NewChatMessage,
+    PeerAdmission, PeerSend, StagedBlobUpload, StoredAssistant, StoredAssistantAvatar,
+    StoredChatFile,
+};
 mod storage;
 pub use runtime::{ScheduleScriptExecutor, ScheduleScriptFuture};
 pub use storage::{
@@ -171,8 +178,8 @@ pub use storage::{
     StoredTerminalRunInputReconciliation, StoredTodoItemStatus, StoredWorkPlan, StoredWorkPlanItem,
     StoredWorkspace, StoredWorkspaceLifecycle, ToolExecutionStart, UserMessageCommit,
     VariantChange, WorkPlanClear, WorkPlanMutation, WorkPlanMutationResult, WorkspacePage,
-    WorkspaceRemoval, WorkspaceRestoration, WorkspaceUpdate, attachment_stable_view_path,
-    custom_agent_revision, execution_context_from_product_history,
+    WorkspaceRemoval, WorkspaceRestoration, WorkspaceUpdate, attachment_blob_hasher,
+    attachment_stable_view_path, custom_agent_revision, execution_context_from_product_history,
     merge_context_replacement_with_product_history, normalize_context_usage_adjustments,
     stored_model_catalog_is_valid, valid_custom_agent_config, valid_custom_agent_name,
     validate_input_message, validate_input_message_with_channel_source,
@@ -182,3 +189,6 @@ pub use storage::{
     NavigationBoundary, NavigationHistory, NavigationMessageKind, NavigationReplyContext,
     StoredConversationNavigation, StoredConversationUsage, conversation_preview_text,
 };
+
+/// 每个助理可以同时保有的活动工作会话数。
+pub const MAX_ASSISTANT_WORK_SESSIONS: usize = 100;

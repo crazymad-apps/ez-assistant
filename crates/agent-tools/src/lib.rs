@@ -45,7 +45,7 @@ pub use capability::{
     },
 };
 pub use dispatch::{DispatchError, Dispatcher};
-pub use path::{AbsolutePath, PathResolutionError, SessionPathResolver};
+pub use path::{AbsolutePath, FileReadSource, PathResolutionError, SessionPathResolver};
 pub use registry::{MergeToolSetError, RegisterToolError, ToolRegistry, ToolSetSnapshot};
 pub use resolution::{
     GeneralAuthorizationFacts, ResolvedBatchItemRef, ResolvedToolBatch, ResolvedToolInvocation,

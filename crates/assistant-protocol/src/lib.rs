@@ -34,12 +34,15 @@ pub use mcp::{
     McpUiResourceMeta, McpUiResourceSummary, ReadMcpUiResourceRequest, ReadMcpUiResourceResult,
 };
 pub use ui::*;
+mod assistant;
 mod memory;
 mod model_management;
 mod permission;
 mod plugin;
 mod product;
 mod resource;
+pub use assistant::*;
+pub use id::{AssistantFileId, AssistantId, AssistantMessageId};
 mod sidebar;
 mod skill;
 pub use sidebar::{
@@ -56,9 +59,10 @@ pub use schedule::{
     ReadScheduleBackgroundOutputRequest, RunScheduleNowRequest, RunScheduleNowResult,
     ScheduleAction, ScheduleAgentResult, ScheduleBackgroundExit, ScheduleBackgroundTarget,
     ScheduleConfiguration, ScheduleDelivery, ScheduleExecution, ScheduleExecutionReason,
-    ScheduleExecutionStatus, ScheduleExecutionSummary, ScheduleExecutionTarget, ScheduleResultFile,
-    ScheduleRule, ScheduleScriptResult, ScheduleSettings, ScheduleSnapshot, ScheduleTarget,
-    ScheduleWeekday, SetScheduleEnabledRequest, UpdateScheduleRequest,
+    ScheduleExecutionStatus, ScheduleExecutionSummary, ScheduleExecutionTarget, ScheduleOwner,
+    ScheduleReportTarget, ScheduleResultFile, ScheduleRule, ScheduleScriptResult, ScheduleSettings,
+    ScheduleSnapshot, ScheduleTarget, ScheduleWeekday, SetScheduleEnabledRequest,
+    UpdateScheduleRequest,
 };
 
 pub use compatibility::{
@@ -127,18 +131,17 @@ pub use command::{
     ResumeGoalResult, ResumeSessionRequest, ResumeSessionResult, RetryRunRequest, RetryRunResult,
     RuntimeCommand, RuntimeCommandResult, SecretValue, SessionHistoryCleanupStatus,
     SetAuxiliaryVisionModelRequest, SetControllerPromptRequest, SetControllerPromptResult,
-    SetCurrentControllerOutputHostingRequest, SetCurrentControllerOutputHostingResult,
     SetDefaultModelRequest, SetMessageFeedbackRequest, SetMessageFeedbackResult, SetPersonaRequest,
     SetPersonaResult, SetSessionApprovalModeRequest, SetSessionApprovalModeResult,
     SetSessionModelRequest, SetSessionModelResult, SetSessionPinnedRequest, SetSessionPinnedResult,
-    SetSessionProxyRequest, SetSessionProxyResult, SetSessionReasoningEffortRequest,
-    SetSessionReasoningEffortResult, SetSessionVariantRequest, SetSessionVariantResult,
-    SetSkillEnabledRequest, SetSkillEnabledResult, ShutdownRuntimeRequest, ShutdownRuntimeResult,
-    StopGoalRequest, StopGoalResult, SubmitInputMode, SubmitInputRequest, SubmitInputResult,
-    TestProviderConnectionRequest, TestProviderConnectionResult, UpdatePinnedMemoryRequest,
-    UpdateWorkspaceRequest, UpdateWorkspaceResult, UploadAttachmentResult,
-    UserMessageEditBlockedReason, UserMessageEditPreparation, UserMessageMcpEdit,
-    UserMessageSkillEdit, ValidateModelConnectionRequest, ValidateModelConnectionResult,
+    SetSessionReasoningEffortRequest, SetSessionReasoningEffortResult, SetSessionVariantRequest,
+    SetSessionVariantResult, SetSkillEnabledRequest, SetSkillEnabledResult, ShutdownRuntimeRequest,
+    ShutdownRuntimeResult, StopGoalRequest, StopGoalResult, SubmitInputMode, SubmitInputRequest,
+    SubmitInputResult, TestProviderConnectionRequest, TestProviderConnectionResult,
+    UpdatePinnedMemoryRequest, UpdateWorkspaceRequest, UpdateWorkspaceResult,
+    UploadAttachmentResult, UserMessageEditBlockedReason, UserMessageEditPreparation,
+    UserMessageMcpEdit, UserMessageSkillEdit, ValidateModelConnectionRequest,
+    ValidateModelConnectionResult,
 };
 pub use config::{
     ConfigurationIssue, ConfigurationIssueCode, ConfigurationState, ConfigurationStatus,

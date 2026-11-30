@@ -157,11 +157,27 @@ impl InMemoryJournal {
         call_id: &agent_types::ToolCallId,
         name: &str,
     ) -> bool {
-        self.pending.as_ref().is_some_and(|pending| {
-            &pending.run_id == run_id && pending.assistant.parts.iter().any(|part| {
-                matches!(part, AssistantPart::ToolCall(call) if &call.id == call_id && call.name.as_str() == name)
+        self.pending_tool_position(run_id, call_id, name).is_some()
+    }
+
+    /// 返回 Recorder 落盘的交换回执与调用在该批工具中的位置，供有持久副作用的工具去重。
+    pub(crate) fn pending_tool_position(
+        &self,
+        run_id: &RunId,
+        call_id: &agent_types::ToolCallId,
+        name: &str,
+    ) -> Option<(&ExchangeReceipt, usize)> {
+        let pending = self.pending.as_ref().filter(|p| &p.run_id == run_id)?;
+        let index = pending
+            .assistant
+            .parts
+            .iter()
+            .filter_map(|part| match part {
+                AssistantPart::ToolCall(call) => Some(call),
+                _ => None,
             })
-        })
+            .position(|call| &call.id == call_id && call.name.as_str() == name)?;
+        Some((&pending.receipt, index))
     }
 
     pub(crate) fn append_completed(

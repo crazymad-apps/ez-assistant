@@ -96,6 +96,10 @@ export const DeviceSettingsPage = observer(function DeviceSettingsPage() {
       )}
       title="智能终端"
     >
+      <p className={styles.device_pause_notice} role="note">
+        <Icon name="device" size={14} />
+        设备暂不可用，将在后续版本接入助理。
+      </p>
       <article className={styles.device_gateway_card}>
         <div>
           <span className={styles.device_icon}><Icon name="device" size={19} /></span>

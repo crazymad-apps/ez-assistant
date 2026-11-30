@@ -86,7 +86,8 @@ fn ensure_session(
         .sessions
         .get(id)
         .ok_or_else(|| conflict("sidebar session is no longer available"))?;
-    if s.lifecycle != StoredSessionLifecycle::Active
+    if s.assistant_id.is_some()
+        || s.lifecycle != StoredSessionLifecycle::Active
         || s.role != SessionRole::Standard
         || (pinned && !s.is_pinned)
         || group.is_some_and(|g| g != &s.environment.workspace_id)

@@ -352,14 +352,10 @@ impl ModelService for OpenAiResponsesService {
                 trace: context.trace.clone(),
                 method: "POST".to_owned(),
                 url: self.responses_url(),
-                headers: vec![
+                headers: self.credential.headers(vec![
                     ("content-type".to_owned(), "application/json".to_owned()),
                     ("accept".to_owned(), "text/event-stream".to_owned()),
-                    (
-                        "authorization".to_owned(),
-                        self.credential.authorization_header(),
-                    ),
-                ],
+                ]),
                 body,
             };
             crate::shared::apply_identity(

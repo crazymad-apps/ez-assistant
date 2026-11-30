@@ -58,6 +58,8 @@ pub struct RecoveredRuntime {
 /// 有界的会话摘要查询，不读取冻结提示词、输入、Run 或正文。
 #[derive(Clone, Debug, Default)]
 pub struct SessionSummaryQuery {
+    /// 内部工作会话按助理隔离。客户端查询固定为空。
+    pub assistant_id: Option<assistant_protocol::AssistantId>,
     pub group: Option<assistant_protocol::SessionGroup>,
     pub pinned_only: bool,
     pub filter: assistant_protocol::SessionListFilter,
@@ -103,6 +105,21 @@ pub trait RuntimeStore: Send + Sync {
         after: Option<String>,
     ) -> StoreFuture<'_, Option<(String, crate::ScheduleMaintenance)>>;
     fn mark_schedule_deleting(&self, id: assistant_protocol::ScheduleId) -> StoreFuture<'_, bool>;
+    /// 删除升级前的旧主控会话：解除代理关系、移除投递回执与输出托管，再删除会话行与目录。
+    /// 目标不存在或不是旧主控时返回 false。可重复执行。
+    fn retire_legacy_controller(&self, id: SessionId) -> StoreFuture<'_, bool>;
+    /// 执行冻结的汇报目标已失效且尚未投递：把该执行的目标改为不汇报并标记失效，
+    /// 使结果收尾不再等待投递。已有投递回执或仍在运行的执行不改写。
+    fn drop_schedule_report_target(
+        &self,
+        id: assistant_protocol::ScheduleExecutionId,
+    ) -> StoreFuture<'_, ()>;
+    /// 把仍指向 `target` 的计划改为不汇报并标记失效，返回改写的计划数。
+    /// 只改计划定义，已冻结的执行快照与已入队的结果不受影响。
+    fn invalidate_schedule_targets(
+        &self,
+        target: assistant_protocol::ScheduleReportTarget,
+    ) -> StoreFuture<'_, u32>;
     fn archive_schedule_result(
         &self,
         id: assistant_protocol::ScheduleExecutionId,
@@ -142,8 +159,13 @@ pub trait RuntimeStore: Send + Sync {
     ) -> StoreFuture<'_, Option<assistant_protocol::ListScheduleExecutionsResult>>;
 
     /// 只查询本用户 Store 的定义。总数和分页来自同一读取，按计划标识稳定排序。
-    fn list_schedules(&self, offset: u32, limit: u32)
-    -> StoreFuture<'_, super::StoredSchedulePage>;
+    /// `owner` 为 `None` 时返回全部归属，供调度器恢复；否则只返回该归属的计划。
+    fn list_schedules(
+        &self,
+        offset: u32,
+        limit: u32,
+        owner: Option<assistant_protocol::ScheduleOwner>,
+    ) -> StoreFuture<'_, super::StoredSchedulePage>;
     fn get_schedule(
         &self,
         id: assistant_protocol::ScheduleId,
@@ -323,6 +345,73 @@ pub trait RuntimeStore: Send + Sync {
 
     /// 以通过格式校验的名称为唯一键原子写入一个全局 Skill 开关。
     fn set_skill_enabled(&self, change: SkillNameStateChange) -> StoreFuture<'_, SkillNameState>;
+
+    fn chat_messages(
+        &self,
+        assistant_id: assistant_protocol::AssistantId,
+        read: crate::ChatRead,
+    ) -> StoreFuture<'_, Vec<assistant_protocol::AssistantChatMessage>>;
+    /// 右侧栏的文件列表与聊天搜索；只读，助理在删除中时返回空结果。
+    fn browse_chat(
+        &self,
+        assistant_id: assistant_protocol::AssistantId,
+        browse: crate::ChatBrowse,
+    ) -> StoreFuture<'_, crate::ChatBrowseResult>;
+    fn append_chat_message(
+        &self,
+        message: crate::NewChatMessage,
+    ) -> StoreFuture<'_, assistant_protocol::AssistantChatMessage>;
+    fn record_chat_handoff(&self, handoff: crate::ChatHandoff) -> StoreFuture<'_, ()>;
+    fn save_chat_file(
+        &self,
+        request: crate::NewChatFile,
+    ) -> StoreFuture<'_, assistant_protocol::AssistantChatFile>;
+    fn get_chat_file(
+        &self,
+        assistant_id: assistant_protocol::AssistantId,
+        file_id: assistant_protocol::AssistantFileId,
+    ) -> StoreFuture<'_, Option<crate::StoredChatFile>>;
+    /// 同一批的附件和交接身份一起登记，成功返回时目标可读取所有文件。
+    fn import_session_files(
+        &self,
+        request: crate::ImportSessionFiles,
+    ) -> StoreFuture<'_, Vec<crate::StoredAttachment>>;
+    fn link_chat_file(&self, link: crate::ChatFileLink)
+    -> StoreFuture<'_, crate::StoredAttachment>;
+    fn assistant_deletion_scope(
+        &self,
+        id: assistant_protocol::AssistantId,
+    ) -> StoreFuture<'_, Option<crate::AssistantDeletionScope>>;
+    fn mark_assistant_deleting(
+        &self,
+        id: assistant_protocol::AssistantId,
+        now: i64,
+    ) -> StoreFuture<'_, ()>;
+    /// 完成已标记的删除，返回同时接纳到其他主控的未答请求通知。
+    /// 在线调用方在提交后投影并唤醒目标会话；启动续办时由持久队列承担投递。
+    fn finish_assistant_deletion(
+        &self,
+        id: assistant_protocol::AssistantId,
+    ) -> StoreFuture<'_, Vec<AcceptedInput>>;
+    fn set_assistant_avatar(
+        &self,
+        id: assistant_protocol::AssistantId,
+        upload: crate::StagedBlobUpload,
+        now: i64,
+    ) -> StoreFuture<'_, ()>;
+    fn assistant_avatar(
+        &self,
+        id: assistant_protocol::AssistantId,
+    ) -> StoreFuture<'_, Option<crate::StoredAssistantAvatar>>;
+    fn expire_chat_files(&self, cutoff: i64) -> StoreFuture<'_, ()>;
+    fn assistants(
+        &self,
+        lookup: crate::AssistantLookup,
+    ) -> StoreFuture<'_, Vec<crate::StoredAssistant>>;
+    fn update_assistant(
+        &self,
+        snapshot: assistant_protocol::AssistantSnapshot,
+    ) -> StoreFuture<'_, ()>;
 
     fn list_custom_agents(&self) -> StoreFuture<'_, Vec<crate::StoredCustomAgent>>;
     /// 内容摘要 CAS：创建必须不存在，编辑/删除必须匹配读取到的完整配置。
@@ -539,6 +628,13 @@ pub trait RuntimeStore: Send + Sync {
         session: &SessionId,
         key: &IdempotencyKey,
     ) -> StoreFuture<'_, Option<super::StoredRequestAcceptance>>;
+
+    /// 无输入时预检并返回原请求摘要；最终接纳在同一事务内复核、写消息和目标输入。
+    fn accept_assistant_message(
+        &self,
+        send: crate::PeerSend,
+        input: Option<NewStoredInput>,
+    ) -> StoreFuture<'_, crate::PeerAdmission>;
 
     /// 只暂存可撤销 Input；幂等命中返回原输入及已经存在的首次 Run（未领取时为空）。
     fn accept_input(&self, input: NewStoredInput) -> StoreFuture<'_, AcceptedInput>;

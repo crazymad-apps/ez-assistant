@@ -4,7 +4,12 @@ export type IconName =
   | "archive"
   | "sort"
   | "arrow-down"
+  | "download"
   | "bell"
+  | "bell-off"
+  | "locate"
+  | "pause"
+  | "play"
   | "bot"
   | "calendar"
   | "channel"
@@ -36,6 +41,7 @@ export type IconName =
   | "logout"
   | "menu"
   | "message"
+  | "messages"
   | "model"
   | "moon"
   | "more"
@@ -79,7 +85,12 @@ const paths: Record<IconName, ReactNode> = {
   archive: <><rect x="4" y="5" width="16" height="15" rx="2" /><path d="M3 5h18V3H3zM9 10h6" /></>,
   sort: <><path d="M8 20V4M4 8l4-4 4 4M16 4v16m-4-4 4 4 4-4" /></>,
   "arrow-down": <><path d="M12 4v15M6 13l6 6 6-6" /></>,
+  download: <><path d="M12 3v12M7 10l5 5 5-5M5 20h14" /></>,
   bell: <><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" /></>,
+  "bell-off": <><path d="M8.7 3.6A6 6 0 0 1 18 8c0 3.2.6 5 1.4 6.2M6.2 6.2A6 6 0 0 0 6 8c0 7-3 7-3 9h14M10 21h4M3 3l18 18" /></>,
+  locate: <><circle cx="12" cy="12" r="7" /><circle cx="12" cy="12" r="2.5" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3" /></>,
+  pause: <><rect x="6.5" y="5" width="4" height="14" rx="1" /><rect x="13.5" y="5" width="4" height="14" rx="1" /></>,
+  play: <path d="M8 5.5v13l10-6.5-10-6.5Z" />,
   bot: <><rect x="4" y="6.5" width="16" height="14" rx="4" /><path d="M12 3v3.5M2 11.5v4M22 11.5v4M9 12v3M15 12v3" /></>,
   calendar: <><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M7 3v4M17 3v4M3 10h18M8 14h1m3 0h1m3 0h1m-9 3h1m3 0h1" /></>,
   channel: <><circle cx="12" cy="12" r="2.5" /><circle cx="5" cy="5" r="2" /><circle cx="19" cy="5" r="2" /><circle cx="12" cy="21" r="2" /><path d="m10.2 10.2-3.8-3.8M13.8 10.2l3.8-3.8M12 14.5V19" /></>,
@@ -116,6 +127,7 @@ const paths: Record<IconName, ReactNode> = {
   logout: <><path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M14 7l5 5-5 5M19 12H9" /></>,
   menu: <><path d="M4 7h16M4 12h16M4 17h16" /></>,
   message: <><path d="M21 15a3 3 0 0 1-3 3H8l-5 4V6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3Z" /><path d="M7 8h10M7 12h7" /></>,
+  messages: <><path d="M14 3H5a2 2 0 0 0-2 2v11l4-3h7a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2Z" /><path d="M19 8a2 2 0 0 1 2 2v11l-4-3h-7a2 2 0 0 1-2-2" /></>,
   model: <><path d="m12 3 9 4.5-9 4.5-9-4.5L12 3Z" /><path d="m3 12 9 4.5 9-4.5M3 16.5 12 21l9-4.5" /></>,
   moon: <path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z" />,
   more: <><circle cx="5" cy="12" r="1" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none" /><circle cx="19" cy="12" r="1" fill="currentColor" stroke="none" /></>,

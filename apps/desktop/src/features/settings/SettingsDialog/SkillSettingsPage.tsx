@@ -1,3 +1,4 @@
+import { Checkbox } from "../../../components/Checkbox";
 import { useAppearance } from "../../../stores/AppearanceContext";
 import { observer } from "mobx-react-lite";
 import { useEffect, useMemo, useState } from "react";
@@ -152,14 +153,13 @@ export const SkillSettingsPage = observer(function SkillSettingsPage() {
                   <Icon name="chevron-right" size={15} />
                 </button>
                 <label className={shared.switch} title={skill.enabled ? "已启用" : "已禁用"}>
-                  <input
+                  <Checkbox
                     aria-label={`启用 ${skill.name}`}
                     checked={skill.enabled}
                     disabled={settings.pending_skill_name !== null}
                     onChange={(event) => void settings.setSkillEnabled(skill.name, event.target.checked)}
-                    type="checkbox"
+                    variant="switch"
                   />
-                  <span />
                   <b>{skill.enabled ? "已启用" : "已禁用"}</b>
                 </label>
               </article>

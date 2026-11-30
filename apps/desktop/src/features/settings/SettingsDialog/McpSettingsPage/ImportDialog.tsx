@@ -1,3 +1,4 @@
+import { Checkbox } from "../../../../components/Checkbox";
 import { observer } from "mobx-react-lite";
 import { useEffect, useRef, useState } from "react";
 import { Dialog } from "../../../../components/Dialog";
@@ -42,7 +43,7 @@ export const ImportDialog = observer(function ImportDialog(props: Readonly<{
         {preview.entries.map((entry) => <article key={entry.server_key}>
           <strong>{entry.display_name} <code>{entry.server_key}</code></strong>
           <small>{entry.transport === "stdio" ? "本地 stdio" : "Streamable HTTP"} · {entry.conflicts_with_existing ? "同名，默认跳过" : "新增"}</small>
-          {entry.conflicts_with_existing && <label><input checked={replacements.includes(entry.server_key)} disabled={pending} onChange={(event) => setReplacements((values) => event.target.checked ? [...values, entry.server_key] : values.filter((key) => key !== entry.server_key))} type="checkbox" />替换 {entry.server_key}</label>}
+          {entry.conflicts_with_existing && <label><Checkbox checked={replacements.includes(entry.server_key)} disabled={pending} onChange={(event) => setReplacements((values) => event.target.checked ? [...values, entry.server_key] : values.filter((key) => key !== entry.server_key))} />替换 {entry.server_key}</label>}
           {entry.warnings.length > 0 && <p className={styles.warning}>未知扩展字段将保留，但本版本不使用。</p>}
         </article>)}
         {replacements.length > 0 && <button disabled={pending} onClick={() => setReplacements([])} type="button">全部跳过</button>}

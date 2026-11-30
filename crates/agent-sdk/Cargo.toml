@@ -7,7 +7,13 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+providers = ["dep:agent-openai-compatible", "dep:serde_json", "dep:serde"]
+
 [dependencies]
+serde = { workspace = true, optional = true }
+agent-openai-compatible = { path = "../agent-openai-compatible", optional = true }
+serde_json = { workspace = true, optional = true }
 agent-context = { path = "../agent-context" }
 agent-core = { path = "../agent-core" }
 agent-model = { path = "../agent-model" }

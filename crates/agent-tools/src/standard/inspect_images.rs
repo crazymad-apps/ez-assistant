@@ -39,13 +39,24 @@ pub struct InspectImagesOutput {
 }
 
 pub struct InspectImagesTool {
+    read_source: Option<std::sync::Arc<dyn crate::FileReadSource>>,
     inspector: crate::SharedImageInspector,
     resolver: SessionPathResolver,
 }
 
 impl InspectImagesTool {
+    /// 绑定宿主提供的受限读取来源，继续按模型给出的逻辑路径授权。
+    pub fn with_read_source(
+        mut self,
+        source: Option<std::sync::Arc<dyn crate::FileReadSource>>,
+    ) -> Self {
+        self.read_source = source;
+        self
+    }
+
     pub fn new(inspector: crate::SharedImageInspector, resolver: SessionPathResolver) -> Self {
         Self {
+            read_source: None,
             inspector,
             resolver,
         }
@@ -118,10 +129,22 @@ impl Tool for InspectImagesTool {
 
     fn execute<'a>(
         &'a self,
-        input: Self::ResolvedInput,
+        mut input: Self::ResolvedInput,
         context: ToolContext,
     ) -> ToolExecuteFuture<'a, Self::Output> {
         Box::pin(async move {
+            if let Some(source) = &self.read_source {
+                for path in &mut input.image_paths {
+                    let logical = resolve_path(&self.resolver, path)?;
+                    *path = source
+                        .source(&logical)
+                        .ok_or_else(|| {
+                            ToolError::invalid_input("image read outside allowed sources")
+                        })?
+                        .as_str()
+                        .to_owned();
+                }
+            }
             let result = self
                 .inspector
                 .inspect(

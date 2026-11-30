@@ -1,7 +1,7 @@
 import { observer } from "mobx-react-lite";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type {
-  ContextPage, ScheduleDelivery, ScheduleExecution, ScheduleResultFile, ScheduleSettings, ScheduleSnapshot,
+  ContextPage, ScheduleExecution, ScheduleReportTarget, ScheduleResultFile, ScheduleSettings, ScheduleSnapshot,
 } from "@ez-assistant/protocol";
 import { Button } from "../../../components/Button";
 import { Collapse } from "../../../components/Collapse";
@@ -16,6 +16,7 @@ import { errorText, executionStatus, planStatus, ruleLabel, scheduledTime } from
 import { ExecutionResult } from "./ExecutionResult";
 import { PlanDefinition } from "./PlanDefinition";
 import { ScheduleForm } from "./ScheduleForm";
+import { useReportTargetName } from "./targetName";
 import { useScheduleRead } from "./useScheduleRead";
 import styles from "./index.module.scss";
 
@@ -25,13 +26,14 @@ export const SchedulesPage = observer(function SchedulesPage(props: Readonly<{
   on_close: () => void; sidebar_open: boolean; on_toggle_sidebar: () => void;
 }>) {
   const store = useRootStore();
+  // 从助理模式进入且正在看某位助理时，新建计划缺省汇报给这位助理。
+  const assistant_mode = store.assistants.mode === "assistant";
+  const viewing_assistant = assistant_mode ? store.assistants.active : undefined;
   const device = store.network.browsing_device;
   const context = store.sidebar_context;
   const client = device ? context?.runtime.client : store.local_runtime_client;
   const connection = store.sidebar_connection;
   const files = device ? context?.files : store.local_files;
-  const observed = useRef({ device, client });
-  observed.current = { device, client };
   const connected = connection.state === "connected";
   const navigation = {
     sidebar_open: props.sidebar_open,
@@ -48,19 +50,18 @@ export const SchedulesPage = observer(function SchedulesPage(props: Readonly<{
     {client && files ? <ScheduleWorkspace
       key={`${device ?? "local"}:${client.ui_client_instance_id}`} client={client} files={files} connected={connected}
       navigation={navigation} connection_notice={connection_notice}
+      default_report_target={viewing_assistant
+        ? { kind: "assistant", assistant_id: viewing_assistant.assistant_id } : undefined}
+      assistant_first={assistant_mode}
+      on_open_session={device ? undefined : (session_id) => {
+        store.assistants.setMode("collaboration");
+        store.navigation.selectSession(session_id);
+        props.on_close();
+      }}
       initial_workspace={store.navigation.target_device === device
         ? store.projection.sessionSummary(store.navigation.selected_session_id)?.workspace_id
           ?? store.new_session_drafts.get(store.navigation.selected_draft_key)?.workspace_id ?? undefined
-        : undefined}
-      on_delivery={async (delivery) => {
-        if (observed.current.device !== device || observed.current.client !== client) return;
-        await store.selectSession(delivery.session_id, device);
-        if (observed.current.device !== device || observed.current.client !== client) return;
-        if (!await store.locateConversationMessage(delivery.session_id, delivery.message_id)) {
-          throw new Error("无法定位这条结果汇报，请刷新后重试。");
-        }
-        if (observed.current.device === device && observed.current.client === client) props.on_close();
-      }} /> : <><ScheduleNavigation {...navigation} />{connection_notice}</>}
+        : undefined} /> : <><ScheduleNavigation {...navigation} />{connection_notice}</>}
   </section>;
 });
 
@@ -86,9 +87,11 @@ function ScheduleNavigation(props: ScheduleNavigationProps) {
 function ScheduleWorkspace(props: Readonly<{
   client: RuntimeClient; files: ClientResources; connected: boolean; initial_workspace?: string;
   navigation: ScheduleNavigationProps; connection_notice: ReactNode;
-  on_delivery: (delivery: ScheduleDelivery) => Promise<void>;
+  default_report_target?: ScheduleReportTarget; assistant_first: boolean;
+  on_open_session?: (session_id: string) => void;
 }>) {
   const { client, connected } = props;
+  const target_name = useReportTargetName();
   const [schedule_id, setScheduleId] = useState<string | null>(null);
   const [execution_id, setExecutionId] = useState<string | null>(null);
   const [editor, setEditor] = useState<"create" | ScheduleSnapshot | null>(null);
@@ -260,6 +263,7 @@ function ScheduleWorkspace(props: Readonly<{
   function renderExecution(execution: ScheduleExecution) {
     const { execution_id } = execution;
     return <ExecutionResult key={execution_id} client={client} execution={execution}
+      on_open_session={props.on_open_session}
       stale={!connected || !!current.error} busy={controls_disabled} on_refresh={refresh}
       on_stop={() => executionAction(execution, "stop_schedule_execution")}
       on_retry={() => executionAction(execution, "retry_schedule_result")}
@@ -272,7 +276,7 @@ function ScheduleWorkspace(props: Readonly<{
       on_bundle_download={() => void mutate("download", () => props.files.downloadScheduleResultBundle(
         execution_id, execution.files.map((file) => file.file_id),
       ), false)}
-      on_delivery={(delivery) => void mutate("delivery", () => props.on_delivery(delivery), false)} />;
+      />;
   }
 
   const executions = history.value?.executions ?? [];
@@ -311,6 +315,8 @@ function ScheduleWorkspace(props: Readonly<{
         </div>}
         {editor && <ScheduleForm client={client} initial={editor === "create" ? undefined : editor.settings}
           initial_workspace={editor === "create" ? props.initial_workspace : undefined}
+          default_report_target={props.default_report_target}
+          assistant_first={props.assistant_first}
           busy={controls_disabled} workspaces={workspaces.value ?? []} workspace_error={workspaces.error}
           on_retry_workspaces={refresh} on_cancel={cancelEditor}
           on_save={submit} />}
@@ -320,7 +326,11 @@ function ScheduleWorkspace(props: Readonly<{
               <button type="button" className={styles.plan_row} onClick={() => selectPlan(plan.schedule_id)}>
                 <span className={styles.plan_icon}><Icon name={plan.settings.action.type === "script" ? "terminal" : "bot"} size={19} /></span>
                 <span className={styles.plan_info}><strong>{plan.settings.name}</strong>
-                  <small>{plan.settings.action.type === "script" ? "脚本" : "Agent"} · {ruleLabel(plan.settings.rule)}</small></span>
+                  <small>{plan.settings.action.type === "script" ? "脚本" : "Agent"} · {ruleLabel(plan.settings.rule)}
+                    {target_name(plan.settings.report_target) && " · 汇报给：" + target_name(plan.settings.report_target)}</small>
+                  {plan.settings.report_target_invalidated && <small className={styles.target_invalid}
+                    onClick={(event) => { event.stopPropagation(); setMessage(null); setEditor(plan); }}>
+                    原汇报目标已失效</small>}</span>
                 <span className={styles.plan_date}><small>下次触发</small><span>{scheduledTime(plan)}</span></span>
                 <span className={styles.plan_status} data-enabled={planStatus(plan) === "已启用"}>{planStatus(plan)}</span>
                 <Icon name="chevron-right" size={15} />

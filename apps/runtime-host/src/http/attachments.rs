@@ -26,7 +26,7 @@ pub(super) async fn upload_attachment(
     axum::Extension(services): axum::Extension<std::sync::Arc<super::ReadyServices>>,
     Path(session_id): Path<String>,
     Extension(permit): Extension<AccessPermit>,
-    mut multipart: Multipart,
+    multipart: Multipart,
 ) -> Response {
     let session_id = match SessionId::new(session_id) {
         Ok(value) => value,
@@ -36,97 +36,26 @@ pub(super) async fn upload_attachment(
         return runtime_error(error);
     }
 
-    let mut field = match multipart.next_field().await {
-        Ok(Some(field)) if field.name() == Some("file") => field,
-        Ok(_) => {
-            return upload_error(invalid_upload(
-                "multipart must contain exactly one file field",
-            ));
-        }
-        Err(_) => return upload_error(invalid_upload("multipart first field is invalid")),
-    };
-    let original_name = match field.file_name() {
-        Some(name) if valid_original_name(name) => name.to_owned(),
-        _ => return upload_error(invalid_upload("uploaded file name is invalid")),
-    };
-    let (staging_path, mut staging) = match create_staging_file(&services.paths.user_root).await {
-        Ok(value) => value,
-        Err(_) => return upload_error(storage_unavailable()),
-    };
-
-    let mut hasher = attachment_hash::new_hasher(&original_name);
-    let mut size_bytes = 0_u64;
-    loop {
-        let chunk = match field.chunk().await {
-            Ok(Some(chunk)) => chunk,
-            Ok(None) => break,
-            Err(_) => {
-                cleanup(&staging_path).await;
-                return upload_error(invalid_upload("multipart file stream is invalid"));
-            }
-        };
-        size_bytes = match size_bytes.checked_add(chunk.len() as u64) {
-            Some(size) if size <= MAX_ATTACHMENT_BYTES => size,
-            _ => {
-                cleanup(&staging_path).await;
-                return upload_error(RuntimeErrorInfo::new(
-                    RuntimeErrorCode::AttachmentTooLarge,
-                    "attachment exceeds the configured size limit",
-                ));
-            }
-        };
-        hasher.update(&chunk);
-        if staging.write_all(&chunk).await.is_err() {
-            cleanup(&staging_path).await;
-            return upload_error(storage_unavailable());
-        }
-    }
-    drop(field);
-    match multipart.next_field().await {
-        Ok(None) => {}
-        Ok(Some(_)) => {
-            cleanup(&staging_path).await;
-            return upload_error(invalid_upload(
-                "multipart must contain exactly one file field",
-            ));
-        }
-        Err(_) => {
-            cleanup(&staging_path).await;
-            return upload_error(invalid_upload("multipart trailing body is invalid"));
-        }
-    }
-    if staging.flush().await.is_err() || staging.sync_all().await.is_err() {
-        cleanup(&staging_path).await;
-        return upload_error(storage_unavailable());
-    }
-    drop(staging);
-
-    let media_type = match tokio::task::spawn_blocking({
-        let path = staging_path.to_path_buf();
-        move || crate::image::sniff_media_type(&path)
-    })
+    let (_guard, received) = match receive_file(
+        &services.paths.user_root,
+        permit,
+        multipart,
+        MAX_ATTACHMENT_BYTES,
+    )
     .await
     {
-        Ok(Ok(value)) => Some(value),
-        _ => {
-            cleanup(&staging_path).await;
-            return upload_error(invalid_upload("uploaded file type could not be detected"));
-        }
+        Ok(value) => value,
+        Err(error) => return upload_error(error),
     };
-
-    if let Err(error) = permit.check() {
-        cleanup(&staging_path).await;
-        return upload_error(error.protocol_info());
-    }
     let result = services
         .runtime
         .finalize_attachment_upload(StagedAttachmentUpload {
             session_id,
-            original_name,
-            staging_path: staging_path.to_string_lossy().into_owned(),
-            blob_hash: format!("{:x}", hasher.finalize()),
-            size_bytes,
-            media_type,
+            original_name: received.original_name,
+            staging_path: received.staging_path,
+            blob_hash: received.blob_hash,
+            size_bytes: received.size_bytes,
+            media_type: received.media_type,
         })
         .await;
     match result {
@@ -147,10 +76,127 @@ pub(super) async fn upload_attachment(
             result.attachment.agent_readable_path.clear();
             (StatusCode::OK, Json(result)).into_response()
         }
-        Err(error) => {
-            cleanup(&staging_path).await;
-            runtime_error(error)
+        Err(error) => runtime_error(error),
+    }
+}
+
+/// 两种上传共用流式尺寸、名称、类型与凭据复核；guard 持有到 Store 接纳结束。
+async fn receive_file(
+    root: &std::path::Path,
+    permit: AccessPermit,
+    mut multipart: Multipart,
+    limit: u64,
+) -> Result<(tempfile::TempPath, assistant_runtime::StagedBlobUpload), RuntimeErrorInfo> {
+    let mut field = match multipart.next_field().await {
+        Ok(Some(field)) if field.name() == Some("file") => field,
+        Ok(_) => {
+            return Err(invalid_upload(
+                "multipart must contain exactly one file field",
+            ));
         }
+        Err(_) => return Err(invalid_upload("multipart first field is invalid")),
+    };
+    let original_name = match field.file_name() {
+        Some(name) if valid_original_name(name) => name.to_owned(),
+        _ => return Err(invalid_upload("uploaded file name is invalid")),
+    };
+    let (staging_path, mut staging) = match create_staging_file(root).await {
+        Ok(value) => value,
+        Err(_) => return Err(storage_unavailable()),
+    };
+
+    let mut hasher = attachment_hash::new_hasher(&original_name);
+    let mut size_bytes = 0_u64;
+    loop {
+        let chunk = match field.chunk().await {
+            Ok(Some(chunk)) => chunk,
+            Ok(None) => break,
+            Err(_) => {
+                return Err(invalid_upload("multipart file stream is invalid"));
+            }
+        };
+        size_bytes = match size_bytes.checked_add(chunk.len() as u64) {
+            Some(size) if size <= limit => size,
+            _ => {
+                return Err(RuntimeErrorInfo::new(
+                    RuntimeErrorCode::AttachmentTooLarge,
+                    "attachment exceeds the configured size limit",
+                ));
+            }
+        };
+        hasher.update(&chunk);
+        if staging.write_all(&chunk).await.is_err() {
+            return Err(storage_unavailable());
+        }
+    }
+    drop(field);
+    match multipart.next_field().await {
+        Ok(None) => {}
+        Ok(Some(_)) => {
+            return Err(invalid_upload(
+                "multipart must contain exactly one file field",
+            ));
+        }
+        Err(_) => {
+            return Err(invalid_upload("multipart trailing body is invalid"));
+        }
+    }
+    if staging.flush().await.is_err() || staging.sync_all().await.is_err() {
+        return Err(storage_unavailable());
+    }
+    drop(staging);
+
+    let media_type = match tokio::task::spawn_blocking({
+        let path = staging_path.to_path_buf();
+        move || crate::image::sniff_media_type(&path)
+    })
+    .await
+    {
+        Ok(Ok(value)) => Some(value),
+        _ => {
+            return Err(invalid_upload("uploaded file type could not be detected"));
+        }
+    };
+
+    if let Err(error) = permit.check() {
+        return Err(error.protocol_info());
+    }
+    let received = assistant_runtime::StagedBlobUpload {
+        original_name,
+        staging_path: staging_path.to_string_lossy().into_owned(),
+        blob_hash: format!("{:x}", hasher.finalize()),
+        size_bytes,
+        media_type,
+    };
+    Ok((staging_path, received))
+}
+
+pub(super) async fn upload_assistant_chat_file(
+    Extension(services): Extension<std::sync::Arc<super::ReadyServices>>,
+    Path(id): Path<String>,
+    Extension(permit): Extension<AccessPermit>,
+    multipart: Multipart,
+) -> Response {
+    let Ok(id) = assistant_protocol::AssistantId::new(id) else {
+        return upload_error(invalid_upload("invalid assistant id"));
+    };
+    if let Err(e) = services.runtime.begin_chat_upload(&id).await {
+        return runtime_error(e);
+    }
+    let (_guard, upload) = match receive_file(
+        &services.paths.user_root,
+        permit,
+        multipart,
+        MAX_ATTACHMENT_BYTES,
+    )
+    .await
+    {
+        Ok(value) => value,
+        Err(e) => return upload_error(e),
+    };
+    match services.runtime.upload_chat_file(id, upload).await {
+        Ok(file) => Json(file).into_response(),
+        Err(e) => runtime_error(e),
     }
 }
 
@@ -205,4 +251,72 @@ fn storage_unavailable() -> RuntimeErrorInfo {
         RuntimeErrorCode::StorageUnavailable,
         "runtime storage is unavailable",
     )
+}
+
+pub(super) async fn upload_assistant_avatar(
+    Extension(services): Extension<std::sync::Arc<super::ReadyServices>>,
+    Path(id): Path<String>,
+    Extension(permit): Extension<AccessPermit>,
+    multipart: Multipart,
+) -> Response {
+    let Ok(id) = assistant_protocol::AssistantId::new(id) else {
+        return runtime_error(RuntimeError::AssistantNotFound);
+    };
+    if let Err(error) = services.runtime.begin_chat_upload(&id).await {
+        return runtime_error(error);
+    }
+    let (_guard, upload) = match receive_file(
+        &services.paths.user_root,
+        permit,
+        multipart,
+        assistant_runtime::MAX_ASSISTANT_AVATAR_BYTES,
+    )
+    .await
+    {
+        Ok(value) => value,
+        Err(e)
+            if matches!(
+                e.code,
+                RuntimeErrorCode::AttachmentTooLarge | RuntimeErrorCode::AttachmentUploadInvalid
+            ) =>
+        {
+            return runtime_error(RuntimeError::AssistantAvatarInvalid);
+        }
+        Err(e) => return upload_error(e),
+    };
+    match services.runtime.set_assistant_avatar(id, upload).await {
+        Ok(snapshot) => Json(snapshot).into_response(),
+        Err(e) => runtime_error(e),
+    }
+}
+pub(super) async fn get_assistant_avatar(
+    Extension(services): Extension<std::sync::Arc<super::ReadyServices>>,
+    Path(id): Path<String>,
+    Extension(permit): Extension<AccessPermit>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH};
+    let Ok(id) = assistant_protocol::AssistantId::new(id) else {
+        return runtime_error(RuntimeError::AssistantNotFound);
+    };
+    let avatar = match services.runtime.assistant_avatar(id).await {
+        Ok(avatar) => avatar,
+        Err(e) => return runtime_error(e),
+    };
+    if let Err(error) = permit.check() {
+        return upload_error(error.protocol_info());
+    }
+    let etag = format!("\"{}\"", avatar.hash);
+    let cached = headers
+        .get_all(IF_NONE_MATCH)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .map(str::trim)
+        .any(|tag| tag == "*" || tag.strip_prefix("W/").unwrap_or(tag) == etag);
+    let cache = [(ETAG, etag.as_str()), (CACHE_CONTROL, "private, no-cache")];
+    if cached {
+        return (StatusCode::NOT_MODIFIED, cache).into_response();
+    }
+    (cache, [(CONTENT_TYPE, avatar.media_type)], avatar.bytes).into_response()
 }

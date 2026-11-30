@@ -215,13 +215,13 @@ impl StorageEngine {
             .execute(
                 "UPDATE sessions
                  SET lifecycle = ?1, archived_at_ms = ?2
-                 WHERE session_id = ?3 AND lifecycle = ?4 AND role = 'standard'
-                   AND (?1 = 'active' OR (
+                 WHERE session_id = ?3 AND lifecycle = ?4 AND role = 'standard' AND assistant_id IS ?5
+                   AND (?5 IS NOT NULL OR ?1 = 'active' OR (
                      NOT EXISTS (SELECT 1 FROM inputs WHERE session_id = ?3 AND state = 'queued')
                      AND NOT EXISTS (SELECT 1 FROM runs WHERE session_id = ?3 AND status IN ('accepted', 'running', 'cancelling'))
                      AND NOT EXISTS (SELECT 1 FROM pending_tool_exchanges WHERE session_id = ?3)
                    ))",
-                params![to, archived_at, change.session_id.as_str(), from],
+                params![to, archived_at, change.session_id.as_str(), from, change.work_owner.as_ref().map(|id| id.as_str())],
             )
             .map_err(|source| {
                 database_write_error("session archive state could not be changed", source)
@@ -241,7 +241,7 @@ impl StorageEngine {
             })?;
         let controller_role = transaction
             .query_row(
-                "SELECT role FROM sessions WHERE session_id = ?1 AND lifecycle = 'active'",
+                "SELECT role FROM sessions WHERE session_id = ?1 AND assistant_id IS NULL AND lifecycle = 'active'",
                 [change.controller_session_id.as_str()],
                 |row| row.get::<_, String>(0),
             )
@@ -255,7 +255,7 @@ impl StorageEngine {
         let target = transaction
             .query_row(
                 "SELECT role, proxy_controller_session_id
-                 FROM sessions WHERE session_id = ?1 AND lifecycle = 'active'",
+                 FROM sessions WHERE session_id = ?1 AND assistant_id IS NULL AND lifecycle = 'active'",
                 [change.target_session_id.as_str()],
                 |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
             )
@@ -446,7 +446,7 @@ impl StorageEngine {
             .map_err(|e| database_write_error("session pin change could not begin", e))?;
         let pinned: Option<bool> = transaction
             .query_row(
-                "SELECT is_pinned FROM sessions WHERE session_id = ?1 AND lifecycle = 'active'",
+                "SELECT is_pinned FROM sessions WHERE session_id = ?1 AND assistant_id IS NULL AND lifecycle = 'active'",
                 [change.session_id.as_str()],
                 |r| r.get(0),
             )
@@ -571,7 +571,7 @@ impl StorageEngine {
             .execute(
                 "UPDATE sessions SET model_id = ?1, reasoning_effort = ?2, model_provider_instance_id = ?4, server_history_key = ?5, context_management_mode = ?6, model_source = ?7
                  WHERE session_id = ?3 AND lifecycle = 'active'
-                   AND NOT EXISTS (SELECT 1 FROM inputs WHERE session_id = ?3 AND state = 'queued')
+                   AND (assistant_id IS NOT NULL OR NOT EXISTS (SELECT 1 FROM inputs WHERE session_id = ?3 AND state = 'queued'))
                    AND NOT EXISTS (SELECT 1 FROM runs WHERE session_id = ?3 AND status IN ('accepted', 'running', 'cancelling'))
                    AND NOT EXISTS (SELECT 1 FROM pending_tool_exchanges WHERE session_id = ?3)",
                 params![change.model_selection.as_ref().map(|selection| selection.model_id.as_str()), change.reasoning_effort.map(reasoning_effort_value), change.session_id.as_str(), change.model_selection.as_ref().map(|selection| selection.provider_instance_id.as_str()), change.server_history_key, change.context_management_mode.map(super::mode::context_management_mode_value), super::model_management::selection_source(change.model_selection.as_ref())],

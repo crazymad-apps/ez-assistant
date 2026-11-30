@@ -87,13 +87,6 @@
 
 // 技能与 MCP 列表共用配置开关，行为仍由各自 Runtime 命令决定。
 .switch { display: grid; grid-template-columns: auto auto; align-items: center; gap: 7px; padding: 0 8px; }
-.switch input { position: absolute; opacity: 0; pointer-events: none; }
-.switch span { width: 34px; height: 19px; padding: 2px; border-radius: 10px; background: var(--ez-border-strong); transition: background var(--ez-motion-fast) ease; }
-.switch span::after { display: block; width: 15px; height: 15px; border-radius: 50%; background: var(--ez-surface); content: ""; transition: transform var(--ez-motion-fast) ease; }
-.switch input:checked + span { background: var(--ez-primary); }
-.switch input:checked + span::after { transform: translateX(15px); }
-.switch input:focus-visible + span { outline: 2px solid var(--ez-primary); outline-offset: 2px; }
-.switch input:disabled + span { opacity: .5; }
 .switch b { min-width: 42px; color: var(--ez-text-muted); font-size: var(--ez-font-small); font-weight: 500; }
 @media (max-width: 720px) { .switch b { display: none; } }
 
@@ -244,6 +237,20 @@
 .notice_message { margin: 12px 0 0; padding: 8px 10px; border-radius: var(--ez-radius-small); }
 .error_message { color: var(--ez-danger); background: var(--ez-danger-soft); }
 .notice_message { color: var(--ez-success-text); background: var(--ez-success-soft); }
+
+// v0.34.0 起设备来信暂停接入，列表与配对保留。
+.device_pause_notice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--ez-primary-border);
+  border-radius: var(--ez-radius-small);
+  background: var(--ez-primary-soft);
+  color: var(--ez-primary-text);
+  font-size: var(--ez-font-small);
+}
 
 .device_gateway_card,
 .device_section {
@@ -486,11 +493,12 @@
 .model_form label,
 .form_field { display: grid; min-width: 0; gap: 6px; color: var(--ez-text-secondary); font-size: var(--ez-font-small); line-height: 1.4; }
 .model_form label, .form_field > span { font-weight: 600; }
+.model_form > label:has(> input[type="checkbox"]) { display: flex; align-items: center; }
 .model_form input:not([type="checkbox"]),
 .model_form select { width: 100%; min-width: 0; height: var(--ez-control-height); padding: 0 10px; border: 1px solid var(--ez-border-strong); border-radius: var(--ez-radius-small); outline: 0; color: var(--ez-text); background: var(--ez-surface); font: inherit; font-weight: 400; }
 .model_form input:where(:not([type="checkbox"]):not([type="radio"])):focus,
 .model_form select:focus { @include fields.focus-border; }
-.model_form input:disabled { color: var(--ez-text-muted); background: var(--ez-surface-muted); }
+.model_form input:where(:not([type="checkbox"])):disabled { color: var(--ez-text-muted); background: var(--ez-surface-muted); }
 .form_select { position: relative; display: block; min-width: 0; }
 .form_select select { padding-right: 32px; appearance: none; cursor: pointer; }
 .form_select svg { position: absolute; top: 50%; right: 10px; pointer-events: none; transform: translateY(-50%); }

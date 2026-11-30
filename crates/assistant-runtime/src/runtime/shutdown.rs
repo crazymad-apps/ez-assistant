@@ -352,7 +352,7 @@ impl AssistantRuntime {
         }))
     }
 
-    async fn request_active_run_cancellation(
+    pub(super) async fn request_active_run_cancellation(
         &self,
         sessions: Vec<Arc<SessionController>>,
     ) -> RuntimeResult<Vec<tokio_util::sync::CancellationToken>> {

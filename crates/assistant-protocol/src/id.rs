@@ -107,6 +107,9 @@ define_identifier!(
     SessionId,
     "session_id"
 );
+define_identifier!(AssistantId, "assistant_id");
+define_identifier!(AssistantMessageId, "assistant_message_id");
+define_identifier!(AssistantFileId, "assistant_file_id");
 define_identifier!(
     /// 用户 Runtime 内一条定时计划的不透明标识。
     ScheduleId,

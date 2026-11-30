@@ -63,6 +63,7 @@ export class ApplicationConnectionStore {
   #discovery = 0;
   #update_selection = 0;
   #checking = false;
+  #recheck_requested = false;
   #auth_reaction: IReactionDisposer | null = null;
   #update_reaction: IReactionDisposer;
   #channel: BroadcastChannel | null = null;
@@ -494,7 +495,11 @@ export class ApplicationConnectionStore {
 
   /** 焦点恢复和同源通知都重新核验；不依据通知内容切换账号，也不重叠发出核验。 */
   async recheckSession(): Promise<void> {
-    if (this.desktop || this.pending || this.#checking || this.organization_switch && "preview" in this.organization_switch && this.organization_switch.phase !== "confirm") return;
+    if (this.desktop || this.pending || this.organization_switch && "preview" in this.organization_switch && this.organization_switch.phase !== "confirm") return;
+    if (this.#checking) {
+      this.#recheck_requested = true;
+      return;
+    }
     this.#checking = true;
     const generation = this.#generation;
     try {
@@ -514,7 +519,13 @@ export class ApplicationConnectionStore {
       }
       // 核验请求失败不代表 Host 事件流断连；真实断连由连接所有者检测和恢复。
       this.#connectionError(error);
-    } finally { this.#checking = false; }
+    } finally {
+      this.#checking = false;
+      if (this.#recheck_requested) {
+        this.#recheck_requested = false;
+        void this.recheckSession();
+      }
+    }
   }
 
   async retryInitialization(): Promise<void> {
@@ -748,7 +759,7 @@ export class ApplicationConnectionStore {
     finally { runInAction(() => { this.web_pending = false; }); }
   }
 
-  dispose(): void { this.#login_options_owner += 1; this.login_options = null; this.#phase_reaction(); this.#update_reaction(); this.updates.dispose(); this.#update_selection += 1; this.#clear(); this.current?.dispose(); this.current = null; this.#channel?.close(); this.#channel = null; }
+  dispose(): void { this.#recheck_requested = false; this.#login_options_owner += 1; this.login_options = null; this.#phase_reaction(); this.#update_reaction(); this.updates.dispose(); this.#update_selection += 1; this.#clear(); this.current?.dispose(); this.current = null; this.#channel?.close(); this.#channel = null; }
 
   async retryUpdateConnection(): Promise<void> {
     if (this.pending || this.updates.downloading || this.updates.installing) return;
@@ -864,7 +875,13 @@ export class ApplicationConnectionStore {
       if (this.organization_switch && "preview" in this.organization_switch && this.organization_switch.phase !== "confirm") return;
       if (health && health.status !== "ready") runInAction(() => { this.progress = startupMessage(health); });
       if (code === "center_protocol_incompatible") { this.#connectionError({ code }); }
-      else if (code === "login_context_changed") { this.#clear(); runInAction(() => { this.phase = "loading"; }); void this.recheckSession(); }
+      // 同源标签页换号可先撤销旧 SSE，再广播新 Cookie。先释放旧用户投影，
+      // 然后向 Host 核验浏览器当前身份，避免迟到的 401 把已登录的新用户送回入口。
+      else if (code === "login_context_changed" || (!this.desktop && code === "authentication_required")) {
+        this.#clear();
+        runInAction(() => { this.phase = "loading"; });
+        void this.recheckSession();
+      }
       else if (code === "authentication_required") this.#authenticationRequired();
       else if (state !== "connected" && this.phase === "workspace") {
         // 暂时断连仍显示原工作区及快照，由已有提示和重连流程恢复。

@@ -356,6 +356,19 @@ impl StorageEngine {
                 .map_err(|source| {
                     database_write_error("materialization transaction could not be started", source)
                 })?;
+            // 助理计划的定时执行会话归属该助理；助理已在删除时不再建立新的执行会话。
+            if let Some(owner) = &materialization.session.work_owner {
+                let available: bool = transaction
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM assistants WHERE assistant_id=?1 AND deleting_at_ms IS NULL)",
+                        [owner.as_str()],
+                        |row| row.get(0),
+                    )
+                    .map_err(|e| internal_error("scheduled session owner could not be checked", e))?;
+                if !available {
+                    return Err(super::conflict("scheduled session owner unavailable"));
+                }
+            }
             insert_session(
                 &transaction,
                 &materialization.session,
@@ -675,9 +688,10 @@ fn insert_session(
                 session_id, title, model_id, reasoning_effort, system_prompt_json,
                 skill_catalog_json, current_variant, approval_mode, role, lifecycle,
                 body_generation, message_count, created_at_ms, updated_at_ms, archived_at_ms,
-                is_pinned, title_origin, materialization_key, automatic_title_pending, model_provider_instance_id, agent_shell_kind, agent_shell_environment_json, model_source
+                is_pinned, title_origin, materialization_key, automatic_title_pending, model_provider_instance_id, agent_shell_kind, agent_shell_environment_json, model_source,
+                assistant_id
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'standard', 'active',
-                       1, 0, ?9, ?9, NULL, 0, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                       1, 0, ?9, ?9, NULL, 0, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
             params![
                 session.session_id.as_str(),
                 session.title,
@@ -698,6 +712,7 @@ fn insert_session(
                 session.agent_shell_kind.map(super::mode::shell_kind_value),
 super::agent_shell::encode_environment(session.agent_shell_environment.as_ref())?,
                         super::model_management::selection_source(session.model_selection.as_ref()),
+                session.work_owner.as_ref().map(|id| id.as_str()),
             ],
         )
         .map_err(|source| database_write_error("session could not be materialized", source))?;
@@ -731,6 +746,7 @@ fn accepted_input(input: assistant_runtime::NewStoredInput) -> AcceptedInput {
 
 fn stored_session(session: NewStoredSession) -> StoredSession {
     StoredSession {
+        assistant_id: session.work_owner.clone(),
         context_management_mode: None,
         server_history_key: None,
         custom_agent: session.custom_agent,

@@ -20,6 +20,7 @@ pub(super) type Initialized = (Arc<ReadyServices>, DeviceGatewayService, SpeechS
 
 /// 部分装配也有同一个具体 owner；失败关闭后才允许下一次开库。
 pub(super) struct UserResources {
+    host_boot: Option<(String, i64)>,
     paths: Arc<crate::user_paths::UserPaths>,
     speech_slots: crate::speech::SpeechSlots,
     pub(super) cancellation: tokio_util::sync::CancellationToken,
@@ -38,8 +39,10 @@ impl UserResources {
         cancellation: tokio_util::sync::CancellationToken,
         paths: Arc<crate::user_paths::UserPaths>,
         speech_slots: crate::speech::SpeechSlots,
+        host_boot: Option<(String, i64)>,
     ) -> Self {
         Self {
+            host_boot,
             cancellation,
             paths,
             speech_slots,
@@ -260,10 +263,24 @@ pub(super) async fn initialize(
         loader.attach(&runtime);
         owner.model_task = Some(tokio::spawn(loader.clone().run()));
     }
+    // F03：升级后删除旧主控，排在调度、私聊转交与设备网关之前。失败不阻断启动，下次启动续办。
+    if let Err(error) = runtime.retire_legacy_controllers().await {
+        eprintln!("event=legacy_controller_retirement_failed error={error}");
+    }
     runtime
         .start_schedules(resources.schedule_executor)
         .await
         .map_err(|_| InitializationFailed)?;
+    if let Err(error) = runtime.start_assistant_chat().await {
+        eprintln!("event=assistant_chat_initial_scan_failed error={error}");
+    }
+    if let Some((instance, started_at_ms)) = &owner.host_boot
+        && let Err(error) = runtime
+            .notify_assistants_of_restart(instance, *started_at_ms)
+            .await
+    {
+        eprintln!("event=assistant_restart_notification_scan_failed error={error}");
+    }
     let (speech_service, speech) = SpeechService::with_slots(source, &owner.speech_slots);
     let (gateway, gateway_handle) = DeviceGatewayService::new(
         user_home.to_path_buf(),
@@ -279,6 +296,10 @@ pub(super) async fn initialize(
         gateway_handle,
         speech,
     );
+    // 已发布 Ready；正文回收与上传共用串行 worker，不加载会话或历史。
+    if let Err(error) = store.enqueue_blob_collection().await {
+        eprintln!("event=blob_gc_failed error={error}");
+    }
     Ok((
         startup.services().map_err(|_| InitializationFailed)?,
         gateway,

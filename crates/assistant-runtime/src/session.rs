@@ -31,9 +31,9 @@ use crate::{
 /// `mutation_gate` 串行化跨 await 的业务变更，`state` 只保护短临界区内存投影；
 /// 可靠事实必须先由 Store 提交，不能仅修改这里的状态。
 pub(crate) struct SessionController {
+    pub(crate) assistant_id: Option<assistant_protocol::AssistantId>,
     id: SessionId,
     pub(crate) scheduled: Option<Arc<crate::runtime::schedule::ScheduledSession>>,
-    role: SessionRole,
     pub(crate) feedback_changed: tokio::sync::Notify,
     custom_agent: Option<assistant_protocol::CustomAgentSnapshot>,
     created_at_ms: i64,
@@ -87,6 +87,7 @@ pub(crate) struct SessionState {
     pub(crate) goal_inputs: VecDeque<InputId>,
     pub(crate) queue_revision: u64,
     pub(crate) queue_paused_by_user: bool,
+    pub(crate) assistant_deleting: bool,
     pub(crate) resume_required: bool,
     pub(crate) is_queue_driver_running: bool,
     /// 当前进程内正执行的 Command；崩溃恢复仍视为 Queued。
@@ -155,6 +156,9 @@ pub(crate) struct InputRecord {
 impl SessionState {
     /// 运行中的 Goal 独占自动推进，暂停后普通队列按既有门禁领取。
     pub(crate) fn next_runnable_input(&self) -> Option<InputId> {
+        if self.assistant_deleting || self.lifecycle == SessionLifecycle::Archived {
+            return None;
+        }
         if self
             .feedback
             .values()
@@ -214,12 +218,22 @@ pub(crate) fn allocate_session_id(
     })
 }
 
+// 兼容 M0/M1 写入的旧助理默认值，创建与恢复都按归属决定有效模式。
+fn effective_approval_mode(stored: &StoredSession) -> ApprovalMode {
+    if stored.assistant_id.is_some() {
+        ApprovalMode::Auto
+    } else {
+        stored.approval_mode
+    }
+}
+
 impl SessionController {
     pub(crate) fn new(stored: StoredSession) -> Self {
+        let approval_mode = effective_approval_mode(&stored);
         Self {
+            assistant_id: stored.assistant_id,
             id: stored.session_id,
             scheduled: None,
-            role: stored.role,
             feedback_changed: tokio::sync::Notify::new(),
             custom_agent: stored.custom_agent,
             created_at_ms: stored.created_at_ms,
@@ -242,7 +256,7 @@ impl SessionController {
                 model_binding: None,
                 reasoning_effort: stored.reasoning_effort,
                 current_variant: stored.current_variant,
-                approval_mode: stored.approval_mode,
+                approval_mode,
                 lifecycle: map_lifecycle(stored.lifecycle),
                 role: stored.role,
                 proxy: stored.proxy,
@@ -260,6 +274,7 @@ impl SessionController {
                 goal_inputs: VecDeque::new(),
                 queue_revision: 0,
                 queue_paused_by_user: false,
+                assistant_deleting: false,
                 resume_required: false,
                 is_queue_driver_running: false,
                 executing_command: None,
@@ -389,10 +404,11 @@ impl SessionController {
         queue_item_ids.sort_by_key(|(order, _)| *order);
         goal_inputs.sort_by_key(|(order, _)| *order);
         let resume_required = !queue_item_ids.is_empty();
+        let approval_mode = effective_approval_mode(&stored);
         Self {
+            assistant_id: stored.assistant_id,
             id: stored.session_id,
             scheduled: None,
-            role: stored.role,
             feedback_changed: tokio::sync::Notify::new(),
             custom_agent: stored.custom_agent,
             created_at_ms: stored.created_at_ms,
@@ -415,7 +431,7 @@ impl SessionController {
                 model_binding: None,
                 reasoning_effort: stored.reasoning_effort,
                 current_variant: stored.current_variant,
-                approval_mode: stored.approval_mode,
+                approval_mode,
                 lifecycle: map_lifecycle(stored.lifecycle),
                 role: stored.role,
                 proxy: stored.proxy,
@@ -433,6 +449,7 @@ impl SessionController {
                 goal_inputs: goal_inputs.into_iter().map(|(_, id)| id).collect(),
                 queue_revision: 0,
                 queue_paused_by_user: false,
+                assistant_deleting: false,
                 resume_required,
                 is_queue_driver_running: false,
                 executing_command: None,
@@ -541,13 +558,9 @@ impl SessionController {
         })
     }
 
+    /// v0.34.0 助理主控固定 Auto，全局与工作区 Deny 是它的安全边界，因此所有角色都按
+    /// 全局 → 工作区 → 会话匹配；独立的 Controller 权限档暂不参与匹配，留待 v0.35.0 设备接入时再定。
     pub(crate) fn permission_scopes(&self) -> Vec<crate::PermissionFileScope> {
-        if self.role == SessionRole::Controller {
-            return vec![
-                crate::PermissionFileScope::Controller,
-                crate::PermissionFileScope::Session(self.id.clone()),
-            ];
-        }
         let mut scopes = vec![crate::PermissionFileScope::Global];
         if let Some(workspace_id) = self.environment.workspace_id.clone() {
             scopes.push(crate::PermissionFileScope::Workspace(workspace_id));
@@ -594,7 +607,11 @@ impl SessionController {
 
     /// 归档 Session 保持可查询，但拒绝全部业务变更。
     pub(crate) fn ensure_active(&self) -> RuntimeResult<()> {
-        if self.lock_state()?.lifecycle == SessionLifecycle::Archived {
+        let state = self.lock_state()?;
+        if state.assistant_deleting {
+            return Err(RuntimeError::AssistantDeleting);
+        }
+        if state.lifecycle == SessionLifecycle::Archived {
             return Err(RuntimeError::SessionArchived {
                 session_id: self.id.clone(),
             });

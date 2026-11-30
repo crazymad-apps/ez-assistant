@@ -21,7 +21,7 @@ agent-core = { path = "../../crates/agent-core" }
 agent-model = { path = "../../crates/agent-model" }
 agent-memory = { path = "../../crates/agent-memory" }
 agent-openai-compatible = { path = "../../crates/agent-openai-compatible" }
-agent-sdk = { path = "../../crates/agent-sdk" }
+agent-sdk = { path = "../../crates/agent-sdk", features = ["providers"] }
 agent-tools = { path = "../../crates/agent-tools" }
 agent-tools-local = { path = "../../crates/agent-tools-local" }
 agent-types = { path = "../../crates/agent-types" }
@@ -63,6 +63,7 @@ crc32fast = "1.5.0"
 flate2 = { version = "1.1.2", default-features = false, features = ["zlib-rs"] }
 tar = { version = "0.4.46", default-features = false }
 unicode-normalization = "0.1.24"
+quick-xml.workspace = true
 zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 ed25519-dalek = "3.0.0"
 thiserror.workspace = true

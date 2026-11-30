@@ -1,13 +1,11 @@
-//! 稳定设备登记与 Controller PC 输出托管用例。
+//! 稳定设备登记用例。旧主控的 PC 输出托管已随旧主控在 v0.34.0 F03 移除。
 
-use assistant_protocol::{
-    DeviceId, SetCurrentControllerOutputHostingRequest, SetCurrentControllerOutputHostingResult,
-};
+use assistant_protocol::DeviceId;
 
 use super::{AssistantRuntime, now_ms};
 use crate::{
     DeviceLifecycle, DeviceNameChange, DeviceRevocation, DeviceRevocationResult, NewPairedDevice,
-    PairedDevice, PcOutputHosting, PcOutputHostingChange, RuntimeError, RuntimeResult,
+    PairedDevice, RuntimeError, RuntimeResult,
 };
 
 const MAX_DEVICE_DISPLAY_NAME_BYTES: usize = 128;
@@ -163,54 +161,6 @@ impl AssistantRuntime {
             .values()
             .cloned()
             .collect())
-    }
-
-    pub async fn set_current_controller_output_hosting(
-        &self,
-        request: SetCurrentControllerOutputHostingRequest,
-    ) -> RuntimeResult<SetCurrentControllerOutputHostingResult> {
-        let _operation = self.operation_gate.read().await;
-        let _device_mutation = self.device_mutation_gate.lock().await;
-        self.ensure_running()?;
-        let controller = self
-            .controller_sessions()
-            .await?
-            .into_iter()
-            .next()
-            .ok_or(RuntimeError::ControllerUnavailable)?;
-        let _mutation = controller.mutation().await;
-        controller.ensure_active()?;
-        let target = request
-            .device_id
-            .as_ref()
-            .map(|device_id| {
-                self.paired_device(device_id)?
-                    .ok_or(RuntimeError::InvalidRequest {
-                        reason: "hosting device is not paired",
-                    })
-            })
-            .transpose()?;
-        let changed = self
-            .store
-            .set_pc_output_hosting(PcOutputHostingChange {
-                controller_session_id: controller.id().clone(),
-                device_id: request.device_id,
-            })
-            .await
-            .map_err(|source| RuntimeError::from_store("set controller output hosting", source))?;
-        if changed {
-            controller.lock_state()?.pc_output_hosting = target.map(|device| PcOutputHosting {
-                device_id: device.device_id,
-                device_name: device.display_name,
-            });
-            self.publish(assistant_protocol::RuntimeEvent::SessionChanged {
-                session_id: controller.id().clone(),
-            });
-        }
-        Ok(SetCurrentControllerOutputHostingResult {
-            session: controller.summary()?,
-            changed,
-        })
     }
 }
 

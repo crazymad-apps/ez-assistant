@@ -16,16 +16,17 @@ pub(super) fn run_worker(
     paths: std::sync::Arc<crate::user_paths::UserPaths>,
 ) {
     let mut engine = match StorageEngine::open_with_progress(&runtime_home, progress.as_ref()) {
-        Ok(mut engine) => {
-            engine.resource_paths = paths;
-            let _ = ready.send(Ok(()));
-            engine
-        }
+        Ok(engine) => engine,
         Err(error) => {
             let _ = ready.send(Err(error));
             return;
         }
     };
+    engine.resource_paths = paths;
+    if let Err(error) = engine.recover_assistant_deletions() {
+        eprintln!("event=assistant_deletion_scan_failed error={error}");
+    }
+    let _ = ready.send(Ok(()));
 
     while let Some(command) = receiver.blocking_recv() {
         match command {
@@ -34,6 +35,15 @@ pub(super) fn run_worker(
             }
             Command::MarkScheduleDeleting { id, reply } => {
                 let _ = reply.send(engine.mark_schedule_deleting(id));
+            }
+            Command::RetireLegacyController { id, reply } => {
+                let _ = reply.send(engine.retire_legacy_controller(id));
+            }
+            Command::DropScheduleReportTarget { id, reply } => {
+                let _ = reply.send(engine.drop_schedule_report_target(id));
+            }
+            Command::InvalidateScheduleTargets { target, reply } => {
+                let _ = reply.send(engine.invalidate_schedule_targets(target));
             }
             Command::ArchiveScheduleResult { id, reply } => {
                 let _ = reply.send(engine.archive_schedule_result(id));
@@ -77,9 +87,10 @@ pub(super) fn run_worker(
             Command::ListSchedules {
                 offset,
                 limit,
+                owner,
                 reply,
             } => {
-                let _ = reply.send(engine.list_schedules(offset, limit));
+                let _ = reply.send(engine.list_schedules(offset, limit, owner));
             }
             Command::GetSchedule { id, reply } => {
                 let _ = reply.send(engine.get_schedule(id));
@@ -313,6 +324,76 @@ pub(super) fn run_worker(
             Command::UploadAttachment { upload, reply } => {
                 let _ = reply.send(engine.upload_attachment(upload));
             }
+            Command::BrowseChat {
+                assistant_id,
+                browse,
+                reply,
+            } => {
+                let _ = reply.send(engine.browse_chat(assistant_id, browse));
+            }
+            Command::ChatMessages {
+                assistant_id,
+                read,
+                reply,
+            } => {
+                let _ = reply.send(engine.chat_messages(assistant_id, read));
+            }
+            Command::AppendChatMessage { message, reply } => {
+                let _ = reply.send(engine.append_chat_message(message));
+            }
+            Command::RecordChatHandoff { handoff, reply } => {
+                let _ = reply.send(engine.record_chat_handoff(handoff));
+            }
+            Command::SaveChatFile { request, reply } => {
+                let _ = reply.send(engine.save_chat_file(request));
+            }
+            Command::GetChatFile {
+                assistant_id,
+                file_id,
+                reply,
+            } => {
+                let _ = reply.send(engine.get_chat_file(assistant_id, file_id));
+            }
+            Command::ImportSessionFiles { request, reply } => {
+                let _ = reply.send(engine.import_session_files(request));
+            }
+            Command::LinkChatFile { link, reply } => {
+                let _ = reply.send(engine.link_chat_file(link));
+            }
+            Command::AssistantDeletionScope { id, reply } => {
+                let _ = reply.send(engine.assistant_deletion_scope(id));
+            }
+            Command::MarkAssistantDeleting { id, now, reply } => {
+                let _ = reply.send(engine.mark_assistant_deleting(id, now));
+            }
+            Command::FinishAssistantDeletion { id, reply } => {
+                let _ = reply.send(engine.finish_assistant_deletion(id));
+            }
+            Command::SetAssistantAvatar {
+                id,
+                upload,
+                now,
+                reply,
+            } => {
+                let _ = reply.send(engine.set_assistant_avatar(id, upload, now));
+            }
+            Command::AssistantAvatar { id, reply } => {
+                let _ = reply.send(engine.assistant_avatar(id));
+            }
+            Command::CollectUnusedBlobs => {
+                if let Err(error) = engine.collect_startup_blobs() {
+                    eprintln!("event=blob_gc_failed error={error}");
+                }
+            }
+            Command::ExpireChatFiles { cutoff, reply } => {
+                let _ = reply.send(engine.expire_chat_files(cutoff));
+            }
+            Command::Assistants { lookup, reply } => {
+                let _ = reply.send(engine.assistants(lookup));
+            }
+            Command::UpdateAssistant { snapshot, reply } => {
+                let _ = reply.send(engine.update_assistant(snapshot));
+            }
             Command::CreateSession { session, reply } => {
                 let _ = reply.send(engine.create_session(*session));
             }
@@ -407,6 +488,9 @@ pub(super) fn run_worker(
                 reply,
             } => {
                 let _ = reply.send(engine.find_request_acceptance(&session_id, &key));
+            }
+            Command::AcceptAssistantMessage { send, input, reply } => {
+                let _ = reply.send(engine.accept_assistant_message(*send, input.map(|i| *i)));
             }
             Command::AcceptInput { input, reply } => {
                 let _ = reply.send(engine.accept_input(*input));

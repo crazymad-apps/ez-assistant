@@ -326,7 +326,7 @@ impl StorageEngine {
         let current = transaction
             .query_row(
                 "SELECT pc_output_device_id FROM sessions
-                 WHERE session_id = ?1 AND role = 'controller' AND lifecycle = 'active'",
+                 WHERE session_id = ?1 AND role = 'controller' AND assistant_id IS NULL AND lifecycle = 'active'",
                 [change.controller_session_id.as_str()],
                 |row| row.get::<_, Option<String>>(0),
             )
@@ -356,7 +356,7 @@ impl StorageEngine {
         let changed = transaction
             .execute(
                 "UPDATE sessions SET pc_output_device_id = ?1
-                 WHERE session_id = ?2 AND role = 'controller' AND lifecycle = 'active'",
+                 WHERE session_id = ?2 AND role = 'controller' AND assistant_id IS NULL AND lifecycle = 'active'",
                 params![
                     change.device_id.as_ref().map(DeviceId::as_str),
                     change.controller_session_id.as_str(),

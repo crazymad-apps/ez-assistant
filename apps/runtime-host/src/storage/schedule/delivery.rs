@@ -55,6 +55,54 @@ impl StorageEngine {
         .transpose()
     }
 
+    /// 失效目标的执行改为不汇报；已有投递回执或仍在运行时不改写。
+    pub(in crate::storage) fn drop_schedule_report_target(
+        &mut self,
+        id: ScheduleExecutionId,
+    ) -> StorageResult<()> {
+        self.connection
+            .execute(
+                "UPDATE schedule_executions SET settings_json=json_set(settings_json,
+                    '$.report_target', json('{\"kind\":\"none\"}'),
+                    '$.report_target_invalidated', json('true'))
+                 WHERE execution_id=?1 AND status<>'running'
+                   AND NOT EXISTS(SELECT 1 FROM schedule_deliveries d WHERE d.execution_id=?1)",
+                [id.as_str()],
+            )
+            .map_err(sql_error)?;
+        Ok(())
+    }
+
+    /// 指向该目标的计划改为不汇报并标记失效；执行快照不变。
+    pub(in crate::storage) fn invalidate_schedule_targets(
+        &mut self,
+        target: assistant_protocol::ScheduleReportTarget,
+    ) -> StorageResult<u32> {
+        let (kind, field, id) = match &target {
+            assistant_protocol::ScheduleReportTarget::None => return Ok(0),
+            assistant_protocol::ScheduleReportTarget::Session { session_id } => {
+                ("session", "$.report_target.session_id", session_id.as_str())
+            }
+            assistant_protocol::ScheduleReportTarget::Assistant { assistant_id } => (
+                "assistant",
+                "$.report_target.assistant_id",
+                assistant_id.as_str(),
+            ),
+        };
+        let changed = self
+            .connection
+            .execute(
+                "UPDATE schedules SET settings_json=json_set(settings_json,
+                    '$.report_target', json('{\"kind\":\"none\"}'),
+                    '$.report_target_invalidated', json('true'))
+                 WHERE json_extract(settings_json,'$.report_target.kind')=?1
+                   AND json_extract(settings_json,?2)=?3",
+                params![kind, field, id],
+            )
+            .map_err(sql_error)?;
+        Ok(u32::try_from(changed).unwrap_or(u32::MAX))
+    }
+
     pub(in crate::storage) fn mark_schedule_deleting(
         &mut self,
         id: ScheduleId,
@@ -171,6 +219,7 @@ impl StorageEngine {
             &transaction,
             &input,
             self.allow_legacy_history,
+            crate::storage::input_state::AcceptancePhase::Admit,
         )?;
         transaction.commit().map_err(sql_error)?;
         let stored = self
@@ -192,7 +241,7 @@ impl StorageEngine {
              FROM schedule_executions e JOIN schedules s USING(schedule_id)
              WHERE e.execution_id=?1 AND s.deleting=0 AND e.files_json IS NOT NULL AND e.result_finalized=0
              AND e.status<>'running' 
-             AND (e.status='skipped' OR json_extract(e.settings_json,'$.report_to_controller')=0
+             AND (e.status='skipped' OR json_extract(e.settings_json,'$.report_target.kind')='none'
                   OR EXISTS(SELECT 1 FROM schedule_deliveries d WHERE d.execution_id=e.execution_id))",
             [id.as_str()], |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, bool>(1)?)),
         ).optional().map_err(sql_error)?;
@@ -359,9 +408,17 @@ pub(in crate::storage) fn apply_schedule_report(
     let changed = tx.execute(
         "INSERT INTO schedule_deliveries(execution_id,session_id,message_id,files_json)
          SELECT e.execution_id,?2,?3,e.files_json FROM schedule_executions e JOIN schedules s USING(schedule_id)
-         JOIN sessions target ON target.session_id=?2 AND target.role='controller'
+         JOIN sessions target ON target.session_id=?2 AND (
+             (json_extract(e.settings_json,'$.report_target.kind')='session'
+                AND target.session_id=json_extract(e.settings_json,'$.report_target.session_id')
+                AND target.role='standard' AND target.assistant_id IS NULL AND target.lifecycle='active')
+             OR (json_extract(e.settings_json,'$.report_target.kind')='assistant'
+                AND target.role='controller'
+                AND target.assistant_id=json_extract(e.settings_json,'$.report_target.assistant_id')
+                AND EXISTS(SELECT 1 FROM assistants a
+                           WHERE a.assistant_id=target.assistant_id AND a.deleting_at_ms IS NULL)))
          WHERE e.execution_id=?1 AND s.deleting=0 AND e.status NOT IN ('running','skipped')
-           AND e.files_json IS NOT NULL AND json_extract(e.settings_json,'$.report_to_controller')=1",
+           AND e.files_json IS NOT NULL AND json_extract(e.settings_json,'$.report_target.kind')<>'none'",
         params![execution_id.as_str(), session.as_str(), message.as_str()],
     ).map_err(sql_error)?;
     if changed != 1 {
@@ -404,12 +461,13 @@ mod tests {
         let schedule = ScheduleId::new("schedule-fixture").unwrap();
         let id = ScheduleExecutionId::new("execution-fixture").unwrap();
         let settings = serde_json::from_value(serde_json::json!({
-            "name":"Fixture","enabled":false,"report_to_controller":true,"rule":{"type":"daily","time":"09:00"},
+            "name":"Fixture","enabled":false,"report_target":{"kind":"session","session_id":"s-report-fixture"},"rule":{"type":"daily","time":"09:00"},
             "action":{"type":"script","command":"printf fixture"}
         })).unwrap();
         assert!(
             db.insert_schedule(StoredSchedule {
                 schedule_id: schedule.clone(),
+                owner: Default::default(),
                 deleting: false,
                 once_triggered: false,
                 settings,
@@ -439,11 +497,10 @@ mod tests {
         })
         .unwrap();
         db.archive_schedule_result(id.clone()).unwrap();
-        let mut controller =
-            crate::storage::tests::new_session("s-report-fixture", &db.sessions_directory);
-        controller.role = assistant_runtime::SessionRole::Controller;
-        let session_id = controller.session_id.clone();
-        db.create_session(controller).unwrap();
+        // F03：结果汇报给计划指定的协作会话；Store 在提交时核对目标与计划一致。
+        let target = crate::storage::tests::new_session("s-report-fixture", &db.sessions_directory);
+        let session_id = target.session_id.clone();
+        db.create_session(target).unwrap();
         let message_id = MessageId::new("report-fixture").unwrap();
         let message = agent_types::UserMessage {
             id: agent_types::MessageId::new(message_id.as_str()).unwrap(),
@@ -521,6 +578,7 @@ mod tests {
             origin: assistant_runtime::InputOrigin::Runtime,
             goal_binding: None,
             cross_session: Some(assistant_runtime::CrossSessionInputEnvelope {
+                chain_id: None,
                 binding: CrossSessionInputBinding::ScheduleReport {
                     execution_id: queued_id.clone(),
                 },

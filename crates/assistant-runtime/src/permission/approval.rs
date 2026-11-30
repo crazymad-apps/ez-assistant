@@ -669,6 +669,7 @@ fn approval_input_is_incomplete(input: &ToolInputProjection) -> bool {
 }
 
 pub(crate) struct RuntimeApprovalResolver {
+    pub(crate) assistant: bool,
     pub(crate) scheduled: Option<Arc<crate::runtime::schedule::ScheduledSession>>,
     pub(crate) registry: Arc<ApprovalRegistry>,
     pub(crate) session_id: SessionId,
@@ -719,6 +720,11 @@ impl PermissionApprovalResolver for RuntimeApprovalResolver {
                     .store(true, std::sync::atomic::Ordering::Release);
                 return super::authorizer::ApprovalResolution::denied(
                     "scheduled execution requires preauthorized tools",
+                );
+            }
+            if self.assistant {
+                return super::authorizer::ApprovalResolution::denied(
+                    "assistant execution cannot ask for approval",
                 );
             }
             let (snapshot, receiver) = match self.events.publish_transition(|| {

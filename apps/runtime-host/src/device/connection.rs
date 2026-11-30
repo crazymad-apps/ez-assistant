@@ -628,8 +628,7 @@ async fn authenticate_device(
             connection_id: connection_id.clone(),
             capabilities,
             output_preference: hello.output_preference,
-            speech_services: (speech_relay || hardware_enabled)
-                .then(|| shared.speech.status()),
+            speech_services: (speech_relay || hardware_enabled).then(|| shared.speech.status()),
         },
     )
     .await?;
@@ -1873,8 +1872,8 @@ async fn cancel_playback(
 }
 
 fn playback_due_sequence_target(elapsed: Duration) -> u32 {
-    let elapsed_frames =
-        u32::try_from(elapsed.as_millis() / PLAYBACK_FRAME_INTERVAL.as_millis()).unwrap_or(u32::MAX);
+    let elapsed_frames = u32::try_from(elapsed.as_millis() / PLAYBACK_FRAME_INTERVAL.as_millis())
+        .unwrap_or(u32::MAX);
     PLAYBACK_INITIAL_BURST_FRAMES.saturating_add(elapsed_frames)
 }
 
@@ -2260,10 +2259,7 @@ impl VoiceTurnAggregation {
 ///
 /// 空聚合没有任何可提交事实，直接清除；已有分段则重新启动 commit deadline。该转换只修改
 /// Gateway 的易失聚合状态，不提交 Runtime Input，也不取消已经运行的 ASR。
-fn resume_or_clear_voice_turn(
-    aggregation: &mut Option<VoiceTurnAggregation>,
-    delay: Duration,
-) {
+fn resume_or_clear_voice_turn(aggregation: &mut Option<VoiceTurnAggregation>, delay: Duration) {
     if aggregation
         .as_ref()
         .is_some_and(VoiceTurnAggregation::is_empty)
@@ -2467,6 +2463,7 @@ async fn recognize_segment(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_segment_recognition(
     shared: &GatewayShared,
     device_id: DeviceId,
@@ -2706,13 +2703,12 @@ async fn submit_text_input(
     ))
 }
 
-/// 本版本 Device Channel 的 Host 路由策略：选择当前活动 Controller Session。
-///
-/// Router 每次读取 Runtime 权威 Session 投影，不在 Gateway 内缓存 Session ID 或角色状态。
+/// v0.34.0 F03：旧主控已删除，设备来信暂停接收，直到 v0.35.0 把设备作为 IM 渠道接入助理。
+/// 配对、注册与输出分发保留；这里统一返回不可用，Gateway 以不可重试的错误回执告知设备。
 async fn route_device_channel(
-    runtime: &assistant_runtime::AssistantRuntime,
+    _runtime: &assistant_runtime::AssistantRuntime,
 ) -> Result<assistant_protocol::SessionSummary, assistant_runtime::RuntimeError> {
-    runtime.controller_summary().await
+    Err(assistant_runtime::RuntimeError::ControllerUnavailable)
 }
 
 fn validate_text_input(request: &TextInput) -> Result<(), ConnectionError> {
@@ -2736,7 +2732,8 @@ fn output_preference_from_snapshot(preference: OutputPreferenceSnapshot) -> Outp
 
 fn input_error(error: &assistant_runtime::RuntimeError) -> (&'static str, bool) {
     match error {
-        assistant_runtime::RuntimeError::ControllerUnavailable => ("controller_unavailable", true),
+        // 设备暂不可用不是暂时故障，设备不应自动重试。
+        assistant_runtime::RuntimeError::ControllerUnavailable => ("controller_unavailable", false),
         assistant_runtime::RuntimeError::RuntimeNotRunning { .. } => ("runtime_unavailable", true),
         _ => ("input_rejected", true),
     }
@@ -2952,9 +2949,21 @@ mod tests {
         let token1 = CancellationToken::new();
         let token2 = CancellationToken::new();
         let token3 = CancellationToken::new();
-        assert!(reserve_playback(&mut queue, "run-1-s1".to_owned(), token1.clone()));
-        assert!(reserve_playback(&mut queue, "run-1-s2".to_owned(), token2.clone()));
-        assert!(reserve_playback(&mut queue, "run-1-s3".to_owned(), token3.clone()));
+        assert!(reserve_playback(
+            &mut queue,
+            "run-1-s1".to_owned(),
+            token1.clone()
+        ));
+        assert!(reserve_playback(
+            &mut queue,
+            "run-1-s2".to_owned(),
+            token2.clone()
+        ));
+        assert!(reserve_playback(
+            &mut queue,
+            "run-1-s3".to_owned(),
+            token3.clone()
+        ));
         queue
             .front_mut()
             .expect("front")
@@ -3516,7 +3525,9 @@ mod tests {
                 let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind WSS");
                 listener.set_nonblocking(true).expect("nonblocking WSS");
                 let addr = listener.local_addr().expect("WSS addr");
-                handle.seed_test_identity(identity.clone(), addr.port()).await;
+                handle
+                    .seed_test_identity(identity.clone(), addr.port())
+                    .await;
                 let tls = RustlsConfig::from_pem(
                     identity.certificate_pem.clone(),
                     identity.private_key_pem.clone(),
@@ -4710,7 +4721,10 @@ mod tests {
             )
             .await;
             assert_eq!(
-                recv_envelope(&mut rogue_ws).await.expect("pending").message_type,
+                recv_envelope(&mut rogue_ws)
+                    .await
+                    .expect("pending")
+                    .message_type,
                 "pairing_pending"
             );
             let rogue_snapshot = harness.handle.snapshot().await.expect("rogue snapshot");
@@ -4786,7 +4800,8 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn wss_connect_discovered_device_approves_existing_pending_and_allows_repair_after_revoke() {
+        async fn wss_connect_discovered_device_approves_existing_pending_and_allows_repair_after_revoke()
+         {
             let harness = TestGatewayHarness::start().await;
             let device_key = SigningKey::from_bytes(&[73_u8; 32]);
             let device_pub = device_key.verifying_key().to_bytes();
@@ -5043,7 +5058,10 @@ mod tests {
             let conn = snap.devices[0].connection.as_ref().expect("online");
             let console = conn.console.as_ref().expect("native console snapshot");
             assert_eq!(console.api_prefix, "/api/v1");
-            assert_eq!(console.mode, assistant_protocol::DeviceConsoleModeSnapshot::Native);
+            assert_eq!(
+                console.mode,
+                assistant_protocol::DeviceConsoleModeSnapshot::Native
+            );
             assert!(console.direct_url.is_none());
             assert!(harness.handle.has_native_console(&device_id).await);
             assert_eq!(conn.mcp_server_keys.len(), 1);
@@ -5105,7 +5123,9 @@ mod tests {
                         "wake_config_sync" => {
                             let sync: crate::device::protocol::WakeConfigSyncRequest =
                                 decode_payload(env);
-                            if sync.config.mode == crate::device::protocol::WakeMode::VoiceprintDirect {
+                            if sync.config.mode
+                                == crate::device::protocol::WakeMode::VoiceprintDirect
+                            {
                                 saw_wake_sync = true;
                             }
                             send_json(
@@ -5191,8 +5211,7 @@ mod tests {
             let cmd_bytes = axum::body::to_bytes(cmd_res.into_body(), 1024 * 1024)
                 .await
                 .expect("cmd bytes");
-            let cmd_json: serde_json::Value =
-                serde_json::from_slice(&cmd_bytes).expect("cmd json");
+            let cmd_json: serde_json::Value = serde_json::from_slice(&cmd_bytes).expect("cmd json");
             assert_eq!(cmd_json["ok"], true);
 
             // 2b. Loopback MCP endpoint enforces Bearer auth, dispatches tools/call over WSS, and enforces ACL

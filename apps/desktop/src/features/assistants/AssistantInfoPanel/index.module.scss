@@ -1,0 +1,749 @@
+// 助理右侧栏。并排时宽度由外壳的右侧栏规则（--ez-right-sidebar-width）决定；
+// 覆盖层时固定在窗口右侧，带半透明遮罩。
+$tile-gap: 6px;
+$avatar-size: 48px;
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+  border-left: 1px solid var(--ez-border);
+  background: var(--ez-surface);
+  color: var(--ez-text);
+  font-size: var(--ez-font-base);
+
+  // 面板本身只承接覆盖层打开时的程序焦点，不画焦点环；内部控件照常显示。
+  &:focus,
+  &:focus-visible {
+    outline: none;
+  }
+}
+
+.overlay {
+  position: fixed;
+  z-index: var(--ez-z-modal);
+  inset: 0;
+}
+
+.scrim {
+  position: absolute;
+  inset: 0;
+  background: var(--ez-overlay);
+}
+
+.overlay .panel {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(380px, 100%);
+  box-shadow: var(--ez-shadow-shell);
+  animation: slide-in var(--ez-motion-sidebar-enter) var(--ez-ease-standard);
+}
+
+@keyframes slide-in {
+  from {
+    transform: translateX(16px);
+    opacity: 0;
+  }
+}
+
+@keyframes view-in {
+  from {
+    transform: translateX(12px);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .overlay .panel,
+  .subview {
+    animation: none;
+  }
+}
+
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.profile,
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--ez-border);
+}
+
+.identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.avatar {
+  display: inline-grid;
+  flex-shrink: 0;
+  width: $avatar-size;
+  height: $avatar-size;
+
+  > * {
+    width: 100%;
+    height: 100%;
+  }
+}
+
+.identity h2 {
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--ez-font-base);
+  font-weight: 650;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.fact,
+.muted,
+.note {
+  margin: 0;
+  overflow: hidden;
+  color: var(--ez-text-secondary);
+  font-size: var(--ez-font-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.muted,
+.note {
+  color: var(--ez-text-muted);
+  white-space: normal;
+}
+
+.tag {
+  align-self: flex-start;
+  padding: 0 6px;
+  border-radius: var(--ez-radius-small);
+  background: var(--ez-surface-muted);
+  color: var(--ez-text-secondary);
+  font-size: var(--ez-font-small);
+}
+
+.row_button,
+.danger_button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  // 负外边距抵消内边距，让文字与栏内其他内容左缘对齐，悬停底色仍有留白。
+  width: calc(100% + 8px);
+  min-height: var(--ez-control-height-small);
+  margin: 0 -4px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--ez-radius-small);
+  background: transparent;
+  color: var(--ez-text);
+  font: inherit;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background: var(--ez-surface-muted);
+  }
+
+  &:disabled {
+    color: var(--ez-text-muted);
+    cursor: default;
+  }
+}
+
+.danger_button {
+  justify-content: center;
+  color: var(--ez-danger);
+}
+
+.section_header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+
+  h3 {
+    margin: 0;
+    color: var(--ez-text-secondary);
+    font-size: var(--ez-font-small);
+    font-weight: 600;
+  }
+}
+
+.link {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ez-primary-text);
+  font: inherit;
+  font-size: var(--ez-font-small);
+  cursor: pointer;
+}
+
+.error {
+  margin: 0;
+  color: var(--ez-danger);
+  font-size: var(--ez-font-small);
+}
+
+.warning {
+  margin: 0;
+  color: var(--ez-warning-text);
+  font-size: var(--ez-font-small);
+}
+
+.skeleton {
+  height: 44px;
+  border-radius: var(--ez-radius-small);
+  background: var(--ez-surface-muted);
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: $tile-gap;
+}
+
+.tile {
+  position: relative;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: var(--ez-radius-small);
+  background: var(--ez-surface-muted);
+
+  > div,
+  > div > button {
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+}
+
+// 压在图片上的控件不随主题变化：固定半透明黑底、白色图标，任何画面上都清楚。
+$on-image-fill: rgb(0 0 0 / 55%);
+$on-image-fill-hover: rgb(0 0 0 / 72%);
+$on-image-icon: #fff;
+
+.tile .tile_locate {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: $on-image-fill;
+  color: $on-image-icon;
+  opacity: 0;
+  transition: opacity var(--ez-motion-fast) ease;
+
+  &:hover:not(:disabled) {
+    background: $on-image-fill-hover;
+    color: $on-image-icon;
+  }
+}
+
+.tile:hover .tile_locate,
+.tile:focus-within .tile_locate {
+  opacity: 1;
+}
+
+.file_list {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin: 0 -8px;
+  padding: 0;
+  list-style: none;
+}
+
+.plans {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 -8px;
+  padding: 0;
+  list-style: none;
+}
+
+// 每个计划一行：左侧状态图标，中间三行信息，右侧更多操作。
+.plan {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+  padding: 8px;
+  border-radius: var(--ez-radius-medium);
+
+  &:hover {
+    background: var(--ez-surface-muted);
+  }
+}
+
+.plan_icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--ez-primary-soft);
+  color: var(--ez-primary-text);
+}
+
+.plan[data-paused] .plan_icon {
+  background: var(--ez-surface-muted);
+  color: var(--ez-text-secondary);
+}
+
+.plan:hover[data-paused] .plan_icon {
+  background: var(--ez-surface);
+}
+
+.plan_body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.plan_title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 20px;
+
+  > span {
+    min-width: 0;
+    overflow: hidden;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+.plan[data-paused] .plan_title > span {
+  color: var(--ez-text-secondary);
+}
+
+.plan_badge {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--ez-warning-soft);
+  color: var(--ez-warning-text);
+  font-size: var(--ez-font-small);
+  line-height: 18px;
+}
+
+.plan_rule,
+.plan_last {
+  margin: 0;
+  overflow: hidden;
+  color: var(--ez-text-secondary);
+  font-size: var(--ez-font-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plan_last {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ez-text-muted);
+
+  i {
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--ez-text-muted);
+  }
+
+  &[data-tone="success"] i { background: var(--ez-success); }
+  &[data-tone="active"] i { background: var(--ez-primary); }
+  &[data-tone="danger"] {
+    color: var(--ez-danger);
+
+    i { background: var(--ez-danger); }
+  }
+}
+
+// 更多按钮常驻但低调，悬停行时加深；尺寸与行标题对齐。
+.plan .plan_more {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--ez-radius-small);
+
+  &:hover:not(:disabled) {
+    background: var(--ez-surface);
+  }
+}
+
+.plan:hover .plan_more {
+  color: var(--ez-text);
+}
+
+.switch_row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+}
+
+.switch_copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+
+  small {
+    color: var(--ez-text-muted);
+    font-size: var(--ez-font-small);
+  }
+}
+
+.subview {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  animation: view-in var(--ez-motion-sidebar-enter) var(--ez-ease-standard);
+}
+
+// 二级视图滚动区里的空状态、加载和错误提示：居中并留出边距，不贴边。
+.subview .scroll > p {
+  padding: 32px 16px;
+  text-align: center;
+}
+
+.subview_header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 46px;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--ez-border);
+
+  h2 {
+    margin: 0;
+    font-size: var(--ez-font-base);
+    font-weight: 650;
+  }
+}
+
+.segments {
+  display: flex;
+  gap: 4px;
+  margin: 10px 16px 4px;
+  padding: 2px;
+  border-radius: var(--ez-radius-small);
+  background: var(--ez-surface-muted);
+}
+
+.segment {
+  flex: 1;
+  min-height: var(--ez-control-height-small);
+  border: 0;
+  border-radius: var(--ez-radius-small);
+  background: transparent;
+  color: var(--ez-text-secondary);
+  font: inherit;
+  font-size: var(--ez-font-small);
+  cursor: pointer;
+
+  &[aria-selected="true"] {
+    background: var(--ez-surface);
+    color: var(--ez-text);
+    box-shadow: var(--ez-shadow-small);
+  }
+}
+
+.month {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 16px;
+
+  h3 {
+    margin: 0;
+    color: var(--ez-text-muted);
+    font-size: var(--ez-font-small);
+    font-weight: 600;
+  }
+}
+
+.sentinel {
+  height: 1px;
+}
+
+.search_box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 16px 0;
+  padding: 0 8px;
+  min-height: var(--ez-control-height-default);
+  border: 1px solid var(--ez-border);
+  border-radius: var(--ez-radius-small);
+  color: var(--ez-text-muted);
+
+  &:focus-within {
+    border-color: var(--ez-primary-border);
+  }
+
+  input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    outline: none;
+    background: transparent;
+    color: var(--ez-text);
+    font: inherit;
+
+    // 使用自带的清除按钮，隐藏浏览器默认样式。
+    &::-webkit-search-cancel-button {
+      display: none;
+    }
+  }
+}
+
+.search_clear {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ez-text-muted);
+  color: var(--ez-surface);
+  cursor: pointer;
+}
+
+// 搜索框下的类型入口，与参考 IM 一致用强调色文字排成一行。
+.search_kinds {
+  display: flex;
+  gap: 18px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--ez-border);
+
+  button {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--ez-primary-text);
+    font: inherit;
+    cursor: pointer;
+
+    &:hover {
+      text-decoration: underline;
+    }
+  }
+}
+
+.hits {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hit {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  width: 100%;
+  // 结果行按内容撑高，不用全局控件的固定高度。
+  height: auto;
+  min-height: 0;
+  padding: 0 16px;
+  border: 0;
+  background: transparent;
+  color: var(--ez-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+
+  > :first-child {
+    margin-top: 10px;
+  }
+}
+
+.hit_owner {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--ez-surface-muted);
+  // 悬停底色与头像底色相同，细边保留轮廓。
+  box-shadow: inset 0 0 0 1px var(--ez-border);
+  color: var(--ez-text-secondary);
+}
+
+// 分隔线从正文起算，不穿过头像列。
+.hit_body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--ez-border);
+}
+
+.hits li:hover .hit,
+.hits li[aria-selected="true"] .hit {
+  background: var(--ez-surface-muted);
+}
+
+.hit_meta {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--ez-text-muted);
+  font-size: var(--ez-font-small);
+
+  > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  time {
+    flex: none;
+    margin-left: auto;
+  }
+}
+
+.hit_text {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+
+  mark {
+    background: transparent;
+    color: var(--ez-primary-text);
+  }
+}
+
+// 命中的图片：方形缩略图，旁边是文件名。
+.hit_image {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.hit_thumb {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  overflow: hidden;
+  border-radius: var(--ez-radius-small);
+  background: var(--ez-surface-muted);
+  color: var(--ez-text-muted);
+
+  img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+}
+
+// 命中的文件：与私聊附件一致的紧凑卡片。
+.hit_card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  // 按内容收窄，给右侧「定位到聊天位置」留出位置。
+  width: fit-content;
+  max-width: min(100%, 240px);
+  padding: 6px 10px 6px 6px;
+  border: 1px solid var(--ez-border);
+  border-radius: var(--ez-radius-medium);
+  background: var(--ez-surface);
+}
+
+.hit_card_icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--ez-radius-small);
+  background: var(--ez-surface-muted);
+  color: var(--ez-text-secondary);
+}
+
+.hit_card_text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+
+  small {
+    color: var(--ez-text-muted);
+    font-size: var(--ez-font-small);
+  }
+}
+
+.hit_file_name {
+  overflow: hidden;
+  color: var(--ez-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  mark {
+    background: transparent;
+    color: var(--ez-primary-text);
+  }
+}
+
+// 悬停或键盘选中时，在时间下方提示可定位。
+.hit_locate {
+  position: absolute;
+  top: 30px;
+  right: 0;
+  display: none;
+  padding-left: 12px;
+  background: var(--ez-surface-muted);
+  color: var(--ez-primary-text);
+  font-size: var(--ez-font-small);
+}
+
+.hits li:hover .hit_locate,
+.hits li[aria-selected="true"] .hit_locate {
+  display: block;
+}

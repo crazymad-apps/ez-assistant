@@ -65,7 +65,7 @@ impl SessionLoader {
                 }
                 let state = session.lock_state().ok()?;
                 // 已执行会话的用户暂停等进程内状态仍保留；只释放纯历史查询缓存。
-                (!state.execution_prepared).then(|| id.clone())
+                (!state.execution_prepared && !state.assistant_deleting).then(|| id.clone())
             })
             .take(sessions.len().saturating_sub(31))
             .collect::<Vec<_>>();
@@ -90,6 +90,15 @@ impl SessionLoader {
     }
 
     pub async fn prepare(&self, id: &SessionId) -> RuntimeResult<Arc<SessionController>> {
+        self.prepare_scoped(id, false).await
+    }
+
+    /// 助理内部调用先核验归属，再允许访问隐藏的工作会话。
+    pub(super) async fn prepare_scoped(
+        &self,
+        id: &SessionId,
+        allow_work: bool,
+    ) -> RuntimeResult<Arc<SessionController>> {
         super::schedule::agent_visibility(id)?;
         let _phase = crate::request_diagnostics::request_phase(
             crate::request_diagnostics::RequestPhase::SessionPreparation,
@@ -97,10 +106,18 @@ impl SessionLoader {
         let gate = self.loading_gate(id)?;
         let _gate = gate.lock().await;
         let cached = self.cached(id)?;
+        if let Some(s) = &cached {
+            check_visible(s, allow_work)?;
+        }
         let mutation = match cached.as_ref() {
             Some(session) => Some(session.mutation().await),
             None => None,
         };
+        if let Some(session) = cached.as_ref()
+            && session.lock_state()?.assistant_deleting
+        {
+            return Err(RuntimeError::AssistantDeleting);
+        }
         if let Some(session) = cached.as_ref()
             && session.lock_state()?.execution_prepared
         {
@@ -111,6 +128,17 @@ impl SessionLoader {
             .prepare_session_execution(id)
             .await
             .map_err(|e| RuntimeError::from_store("prepare session execution", e))?;
+        if !allow_work
+            && loaded.state.sessions.iter().any(|s| {
+                &s.session_id == id
+                    && s.assistant_id.is_some()
+                    && s.role == crate::SessionRole::Standard
+            })
+        {
+            return Err(RuntimeError::SessionNotFound {
+                session_id: id.clone(),
+            });
+        }
         let recoveries =
             super::recovery::prepare_interrupted_run_settlements(&loaded.state, super::now_ms()?)?;
         let changed = !recoveries.is_empty();
@@ -169,7 +197,8 @@ impl SessionLoader {
             .await
             .map_err(|e| RuntimeError::from_store("load feedback", e))?;
         for mut request in requests {
-            if request.status == assistant_protocol::FeedbackStatus::Pending
+            if !(session.assistant_id.is_some() && session.role()? == crate::SessionRole::Standard)
+                && request.status == assistant_protocol::FeedbackStatus::Pending
                 && (request.mode == assistant_protocol::FeedbackMode::Wait
                     || session
                         .lock_state()?
@@ -218,16 +247,27 @@ impl SessionLoader {
     }
 
     pub async fn load(&self, id: &SessionId) -> RuntimeResult<Arc<SessionController>> {
+        self.load_scoped(id, false).await
+    }
+
+    /// 助理内部调用先核验归属，再允许访问隐藏的工作会话。
+    pub(super) async fn load_scoped(
+        &self,
+        id: &SessionId,
+        allow_work: bool,
+    ) -> RuntimeResult<Arc<SessionController>> {
         super::schedule::agent_visibility(id)?;
         let _phase = crate::request_diagnostics::request_phase(
             crate::request_diagnostics::RequestPhase::SessionLoad,
         );
         if let Some(session) = self.cached(id)? {
+            check_visible(&session, allow_work)?;
             return Ok(session);
         }
         let gate = self.loading_gate(id)?;
         let _gate = gate.lock().await;
         if let Some(session) = self.cached(id)? {
+            check_visible(&session, allow_work)?;
             return Ok(session);
         }
         let loaded = self
@@ -243,6 +283,7 @@ impl SessionLoader {
         let completed_runs = completed_history_runs(&loaded.state);
         let mut recovered = super::recovery::recover_session_registries(loaded)?;
         let session = recovered.sessions.remove(id).ok_or_else(unavailable)?;
+        check_visible(&session, allow_work)?;
         let requests = self
             .store
             .load_feedback(id)
@@ -303,4 +344,16 @@ fn completed_history_runs(
         })
         .map(|(_, run)| run.run_id.clone())
         .collect()
+}
+
+fn check_visible(session: &SessionController, allow_work: bool) -> RuntimeResult<()> {
+    if !allow_work
+        && session.assistant_id.is_some()
+        && session.role()? == crate::SessionRole::Standard
+    {
+        return Err(RuntimeError::SessionNotFound {
+            session_id: session.id().clone(),
+        });
+    }
+    Ok(())
 }

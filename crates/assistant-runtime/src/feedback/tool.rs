@@ -56,6 +56,10 @@ pub(crate) struct AskUserTool {
     run_id: RunId,
     store: Arc<dyn RuntimeStore>,
     events: ObservationCoordinator,
+    work: Option<(
+        std::sync::Weak<crate::AssistantRuntime>,
+        Option<assistant_protocol::InputId>,
+    )>,
 }
 
 impl AskUserTool {
@@ -70,7 +74,16 @@ impl AskUserTool {
             run_id,
             store,
             events,
+            work: None,
         }
+    }
+    pub(crate) fn for_controller(
+        mut self,
+        runtime: std::sync::Weak<crate::AssistantRuntime>,
+        chain: Option<assistant_protocol::InputId>,
+    ) -> Self {
+        self.work = Some((runtime, chain));
+        self
     }
 }
 
@@ -83,6 +96,9 @@ impl Tool for AskUserTool {
         ToolName::new("ask_user").expect("static tool name")
     }
     fn description(&self) -> String {
+        if self.work.is_some() {
+            return "Ask your assistant controller for a decision. Call this tool alone. Use wait for an immediate answer in this Run or end_turn to report your questions and continue in a later Run. Supply 1–4 questions and optionally 2–4 choices per question.".into();
+        }
         "Ask the user for missing information, preferences, or feedback needed to proceed. Prefer one complete question in the user's language; ask up to four related questions together. Omit options for text, or provide 2–4 concise choices. Users can always type their own answer and supplement selected choices. Set multiple=true only when several choices can apply. Do not add an Other option or invent answers. mode=wait (default): wait for answers as this tool's result, then continue. mode=end_turn: present questions and end this turn; the reply starts a new turn as a user message. Use end_turn when handing work back for later feedback. Call this tool alone, without other tool calls in the same response. Do not use it to bypass tool permissions or runtime approval.".into()
     }
     fn resolve(&self, input: AskUserInput) -> Result<ToolResolution<AskUserInput>, ToolError> {
@@ -195,6 +211,19 @@ impl Tool for AskUserTool {
                 let _ = self.events.send(RuntimeEvent::FeedbackPublished {
                     request: request.clone(),
                 });
+            }
+            if let Some((runtime, chain)) = &self.work {
+                if request.mode == FeedbackMode::EndTurn {
+                    return Ok(
+                        json!({"status":"waiting_for_user","message":"This turn ends now. Your controller receives the questions with your report."}),
+                    );
+                }
+                runtime
+                    .upgrade()
+                    .ok_or_else(|| ToolError::execution("runtime stopped"))?
+                    .notify_work_question(&request, chain.clone())
+                    .await
+                    .map_err(|e| ToolError::execution(e.to_protocol_info().message))?;
             }
             if request.mode == FeedbackMode::EndTurn {
                 return Ok(

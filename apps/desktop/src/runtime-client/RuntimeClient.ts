@@ -5,6 +5,7 @@ import { TerminalSocket, type TerminalSource, type TerminalSize, type TerminalEv
 import type {
   HostLoginResult, HostPasswordRequest, HostLogoutResult, HostOrganizationSwitchRequest, HostOrganizationSwitchResult,
   ShellKind, UserTerminalShellEntry,
+  AssistantChatFile,
   DeviceGatewayCommand,
   HostAccessCommand,
   HostAccessStatus,
@@ -253,6 +254,35 @@ export class RuntimeClient {
   }
 
   /** 文件 HTTP 请求复用当前连接的凭据、取消和登录失效处理，不重新发现本机 Host。 */
+  /** 浏览器 File 直接以 multipart 流式上传；XHR 同时向两端提供已传输字节数。 */
+  async uploadAssistantFile(id: string, file: File, progress: (percent: number) => void, signal: AbortSignal): Promise<AssistantChatFile> {
+    this.#requireLocal();
+    const abort = AbortSignal.any([signal, this.#abort.signal]);
+    abort.throwIfAborted();
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", this.#base_url + "/assistants/" + encodeURIComponent(id) + "/chat/files");
+    const headers = this.#headers(false);
+    Object.entries(compatibilityHeaders()).forEach(([name,value]) => headers.set(name,value));
+    headers.forEach((value,name) => xhr.setRequestHeader(name,value));
+    xhr.upload.onprogress = event => { if (event.lengthComputable && event.total) progress(Math.floor(100 * event.loaded / event.total)); };
+    const cancel = () => xhr.abort();
+    abort.addEventListener("abort", cancel, {once:true});
+    try {
+      const response = await new Promise<Response>((resolve,reject) => {
+        xhr.onload = () => resolve(new Response(xhr.responseText, {status:xhr.status}));
+        xhr.onerror = () => reject(new Error("上传连接中断，请重试。"));
+        xhr.onabort = () => reject(new DOMException("上传已取消", "AbortError"));
+        const form = new FormData(); form.append("file",file);
+        xhr.send(form);
+      });
+      await this.#checkSession(response);
+      if (!response.ok) throw await decodeCommandFailure(response);
+      return await response.json() as AssistantChatFile;
+    } finally {
+      abort.removeEventListener("abort",cancel);
+    }
+  }
+
   async resource<T>(path: string, init: RequestInit, consume: (response: Response) => Promise<T>): Promise<T> {
     if (this.target_device && !/^\/(sessions\/|session-materializations(?:$|\?)|schedule-results\/[^/]+\/files\/(?:[^/]+\/)?download$|host-files\/|user-terminals\/shells$)/.test(path)) this.#requireLocal();
     if (!path.startsWith("/") || path.startsWith("//")) throw new Error("资源路径无效。");
@@ -293,6 +323,11 @@ export class RuntimeClient {
     const headers = new Headers(init.headers);
     Object.entries(compatibilityHeaders()).forEach(([key, value]) => headers.set(key, value));
     const response = await fetch(input, { ...init, headers, credentials: this.#access_token ? "omit" : "same-origin", redirect: "error", signal: init.signal ? AbortSignal.any([init.signal, this.#abort.signal]) : this.#abort.signal });
+    await this.#checkSession(response);
+    return response;
+  }
+
+  async #checkSession(response: Response): Promise<void> {
     if (response.status === 401 && !this.target_device) {
       this.on_unauthorized?.("authentication_required");
       throw new RuntimeClientError("authentication_required", "登录已失效，请重新登录。");
@@ -304,7 +339,6 @@ export class RuntimeClient {
         throw failure;
       }
     }
-    return response;
   }
 
   async command<TType extends RuntimeCommand["type"]>(

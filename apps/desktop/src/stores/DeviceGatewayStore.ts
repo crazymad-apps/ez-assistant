@@ -62,7 +62,6 @@ export class DeviceGatewayStore {
       connectDiscoveredDevice: action,
       renameDevice: action,
       revokeDevice: action,
-      setOutputHosting: action,
       clearMessages: action,
       dispose: action,
     });
@@ -213,33 +212,6 @@ export class DeviceGatewayStore {
     );
     if (revoked) await this.dependencies.refresh_application();
     return revoked;
-  }
-
-  async setOutputHosting(device_id: DeviceId | null): Promise<boolean> {
-    const client = this.dependencies.get_client();
-    if (!client || this.pending_action) return false;
-    this.pending_action = "hosting";
-    this.clearMessages();
-    try {
-      await client.command({
-        type: "set_current_controller_output_hosting",
-        payload: { device_id },
-      });
-      await this.dependencies.refresh_application();
-      runInAction(() => {
-        this.notice_message = device_id ? "PC 输出托管目标已更新。" : "PC 输出托管已解除。";
-      });
-      return true;
-    } catch (error: unknown) {
-      runInAction(() => {
-        this.error_message = displayError(error);
-      });
-      return false;
-    } finally {
-      runInAction(() => {
-        this.pending_action = null;
-      });
-    }
   }
 
   consoleJson<T>(

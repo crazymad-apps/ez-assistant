@@ -1,12 +1,14 @@
-import { useCallback, useId, useState, type FormEvent } from "react";
+import { Checkbox } from "../../../components/Checkbox";
+import { useCallback, useState, type FormEvent } from "react";
 import type {
-  ApprovalMode, CustomAgentSelection, ScheduleRule, ScheduleSettings, WorkspaceSummary,
+  ApprovalMode, CustomAgentSelection, ScheduleReportTarget, ScheduleRule, ScheduleSettings, WorkspaceSummary,
 } from "@ez-assistant/protocol";
 import { Button } from "../../../components/Button";
 import { SelectionPopover, type SelectionOption } from "../../../components/SelectionPopover";
 import { ModelPicker, modelSelectionLabel } from "../../settings/ModelPicker";
 import type { RuntimeClient } from "../../../runtime-client/RuntimeClient";
-import { deviceTime, schedule_frequencies, weekdays } from "./display";
+import { deviceTime, isKnownReportTarget, schedule_frequencies, weekdays } from "./display";
+import { ReportTargetField } from "./ReportTargetField";
 import { ScheduleDateField } from "./ScheduleRuleFields/DateField";
 import { ScheduleTimeField, isScheduleTime } from "./ScheduleRuleFields/TimeField";
 import { useScheduleRead } from "./useScheduleRead";
@@ -14,7 +16,7 @@ import styles from "./index.module.scss";
 
 const default_settings: ScheduleSettings = {
   name: "", enabled: true, rule: { type: "daily", time: "09:00" },
-  action: { type: "agent", instructions: "", approval_mode: "ask" }, report_to_controller: true,
+  action: { type: "agent", instructions: "", approval_mode: "ask" }, report_target: { kind: "none" },
 };
 
 export function ScheduleForm(props: Readonly<{
@@ -24,15 +26,22 @@ export function ScheduleForm(props: Readonly<{
   on_retry_workspaces: () => void;
   initial?: ScheduleSettings;
   initial_workspace?: string;
+  /** 新建计划的缺省汇报目标：从助理模式进入且正在看某位助理时为该助理，否则不汇报。 */
+  default_report_target?: ScheduleReportTarget;
+  /** 助理模式下「助理」分组排在前面，协作模式下「协作会话」分组排在前面。 */
+  assistant_first: boolean;
   busy: boolean;
   on_cancel: () => void;
   on_save: (settings: ScheduleSettings) => void;
 }>) {
   const { client } = props;
-  const [settings, setSettings] = useState(props.initial ?? { ...default_settings, workspace_id: props.initial_workspace });
+  const [settings, setSettings] = useState(props.initial ?? {
+    ...default_settings,
+    workspace_id: props.initial_workspace,
+    report_target: props.default_report_target ?? default_settings.report_target,
+  });
   const [model_open, setModelOpen] = useState(false);
   const [option_revision, setOptionRevision] = useState(0);
-  const form_id = useId();
   const { rule, action } = settings;
   const agent = action.type === "agent";
   const read_preview = useCallback(async (signal: AbortSignal) =>
@@ -123,7 +132,7 @@ export function ScheduleForm(props: Readonly<{
         </div>
         {rule.type === "weekly" && <div className={styles.weekdays} role="group" aria-label="执行星期">
           {weekdays.map(([day, label]) => <label key={day}>
-            <input type="checkbox" checked={rule.weekdays.includes(day)} onChange={(event) => {
+            <Checkbox checked={rule.weekdays.includes(day)} onChange={(event) => {
               const selected = event.target.checked;
               setRule({ ...rule, weekdays: selected ? [...rule.weekdays, day] : rule.weekdays.filter((value) => value !== day) });
             }} /> {label}
@@ -176,15 +185,15 @@ export function ScheduleForm(props: Readonly<{
           <p className={styles.hint}>定时执行时，任何需要人工审批的工具调用都会失败。</p>
         </>}
       {options_error && <p role="alert">{options_error} <Button variant="text" onClick={() => { setOptionRevision((value) => value + 1); props.on_retry_workspaces(); }}>重试读取选项</Button></p>}
-      <label htmlFor={form_id} className={styles.checkbox}>
-        <input id={form_id} type="checkbox" checked={settings.report_to_controller}
-          onChange={(event) => setSettings({ ...settings, report_to_controller: event.target.checked })} />
-        将执行结果返回主控会话
-      </label>
+      <ReportTargetField client={client} value={settings.report_target}
+        invalidated={settings.report_target_invalidated === true} assistant_first={props.assistant_first}
+        on_change={(report_target) => setSettings((previous) => ({
+          ...previous, report_target, report_target_invalidated: false,
+        }))} />
     </fieldset>
     <footer className={styles.actions}>
       <Button disabled={props.busy} onClick={props.on_cancel}>取消</Button>
-      <Button variant="primary" type="submit" disabled={props.busy || !preview_ready || !preview.value || !!preview.error || !settings.name.trim()}>
+      <Button variant="primary" type="submit" disabled={props.busy || !isKnownReportTarget(settings.report_target) || !preview_ready || !preview.value || !!preview.error || !settings.name.trim()}>
         {props.busy ? "正在保存…" : "保存计划"}
       </Button>
     </footer>

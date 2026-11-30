@@ -142,7 +142,15 @@ impl AssistantRuntime {
 
     async fn validate_intervention_model(&self, session: &SessionController) -> RuntimeResult<()> {
         self.model_factory.ensure_available()?;
-        let selection = session.lock_state()?.model_selection.clone();
+        let selection = match super::super::assistant_capability::load(
+            self.store.as_ref(),
+            session.assistant_id.as_ref(),
+        )
+        .await?
+        {
+            Some(settings) => settings.model,
+            None => session.model_selection()?,
+        };
         super::super::model::resolve_session_model(
             &self.config_registry,
             session,
@@ -165,7 +173,26 @@ impl AssistantRuntime {
         {
             self.publish_intervention_queue(session)?;
         }
-        self.interrupt_for_prioritized_input(session).await
+        self.interrupt_for_prioritized_input(session, true).await
+    }
+
+    /// 新 Goal 已独占自己的执行队列。此时只取消旧 Run，不停止刚接纳的 Goal。
+    pub(in crate::runtime) async fn interrupt_work_input(
+        &self,
+        session: &std::sync::Arc<SessionController>,
+        input: &InputId,
+        starts_goal: bool,
+    ) -> RuntimeResult<()> {
+        if !starts_goal && {
+            let state = session.lock_state()?;
+            state.queue_paused_by_user || state.resume_required || state.executing_command.is_some()
+        } {
+            return Err(RuntimeError::QueueConflict);
+        }
+        if starts_goal {
+            return self.interrupt_for_prioritized_input(session, false).await;
+        }
+        self.interrupt_for_queued_input(session, input).await
     }
 
     fn publish_intervention_queue(&self, session: &SessionController) -> RuntimeResult<()> {
@@ -177,31 +204,18 @@ impl AssistantRuntime {
         Ok(())
     }
 
-    /// 已可靠置顶。调用方持有 mutation gate，问答及 Goal 的状态先提交再发布。
-    /// 旧 Run 的取消令牌和队列结算保持原生命周期，唤醒后仍由驱动重新校验队首。
-    async fn interrupt_for_prioritized_input(
+    /// 改口或归档在目标会话锁内取消仍可回答的提问。
+    pub(in crate::runtime) async fn cancel_pending_feedback_locked(
         &self,
-        session: &std::sync::Arc<SessionController>,
+        session: &SessionController,
     ) -> RuntimeResult<()> {
-        let (pending, stop_goal) = {
-            let state = session.lock_state()?;
-            let pending = state
-                .feedback
-                .values()
-                .filter(|request| request.status == FeedbackStatus::Pending)
-                .cloned()
-                .collect::<Vec<_>>();
-            let stop_goal = state
-                .goal
-                .as_ref()
-                .filter(|goal| goal.state == GoalState::Running)
-                .map(|goal| StopGoalRequest {
-                    session_id: session.id().clone(),
-                    goal_id: goal.id.clone(),
-                    expected_generation: goal.generation,
-                });
-            (pending, stop_goal)
-        };
+        let pending = session
+            .lock_state()?
+            .feedback
+            .values()
+            .filter(|f| f.status == FeedbackStatus::Pending)
+            .cloned()
+            .collect::<Vec<_>>();
         for mut request in pending {
             self.persist_cancelled_feedback(&mut request).await?;
             session
@@ -211,6 +225,27 @@ impl AssistantRuntime {
             self.publish(RuntimeEvent::FeedbackChanged { request });
             session.feedback_changed.notify_waiters();
         }
+        Ok(())
+    }
+
+    /// 已可靠置顶。调用方持有 mutation gate，问答及 Goal 的状态先提交再发布。
+    /// 旧 Run 的取消令牌和队列结算保持原生命周期，唤醒后仍由驱动重新校验队首。
+    async fn interrupt_for_prioritized_input(
+        &self,
+        session: &std::sync::Arc<SessionController>,
+        stop_previous_goal: bool,
+    ) -> RuntimeResult<()> {
+        self.cancel_pending_feedback_locked(session).await?;
+        let stop_goal = session
+            .lock_state()?
+            .goal
+            .as_ref()
+            .filter(|goal| stop_previous_goal && goal.state == GoalState::Running)
+            .map(|goal| StopGoalRequest {
+                session_id: session.id().clone(),
+                goal_id: goal.id.clone(),
+                expected_generation: goal.generation,
+            });
         if let Some(request) = stop_goal {
             self.stop_goal_locked(request, session).await?;
         }

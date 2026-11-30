@@ -8,7 +8,7 @@ import { hostFilePath, hostFileUri } from "../../runtime-client/hostFilePath";
 import { copyText } from "../../platform/clipboard";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject } from "react";
 import type { ReactZoomPanPinchRef } from "react-zoom-pan-pinch";
-import { ResourceImageViewer } from "./ResourceImageViewer";
+import { ImageViewer } from "../../components/ImageViewer";
 import type {
   AttachmentSummary,
   ConversationOwner,
@@ -54,10 +54,10 @@ import { createResourceObjectUrl } from "../../native-bridge/resourceObjectUrl";
 import { MonacoTextViewer, type MonacoTextViewerHandle } from "./MonacoTextViewer";
 import { ResourceMaterialIcon } from "./ResourceMaterialIcon";
 import {
-  ResourceContextMenu,
-  type ResourceMenuItem,
-  type ResourceMenuLocation,
-} from "./ResourceContextMenu";
+  ContextMenu,
+  type ContextMenuItem,
+  type ContextMenuLocation,
+} from "../../components/ContextMenu";
 import type { ResourceViewState } from "./resourceViewState";
 import styles from "./ResourceWorkspace/index.module.scss";
 
@@ -110,8 +110,8 @@ export const ResourcePreview = observer(function ResourcePreview(props: Readonly
   const [action_error, setActionError] = useState<string | null>(null);
   const monaco_ref = useRef<MonacoTextViewerHandle>(null);
   const [context_menu, setContextMenu] = useState<Readonly<{
-    items: readonly ResourceMenuItem[];
-    location: ResourceMenuLocation;
+    items: readonly ContextMenuItem[];
+    location: ContextMenuLocation;
   }> | null>(null);
 
   useEffect(() => {
@@ -212,7 +212,7 @@ export const ResourcePreview = observer(function ResourcePreview(props: Readonly
     });
   }
 
-  function showLinkedResourceMenu(reference: string, location: ResourceMenuLocation) {
+  function showLinkedResourceMenu(reference: string, location: ContextMenuLocation) {
     const openRegistered = (registered: RegisteredLocalResource) => {
       setContextMenu({
         location,
@@ -360,7 +360,7 @@ export const ResourcePreview = observer(function ResourcePreview(props: Readonly
         ) : null}
       </div>
       {props.active !== false && context_menu && (
-        <ResourceContextMenu
+        <ContextMenu
           items={context_menu.items}
           location={context_menu.location}
           on_close={() => setContextMenu(null)}
@@ -504,7 +504,7 @@ function renderPreview(
   on_open_file: (entry: SessionResourceEntry) => void,
   on_open_local_resource: (resource: RegisteredLocalResource) => void,
   on_error: (message: string) => void,
-  on_local_resource_menu: (reference: string, location: ResourceMenuLocation) => void,
+  on_local_resource_menu: (reference: string, location: ContextMenuLocation) => void,
   files: ClientResources,
   open_host: (path: string) => void,
   theme: ThemePreset,
@@ -516,14 +516,15 @@ function renderPreview(
     return <p className={styles.resource_state}>文件内容不是受支持的 PDF。</p>;
   }
   if (preview.kind === "image") {
-    return <ResourceImageViewer
+    return <ImageViewer
       active={active}
       alt={tab.resource.display_name}
       base64={"data_base64" in preview ? preview.data_base64 : undefined}
       data_url={"data_url" in preview ? preview.data_url : undefined}
       media_type={preview.media_type}
       ref={image_ref}
-      view_state={view_state}
+      initial_transform={view_state.image}
+      on_transform={transform => { view_state.image = transform; }}
     />;
   }
   if (tab.type === "image") {
@@ -608,7 +609,7 @@ function resourceActionItems(
   open_in_system: () => Promise<void>,
   reveal_in_directory: () => Promise<void>,
   run_action: (request: Promise<void>, fallback: string) => void,
-): readonly ResourceMenuItem[] {
+): readonly ContextMenuItem[] {
   return [
     {
       label: "使用系统应用打开",

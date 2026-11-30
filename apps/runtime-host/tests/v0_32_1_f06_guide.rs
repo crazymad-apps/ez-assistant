@@ -169,7 +169,7 @@ fn formal_plan_reads_topics_and_preserves_results_across_override_disable_and_re
     let database = user.join("data/runtime.sqlite3");
     let db = Connection::open_with_flags(&database, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
     for (table, count) in [
-        ("sessions", 2),
+        ("sessions", 1), // v0.34.0 起不再创建旧主控。
         ("inputs", 0),
         ("runs", 0),
         ("skill_activations", 0),

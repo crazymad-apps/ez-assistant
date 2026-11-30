@@ -76,11 +76,12 @@ fn two_real_host_processes_recover_and_complete_the_v0_10_session_lifecycle() {
     let mut client = second_host.connect();
     let sessions = client.runtime("list_sessions", json!({}));
     let sessions = sessions["sessions"].as_array().expect("sessions");
-    assert_eq!(sessions.len(), 2);
+    // v0.34.0 F03：Runtime 不再自动创建旧主控，只剩用户自己的会话。
+    assert_eq!(sessions.len(), 1);
     assert!(
         sessions
             .iter()
-            .any(|summary| summary["role"] == "controller")
+            .all(|summary| summary["role"] != "controller")
     );
     let summary = sessions
         .iter()
@@ -266,8 +267,7 @@ fn two_real_host_processes_recover_and_complete_the_v0_10_session_lifecycle() {
     let active_sessions = active_sessions["sessions"]
         .as_array()
         .expect("active sessions");
-    assert_eq!(active_sessions.len(), 1);
-    assert_eq!(active_sessions[0]["role"], "controller");
+    assert!(active_sessions.is_empty());
     assert_eq!(
         client.runtime("list_sessions", json!({ "filter": "archived" }))["sessions"]
             .as_array()

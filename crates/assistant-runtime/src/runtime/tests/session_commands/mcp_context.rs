@@ -451,7 +451,7 @@ async fn mcp_reentered_input_gets_persistent_context_before_the_model_call() {
 }
 
 #[tokio::test]
-async fn controller_session_dynamically_discloses_device_mcp_and_preserves_cache_when_unchanged() {
+async fn session_dynamically_discloses_device_mcp_and_preserves_cache_when_unchanged() {
     let model = Arc::new(ScriptedModelService::new(
         model_capabilities(true),
         8_192,
@@ -465,12 +465,12 @@ async fn controller_session_dynamically_discloses_device_mcp_and_preserves_cache
         Arc::new(crate::mcp::UnavailableMcpImageMaterializer),
     );
     runtime.bootstrap_mcp().await.unwrap();
+    // v0.34 退役旧主控后，目录变化披露对所有会话生效，这里用普通协作会话验证。
     let controller = runtime
-        .ensure_controller_session(false)
+        .create_session(CreateSessionRequest::default())
         .await
         .unwrap()
-        .summary()
-        .unwrap()
+        .session
         .session_id;
 
     // Turn 1: zero MCP servers configured -> no directory marker written.

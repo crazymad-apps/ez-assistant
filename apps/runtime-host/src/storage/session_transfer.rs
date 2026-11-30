@@ -549,6 +549,7 @@ super::agent_shell::encode_environment(fork.session.agent_shell_environment.as_r
         }
         let stored = StoredSessionFork {
             session: StoredSession {
+                assistant_id: None,
                 context_management_mode: None,
                 server_history_key: None,
                 custom_agent: fork.session.custom_agent,
@@ -689,7 +690,9 @@ super::agent_shell::encode_environment(fork.session.agent_shell_environment.as_r
         if self.inspect_session_deletion(&deletion.session_id)? != deletion.expected_impact {
             return Err(conflict("delete session impact changed"));
         }
-        self.remove_session_staged(&deletion.session_id, &deletion.operation_id)
+        self.remove_session_staged(&deletion.session_id, &deletion.operation_id)?;
+        self.collect_released_blobs();
+        Ok(())
     }
 
     /// 已停止的任务会话可能保留启动中断控制。仅可清理当前计划执行实际绑定的私有会话。
@@ -701,10 +704,12 @@ super::agent_shell::encode_environment(fork.session.agent_shell_environment.as_r
         if !bound {
             return Err(conflict("scheduled session deletion has no stopped owner"));
         }
-        self.remove_session_staged(&session, "scheduled")
+        self.remove_session_staged(&session, "scheduled")?;
+        self.collect_released_blobs();
+        Ok(())
     }
 
-    fn remove_session_staged(
+    pub(super) fn remove_session_staged(
         &mut self,
         session_id: &SessionId,
         operation_id: &str,

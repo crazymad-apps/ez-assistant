@@ -3,6 +3,8 @@
 pub(crate) mod artifacts;
 pub(crate) mod files;
 pub(super) use artifacts::stat_session_resource_file;
+mod assistant_files;
+pub(super) use assistant_files::{download_assistant_chat_file, preview_assistant_chat_file};
 mod host;
 pub(super) use host::{
     download_attachment, download_child_tool_file, download_host_file,
@@ -670,6 +672,15 @@ async fn preview_path(
         Ok(file) => file,
         Err(error) => return resource_error(error),
     };
+    preview_open_file(file, media_type, headers, None).await
+}
+
+async fn preview_open_file(
+    file: std::fs::File,
+    media_type: &'static str,
+    headers: HeaderMap,
+    permit: Option<tokio::sync::OwnedSemaphorePermit>,
+) -> Response {
     let size = match file.metadata() {
         Ok(metadata) => metadata.len(),
         Err(error) => return resource_error(files::error(error)),
@@ -702,6 +713,7 @@ async fn preview_path(
         ));
     }
     let stream = async_stream::stream! {
+        let _permit = permit;
         let mut remaining = length;
         let mut buffer = vec![0_u8; STREAM_CHUNK_BYTES];
         while remaining > 0 {
@@ -725,6 +737,10 @@ async fn preview_path(
     let mut response = Response::new(Body::from_stream(stream));
     *response.status_mut() = status;
     let response_headers = response.headers_mut();
+    response_headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
     response_headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(media_type));
     response_headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     response_headers.insert(
@@ -752,6 +768,7 @@ fn previewable_media_type(value: &str) -> Option<&'static str> {
         "image/webp" => Some("image/webp"),
         "application/pdf" => Some("application/pdf"),
         "text/plain" => Some("text/plain; charset=utf-8"),
+        "text/markdown" => Some("text/markdown; charset=utf-8"),
         "application/json" => Some("application/json; charset=utf-8"),
         _ => None,
     }

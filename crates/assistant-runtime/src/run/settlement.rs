@@ -24,6 +24,11 @@ use crate::{
     session::SessionController,
 };
 
+use crate::internal_boundary::{
+    InternalBoundaryCoordinator, InternalBoundaryRequest, InternalBoundarySource,
+};
+use crate::runtime::assistant_chat::publish::{ChatReply, PUBLICATION_REMINDER};
+
 use super::{ModelFailureDiagnostics, RunModelDiagnostics, is_active_run};
 
 /// Core 执行结果规范化后的候选终态，尚未表示 Store 已提交。
@@ -60,6 +65,7 @@ pub(crate) struct RunSettlementContext<'a> {
     controller: &'a ControllerToolCoordinator,
     output_dispatcher: &'a dyn ChannelOutputDispatcher,
     can_request_speech_reminder: bool,
+    chat_reply: Option<&'a ChatReply>,
     execution_steps: Option<(u32, u32)>,
 }
 
@@ -76,7 +82,13 @@ impl<'a> RunSettlementContext<'a> {
             output_dispatcher,
             can_request_speech_reminder,
             execution_steps: None,
+            chat_reply: None,
         }
+    }
+
+    pub(crate) fn with_chat_reply(mut self, reply: Option<&'a ChatReply>) -> Self {
+        self.chat_reply = reply;
+        self
     }
 
     /// 标记本次 AgentExecution 占用的全局 step 区间，供 Goal 门禁精确结算本次用量。
@@ -102,6 +114,7 @@ pub(crate) async fn continue_run_if_required(
         output_dispatcher,
         can_request_speech_reminder,
         execution_steps: _,
+        chat_reply,
     } = context;
     let committed_at_ms = system_time_ms()?;
     let mutation = session.mutation().await;
@@ -197,17 +210,28 @@ pub(crate) async fn continue_run_if_required(
             } else {
                 false
             };
-            if !requires_speech {
+            let reminder = if requires_speech {
+                InternalBoundaryRequest {
+                    source: InternalBoundarySource::SpeechDeliveryReminder,
+                    text: speech_delivery_reminder_text(),
+                }
+            } else if let (Some(reply), Some(text)) = (chat_reply, assistant_text.as_deref())
+                && matches!(outcome, ExecutionOutcome::Completed { .. })
+                && !session
+                    .lock_state()?
+                    .runs
+                    .get(run_id)
+                    .is_some_and(|record| record.cancel_requested)
+                && reply.needs_reminder(text)?
+            {
+                InternalBoundaryRequest {
+                    source: InternalBoundarySource::AssistantChatPublicationReminder,
+                    text: PUBLICATION_REMINDER.to_owned(),
+                }
+            } else {
                 return Ok(None);
-            }
-            let (mut message, _) =
-                crate::internal_boundary::InternalBoundaryCoordinator::hidden_message(
-                    crate::internal_boundary::InternalBoundaryRequest {
-                        source:
-                            crate::internal_boundary::InternalBoundarySource::SpeechDeliveryReminder,
-                        text: speech_delivery_reminder_text(),
-                    },
-                )?;
+            };
+            let (mut message, _) = InternalBoundaryCoordinator::hidden_message(reminder)?;
             let history = crate::runtime::load_identity_history(store, session).await?;
             {
                 let state = session.lock_state()?;
@@ -216,9 +240,9 @@ pub(crate) async fn continue_run_if_required(
             candidate
                 .append_completed(ConversationMessage::User(message))
                 .map_err(|_| RuntimeError::InternalStateUnavailable {
-                    component: "speech delivery reminder message",
+                    component: "delivery reminder message",
                 })?;
-            (effect, true)
+            (effect, requires_speech)
         }
     };
     let candidate = candidate.snapshot();
@@ -371,11 +395,13 @@ async fn settle_run_inner(
         controller,
         output_dispatcher: _,
         can_request_speech_reminder: _,
+        chat_reply: _,
         execution_steps,
     } = context;
     let finished_at_ms = system_time_ms()?;
     // mutation gate 串行化同 Session 的结算、输入接受和历史变更；状态锁只保护下面各段内存临界区。
     let mutation = session.mutation().await;
+    let work_target = controller.work_report_target(session).await?;
     let (
         candidate,
         messages,
@@ -399,7 +425,7 @@ async fn settle_run_inner(
                 component: "run settlement record",
             });
         };
-        let cancel_requested = record.snapshot().cancel_requested;
+        let cancel_requested = record.cancel_requested;
         let source_input_id = record.input_id().clone();
         let Some(journal) = state.journal.as_ref() else {
             state.is_faulted = true;
@@ -517,7 +543,12 @@ async fn settle_run_inner(
             .values()
             .any(|input| input.stored.state == StoredInputState::Queued);
         let proxy_report_draft = if state.role == SessionRole::Standard
-            && source_queue_empty
+            && (source_queue_empty
+                || (work_target.is_some()
+                    && state.feedback.values().any(|q| {
+                        q.run_id == *run_id
+                            && q.status == assistant_protocol::FeedbackStatus::Pending
+                    })))
             && matches!(
                 settlement.status,
                 RunStatus::Completed
@@ -525,14 +556,28 @@ async fn settle_run_inner(
                     | RunStatus::Cancelled
                     | RunStatus::Interrupted
             ) {
-            state.proxy.as_ref().map(|proxy| ProxyReportDraft {
+            // 旧主控的代理关系已随旧主控删除（v0.34.0 F03），只剩工作会话向所属主控汇报。
+            work_target.map(|controller_id| ProxyReportDraft {
+                owner: session.assistant_id.clone(),
+                chain: source_input.and_then(|i| i.stored.cross_session.as_ref()?.chain_id.clone()),
+                files: Vec::new(),
+                file_errors: Vec::new(),
+                questions: state
+                    .feedback
+                    .values()
+                    .filter(|q| {
+                        session.assistant_id.is_some()
+                            && q.status == assistant_protocol::FeedbackStatus::Pending
+                    })
+                    .cloned()
+                    .collect(),
                 source_session_id: session.id().clone(),
                 source_title: state.title.clone(),
                 source_run_id: run_id.clone(),
                 source_goal_id,
                 goal_summary,
                 source_run_status: settlement.status,
-                controller_session_id: proxy.controller_session_id.clone(),
+                controller_session_id: controller_id,
                 final_text: settlement.text.clone(),
                 error: settlement.error.clone(),
                 accepted_at_ms: finished_at_ms,
@@ -552,7 +597,7 @@ async fn settle_run_inner(
         )
     };
     let proxy_report = if let Some(draft) = proxy_report_draft {
-        Some(Box::new(controller.prepare_proxy_report(draft).await?))
+        controller.prepare_proxy_report(draft).await?.map(Box::new)
     } else {
         None
     };
@@ -634,7 +679,9 @@ async fn settle_run_inner(
         record.settle(settlement, finished_at_ms);
         let snapshot = record.snapshot();
         for request in state.feedback.values_mut().filter(|r| {
-            r.run_id == *run_id && r.status == assistant_protocol::FeedbackStatus::Pending
+            session.assistant_id.is_none()
+                && r.run_id == *run_id
+                && r.status == assistant_protocol::FeedbackStatus::Pending
         }) {
             if request.mode == assistant_protocol::FeedbackMode::Wait
                 || snapshot.status != RunStatus::Completed

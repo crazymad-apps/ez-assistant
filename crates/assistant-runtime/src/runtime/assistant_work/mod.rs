@@ -1,0 +1,340 @@
+//! 助理主控工具使用冻结的来源身份。新建只登记空会话，派工与执行分别接纳。
+use super::{AssistantRuntime, assistant::lookup_assistant, controller::delivery_idempotency_key};
+use crate::{
+    AssistantLookup, RuntimeError, RuntimeResult, SessionRole, SessionSummaryQuery,
+    StoredAssistant, session::SessionController,
+};
+use assistant_protocol::{
+    AssistantId, CustomAgentSelection, CustomAgentSnapshot, IdempotencyKey, InputId, RunId,
+    SessionId, ToolCallId, WorkspaceId,
+};
+use std::sync::{Arc, Weak};
+
+const SESSION_PREFIX: &str = "work_";
+
+/// 工作会话身份由 Runtime 派生。事件发布的同步边界可据此屏蔽内部执行流。
+pub(crate) fn is_work_session(id: &SessionId) -> bool {
+    id.as_str().starts_with(SESSION_PREFIX)
+}
+
+mod files;
+mod peers;
+mod questions;
+mod tools;
+pub(super) use files::{import_files, report_files};
+pub(super) use tools::work_tool_set;
+
+pub(super) struct NewWorkSession {
+    pub(super) session_id: SessionId,
+    pub(super) owner: AssistantId,
+    pub(super) specialist: Option<CustomAgentSnapshot>,
+}
+
+#[derive(Clone)]
+pub(super) struct WorkController {
+    pub(super) runtime: Weak<AssistantRuntime>,
+    pub(super) owner: AssistantId,
+    pub(super) session: Arc<SessionController>,
+    pub(super) run: RunId,
+    pub(super) chain: InputId,
+}
+
+#[derive(serde::Serialize)]
+pub(in crate::runtime) struct WorkSummary {
+    session_id: SessionId,
+    title: String,
+    workspace_id: Option<WorkspaceId>,
+    specialist: Option<CustomAgentSelection>,
+    running: Option<bool>,
+    queued: usize,
+    pending_questions: Option<Vec<PendingQuestion>>,
+}
+
+#[derive(serde::Serialize)]
+struct PendingQuestion {
+    request_id: String,
+    mode: assistant_protocol::FeedbackMode,
+    questions: Vec<assistant_protocol::FeedbackQuestion>,
+}
+
+impl WorkController {
+    fn runtime(&self) -> RuntimeResult<Arc<AssistantRuntime>> {
+        self.runtime
+            .upgrade()
+            .ok_or(RuntimeError::ControllerUnavailable)
+    }
+
+    pub(super) async fn assistant(
+        &self,
+        runtime: &AssistantRuntime,
+    ) -> RuntimeResult<StoredAssistant> {
+        if self
+            .session
+            .lock_state()?
+            .active_run
+            .as_ref()
+            .is_none_or(|active| active.run_id != self.run || active.cancellation.is_cancelled())
+        {
+            return Err(RuntimeError::ControllerUnavailable);
+        }
+        lookup_assistant(
+            runtime.store.as_ref(),
+            AssistantLookup::Id(self.owner.clone()),
+        )
+        .await?
+        .filter(|a| a.controller_session_id == *self.session.id())
+        .ok_or(RuntimeError::ControllerUnavailable)
+    }
+
+    fn key(&self, call: &ToolCallId) -> RuntimeResult<IdempotencyKey> {
+        delivery_idempotency_key(self.session.id(), &self.run, call)
+    }
+
+    pub(in crate::runtime) async fn create(
+        &self,
+        title: String,
+        workspace_id: Option<WorkspaceId>,
+        specialist: Option<CustomAgentSelection>,
+        key: &IdempotencyKey,
+    ) -> RuntimeResult<SessionId> {
+        let runtime = self.runtime()?;
+        let _operation = runtime.operation_gate.read().await;
+        runtime.ensure_running()?;
+        let _assistant = runtime.assistant_mutation_gate.lock().await;
+        let assistant = self.assistant(&runtime).await?.item.assistant;
+        let session_id =
+            SessionId::new(format!("{SESSION_PREFIX}{}", key.as_str())).map_err(|_| {
+                RuntimeError::InternalStateUnavailable {
+                    component: "work session id",
+                }
+            })?;
+        let query = SessionSummaryQuery {
+            assistant_id: Some(self.owner.clone()),
+            session_id: Some(session_id.clone()),
+            filter: assistant_protocol::SessionListFilter::All,
+            role: Some(assistant_protocol::SessionRoleSnapshot::Standard),
+            ..Default::default()
+        };
+        if !runtime
+            .store
+            .query_session_summaries(query)
+            .await
+            .map_err(|e| RuntimeError::from_store("find work creation receipt", e))?
+            .is_empty()
+        {
+            return Ok(session_id);
+        }
+        let title = title.trim();
+        if title.is_empty() || title.chars().count() > AssistantRuntime::MAX_SESSION_TITLE_CHARS {
+            return Err(RuntimeError::InvalidRequest {
+                reason: "会话标题需要 1 到 80 个字符",
+            });
+        }
+        let specialist = if let Some(agent) = specialist {
+            if !assistant.specialist_agents.contains(&agent) {
+                return Err(RuntimeError::InvalidRequest {
+                    reason: "助理未配备指定来源的专业智能体",
+                });
+            }
+            Some(
+                runtime
+                    .freeze_session_agent(&agent, workspace_id.as_ref(), |status| {
+                        status != assistant_protocol::AgentDependencyStatus::Available
+                    })
+                    .await
+                    .map_err(|error| match error {
+                        RuntimeError::ConfigurationUnavailable => RuntimeError::InvalidRequest {
+                            reason: "指定来源的专业智能体或其依赖不可用，请核对配备和依赖",
+                        },
+                        other => other,
+                    })?,
+            )
+        } else {
+            None
+        };
+        let _workspace = runtime.workspace_mutation_gate.lock().await;
+        if self.rows(&runtime).await?.len() >= crate::MAX_ASSISTANT_WORK_SESSIONS {
+            return Err(RuntimeError::InvalidRequest {
+                reason: "已有 100 个活动工作会话，请先归档",
+            });
+        }
+        runtime
+            .create_owned_session(
+                assistant_protocol::CreateSessionRequest {
+                    title: Some(title.into()),
+                    workspace_id,
+                    model_selection: assistant.model_selection,
+                },
+                SessionRole::Standard,
+                title,
+                None,
+                Some(NewWorkSession {
+                    owner: self.owner.clone(),
+                    session_id: session_id.clone(),
+                    specialist,
+                }),
+            )
+            .await?;
+        Ok(session_id)
+    }
+
+    async fn rows(
+        &self,
+        runtime: &AssistantRuntime,
+    ) -> RuntimeResult<Vec<assistant_protocol::SessionSummary>> {
+        // 助理计划的定时执行会话同样归属本助理，但不是工作会话；按身份前缀排除。
+        // 执行会话在结果收尾后即释放，数量有限，多取一倍足以覆盖。
+        let mut rows = runtime
+            .store
+            .query_session_summaries(SessionSummaryQuery {
+                assistant_id: Some(self.owner.clone()),
+                role: Some(assistant_protocol::SessionRoleSnapshot::Standard),
+                filter: assistant_protocol::SessionListFilter::Active,
+                limit: 2 * crate::MAX_ASSISTANT_WORK_SESSIONS as u32,
+                ..Default::default()
+            })
+            .await
+            .map_err(|e| RuntimeError::from_store("list work sessions", e))?;
+        rows.retain(|row| is_work_session(&row.session_id));
+        rows.truncate(crate::MAX_ASSISTANT_WORK_SESSIONS);
+        Ok(rows)
+    }
+
+    async fn list(&self) -> RuntimeResult<Vec<WorkSummary>> {
+        let runtime = self.runtime()?;
+        self.assistant(&runtime).await?;
+        let mut rows = Vec::new();
+        for row in self.rows(&runtime).await? {
+            let mut running = Some(false);
+            let mut queued = row.queued_input_count as usize;
+            let mut requests = None;
+            if let Some(session) = runtime.session_loader.cached(&row.session_id)? {
+                match session.lock_state() {
+                    Ok(state) => {
+                        if state.lifecycle != assistant_protocol::SessionLifecycle::Active {
+                            continue;
+                        }
+                        running = Some(state.active_run.is_some());
+                        if state.execution_prepared {
+                            queued = state
+                                .inputs
+                                .values()
+                                .filter(|i| i.stored.state == crate::StoredInputState::Queued)
+                                .count();
+                            requests = Some(state.feedback.values().cloned().collect());
+                        }
+                    }
+                    Err(error) => {
+                        running = None;
+                        eprintln!(
+                            "event=work_execution_state_unreadable assistant_id={} session_id={} error={error}",
+                            self.owner, row.session_id
+                        );
+                    }
+                }
+            }
+            let requests = match requests {
+                Some(rows) => Some(rows),
+                None => match runtime.store.load_feedback(&row.session_id).await {
+                    Ok(rows) => Some(rows),
+                    Err(error) => {
+                        eprintln!(
+                            "event=work_questions_unreadable assistant_id={} session_id={} error={error}",
+                            self.owner, row.session_id
+                        );
+                        None
+                    }
+                },
+            };
+            let pending = requests.map(|requests| {
+                requests
+                    .into_iter()
+                    .filter(|r| r.status == assistant_protocol::FeedbackStatus::Pending)
+                    .map(|r| PendingQuestion {
+                        request_id: r.request_id,
+                        mode: r.mode,
+                        questions: r.questions,
+                    })
+                    .collect()
+            });
+            rows.push(WorkSummary {
+                session_id: row.session_id,
+                title: row.title,
+                workspace_id: row.workspace_id,
+                specialist: row.custom_agent,
+                running,
+                queued,
+                pending_questions: pending,
+            });
+        }
+        Ok(rows)
+    }
+
+    pub(super) async fn target(
+        &self,
+        runtime: &AssistantRuntime,
+        id: &SessionId,
+    ) -> RuntimeResult<Arc<SessionController>> {
+        if !is_work_session(id) {
+            return Err(RuntimeError::SessionNotFound {
+                session_id: id.clone(),
+            });
+        }
+        let query = SessionSummaryQuery {
+            assistant_id: Some(self.owner.clone()),
+            session_id: Some(id.clone()),
+            filter: assistant_protocol::SessionListFilter::All,
+            role: Some(assistant_protocol::SessionRoleSnapshot::Standard),
+            ..Default::default()
+        };
+        if runtime
+            .store
+            .query_session_summaries(query)
+            .await
+            .map_err(|e| RuntimeError::from_store("verify work session owner", e))?
+            .is_empty()
+        {
+            return Err(RuntimeError::SessionNotFound {
+                session_id: id.clone(),
+            });
+        }
+        runtime.session_loader.prepare_scoped(id, true).await
+    }
+
+    async fn archive(&self, id: &SessionId) -> RuntimeResult<()> {
+        let runtime = self.runtime()?;
+        let _op = runtime.operation_gate.read().await;
+        self.assistant(&runtime).await?;
+        let target = self.target(&runtime, id).await?;
+        let _mutation = target.mutation().await;
+        if target.lock_state()?.lifecycle == assistant_protocol::SessionLifecycle::Archived {
+            return Ok(());
+        }
+        let now = super::now_ms()?;
+        // 先在同一变更锁下取消当轮，再关闭队列。归档事实可阻止后续重启领取。
+        runtime.cancel_pending_feedback_locked(&target).await?;
+        let active = target
+            .lock_state()?
+            .active_run
+            .as_ref()
+            .map(|r| r.run_id.clone());
+        if let Some(id) = active {
+            runtime.cancel_active_run_locked(&target, &id).await?;
+        }
+        runtime
+            .store
+            .set_session_archive(crate::ArchiveChange {
+                work_owner: Some(self.owner.clone()),
+                session_id: id.clone(),
+                archived: true,
+                changed_at_ms: now,
+            })
+            .await
+            .map_err(|e| RuntimeError::from_store("archive work session", e))?;
+        let mut state = target.lock_state()?;
+        state.lifecycle = assistant_protocol::SessionLifecycle::Archived;
+        state.archived_at_ms = Some(now);
+        runtime.ui_tools.retire_session(id);
+        Ok(())
+    }
+}

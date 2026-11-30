@@ -11,7 +11,7 @@ use std::{
 };
 
 // 当前发布链及具名迁移；新库、升级与重启保持同一完整账本。
-const CURRENT_MIGRATION_COUNT: i64 = 26;
+const CURRENT_MIGRATION_COUNT: i64 = 31;
 
 struct Host(Child);
 impl Drop for Host {
@@ -339,7 +339,7 @@ fn released_v0251_host_refuses_upgraded_database_without_changing_data_files() {
                 |r| r.get::<_, String>(0)
             )
             .unwrap(),
-        "0.33.2"
+        "0.34.0"
     );
     let backup_dir = fs::read_dir(home.path().join("backups/host-layout"))
         .unwrap()
@@ -562,9 +562,9 @@ fn fresh_model_schema_and_config_cleanup_survive_repeated_product_startup() {
         .unwrap()
         .json()
         .unwrap();
-    assert_eq!(health["database_version"], "0.33.2");
-    // 数据库最低 Host 与应用协议下限独立，v0.33.2 迁移登记新的存储下限。
-    assert_eq!(health["min_compatible_host_version"], "0.33.2");
+    assert_eq!(health["database_version"], "0.34.0");
+    // 数据库最低 Host 与应用协议下限独立，v0.34.0 迁移登记新的存储下限。
+    assert_eq!(health["min_compatible_host_version"], "0.34.0");
     let configuration =
         fs::read_to_string(home.path().join("users/_personal/config.toml")).unwrap();
     assert!(!configuration.contains("default_model"));
@@ -603,7 +603,7 @@ fn fresh_model_schema_and_config_cleanup_survive_repeated_product_startup() {
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .unwrap();
-    assert_eq!(ledger.0, "0.33.2");
+    assert_eq!(ledger.0, "0.34.0");
     let count = |table: &str| {
         database
             .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
@@ -618,8 +618,8 @@ fn fresh_model_schema_and_config_cleanup_survive_repeated_product_startup() {
     assert_eq!(count("model_settings"), 1);
     assert_eq!(
         count("sessions"),
-        1,
-        "unconfigured controller can be created without a model key"
+        0,
+        "v0.34.0 起启动不再创建旧主控，空库没有会话"
     );
     assert_eq!(
         database
@@ -631,7 +631,7 @@ fn fresh_model_schema_and_config_cleanup_survive_repeated_product_startup() {
             .unwrap(),
         0
     );
-    assert_eq!(database.query_row("SELECT COUNT(*) FROM sessions WHERE model_provider_instance_id IS NULL AND model_id IS NULL AND model_source='local'", [], |row| row.get::<_,i64>(0)).unwrap(), 1);
+    assert_eq!(database.query_row("SELECT COUNT(*) FROM sessions WHERE model_provider_instance_id IS NULL AND model_id IS NULL AND model_source='local'", [], |row| row.get::<_,i64>(0)).unwrap(), 0);
     drop(database);
     drop(host);
     let mut host = Host(
@@ -675,7 +675,7 @@ fn fresh_model_schema_and_config_cleanup_survive_repeated_product_startup() {
             .query_row("SELECT COUNT(*) FROM sessions", [], |row| row
                 .get::<_, i64>(0))
             .unwrap(),
-        1
+        0 // v0.34.0 起重启也不创建旧主控。
     );
 }
 
@@ -763,7 +763,7 @@ fn provider_usage_counts_unloaded_archived_sessions_and_deletion_preserves_refer
         ("providers", 2),
         ("model_settings", 1),
         ("model_fixed_configs", 2),
-        ("sessions", 29),
+        ("sessions", 28), // 28 个夹具会话；v0.34.0 起不再创建旧主控。
     ] {
         for database in [&connection, &backup] {
             let count: i64 = database
@@ -811,7 +811,7 @@ fn provider_usage_counts_unloaded_archived_sessions_and_deletion_preserves_refer
         ("providers", 1),
         ("model_settings", 1),
         ("model_fixed_configs", 1),
-        ("sessions", 29),
+        ("sessions", 28), // 28 个夹具会话；v0.34.0 起不再创建旧主控。
     ] {
         assert_eq!(
             connection

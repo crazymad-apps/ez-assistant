@@ -6,6 +6,8 @@ mod sidebar_order;
 mod sidebar_query;
 use assistant_runtime::{StoredWorkspaceLifecycle, WorkspaceRemoval};
 
+#[path = "tests/attachment_import.rs"]
+mod attachment_import;
 #[path = "tests/cards.rs"]
 mod cards;
 #[path = "tests/commands.rs"]
@@ -236,6 +238,8 @@ pub(super) fn new_session(value: &str, sessions_directory: &Path) -> NewStoredSe
     let session_directory = sessions_directory.join(value);
     let private_directory = session_directory.join("private");
     NewStoredSession {
+        assistant: None,
+        work_owner: None,
         custom_agent: None,
         agent_shell_kind: None,
         agent_shell_environment: None,
@@ -355,6 +359,7 @@ fn agent_shell_binding_and_global_default_survive_reopen_independently() {
     for archived in [true, false] {
         engine
             .set_session_archive(ArchiveChange {
+                work_owner: None,
                 session_id: created.session_id.clone(),
                 archived,
                 changed_at_ms: 2_000,
@@ -706,6 +711,7 @@ fn controller_delivery_binding_persists_and_user_takeover_is_atomic() {
         .expect("internal source"),
     ));
     let binding = CrossSessionInputEnvelope {
+        chain_id: None,
         binding: CrossSessionInputBinding::ControllerDelivery {
             controller_session_id: controller_session_id.clone(),
             controller_run_id: controller_run_id.clone(),
@@ -928,6 +934,7 @@ fn controller_delivery_can_atomically_start_a_goal_with_its_reply_route() {
         completed_at_ms: None,
     };
     let envelope = CrossSessionInputEnvelope {
+        chain_id: None,
         binding: CrossSessionInputBinding::ControllerDelivery {
             controller_session_id,
             controller_run_id,
@@ -1082,6 +1089,7 @@ fn proxy_report_is_accepted_atomically_with_source_run_settlement() {
         origin: InputOrigin::Runtime,
         goal_binding: None,
         cross_session: Some(CrossSessionInputEnvelope {
+            chain_id: None,
             binding: CrossSessionInputBinding::ProxyReport {
                 source_session_id: source_session_id.clone(),
                 source_run_id: source_run_id.clone(),
@@ -4959,6 +4967,7 @@ fn known_unversioned_storage_migrates_without_losing_existing_business_data() {
         .expect("fork legacy session");
     engine
         .set_session_archive(ArchiveChange {
+            work_owner: None,
             session_id: source_id.clone(),
             archived: true,
             changed_at_ms: 2_103,
@@ -5186,6 +5195,15 @@ fn known_unversioned_storage_migrates_without_losing_existing_business_data() {
              DROP TABLE providers;
              DROP TABLE conversation_usage_snapshots;
              DROP TABLE message_cards;
+             DROP TABLE assistant_file_imports;
+             DROP TABLE assistant_collab_messages;
+             DROP TABLE assistant_collab_chains;
+             DROP TABLE assistant_chat_files;
+             DROP TABLE assistant_chat_messages;
+             DROP INDEX sessions_assistant_controller;
+             DROP INDEX sessions_assistant;
+             ALTER TABLE sessions DROP COLUMN assistant_id;
+             DROP TABLE assistants;
              DROP TABLE controller_permission_grants;
              DROP TABLE controller_prompt;
              DROP TABLE schedule_deliveries;
@@ -7052,6 +7070,122 @@ fn startup_repairs_begun_tool_exchange_with_unknown_results_without_reexecution(
             .expect("count pending starts"),
         0
     );
+}
+
+#[test]
+fn startup_recovers_committed_publish_receipt_without_a_second_message() {
+    let key = assistant_runtime::ChatReceipt::publish_key(
+        &ExchangeReceipt::new("receipt-publish").unwrap(),
+        0,
+    );
+    check_publish_recovery(&[(&key, 2200)], 1, 2000, Some("im_published_0"));
+}
+
+#[test]
+fn startup_recovers_legacy_publish_receipts_only_for_the_pending_call() {
+    // 本批在 2000ms 建立，调用在 2200ms 开始；新、旧格式分别验证。
+    for key in ["call-1", "r-publish/call-1"] {
+        check_publish_recovery(&[(key, 2200)], 2, 2000, Some("im_published_0"));
+        check_publish_recovery(&[(key, 2200)], 1, 2200, Some("im_published_0"));
+        check_publish_recovery(&[(key, 2200)], 2, 2200, None);
+        check_publish_recovery(&[(key, 2199)], 2, 2000, None);
+    }
+    check_publish_recovery(
+        &[("call-1", 2201), ("r-publish/call-1", 2201)],
+        2,
+        2000,
+        None,
+    );
+}
+
+fn check_publish_recovery(
+    receipts: &[(&str, i64)],
+    step: u32,
+    begun_at: i64,
+    expected: Option<&str>,
+) {
+    use assistant_protocol::{AssistantId, AssistantMessageId};
+    use assistant_runtime::{ChatReceipt, NewChatMessage};
+    let root = tempfile::tempdir().unwrap();
+    let mut engine = open_engine(&root);
+    seed_session_and_run(&mut engine, "s-publish", "r-publish");
+    engine.connection.execute_batch(
+        "INSERT INTO assistants(assistant_id,name,specialist_agents_json,capabilities_json,created_at_ms,updated_at_ms)
+         VALUES ('a-publish','inbox','[]','{}',1,1);
+         UPDATE sessions SET role='controller',assistant_id='a-publish' WHERE session_id='s-publish';
+         UPDATE runs SET status='running', started_at_ms=1500 WHERE run_id='r-publish';"
+    ).unwrap();
+    let mut pending = pending_tool_exchange("s-publish", "r-publish", "receipt-publish");
+    pending
+        .assistant
+        .parts
+        .retain(|p| matches!(p, AssistantPart::ToolCall(_)));
+    let AssistantPart::ToolCall(call) = &mut pending.assistant.parts[0] else {
+        unreachable!()
+    };
+    call.name = ToolName::new("publish_message").unwrap();
+    call.arguments = serde_json::json!({"text":"committed"});
+    pending.step = step;
+    pending.created_at_ms = begun_at;
+    engine.begin_tool_exchange(pending).unwrap();
+    start_tool(&mut engine, "s-publish", "r-publish", "receipt-publish");
+    for (i, (key, created_at_ms)) in receipts.iter().enumerate() {
+        let message = |id: String| NewChatMessage {
+            assistant_id: AssistantId::new("a-publish").unwrap(),
+            message_id: AssistantMessageId::new(id).unwrap(),
+            receipt: ChatReceipt::Publish((*key).to_owned()),
+            parts: vec![assistant_runtime::ChatPartLayout::Text {
+                text: "committed".into(),
+            }],
+            files: vec![],
+            reply_to: None,
+            created_at_ms: *created_at_ms,
+        };
+        let published = engine
+            .append_chat_message(message(format!("im_published_{i}")))
+            .unwrap();
+        assert_eq!(
+            engine
+                .append_chat_message(message(format!("im_replayed_{i}")))
+                .unwrap(),
+            published
+        );
+    }
+    drop(engine);
+    let mut reopened = open_engine(&root);
+    reopened.load_runtime().unwrap();
+    let history = reopened
+        .load_conversation(&session_id("s-publish"))
+        .unwrap();
+    let [
+        ConversationMessage::Assistant(_),
+        ConversationMessage::Tool(result),
+    ] = history.messages.as_slice()
+    else {
+        panic!("expected one recovered tool exchange")
+    };
+    if let Some(id) = expected {
+        assert_eq!(result.result.status, ToolResultStatus::Success);
+        assert_eq!(
+            result.result.content,
+            ToolResultContent::json(serde_json::json!(id))
+        );
+    } else {
+        assert_eq!(result.result.status, ToolResultStatus::Error);
+        assert_eq!(
+            result.result.content,
+            ToolResultContent::text(
+                "runtime restarted; tool execution outcome is unknown".to_owned()
+            )
+        );
+    }
+    let count: i64 = reopened
+        .connection
+        .query_row("SELECT COUNT(*) FROM assistant_chat_messages", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(usize::try_from(count).unwrap(), receipts.len());
 }
 
 #[test]
@@ -9214,6 +9348,7 @@ fn archive_and_model_changes_are_persisted_and_recheck_idle_state() {
         .expect("create session");
     engine
         .set_session_archive(ArchiveChange {
+            work_owner: None,
             session_id: session.clone(),
             archived: true,
             changed_at_ms: 2_000,
@@ -9232,6 +9367,7 @@ fn archive_and_model_changes_are_persisted_and_recheck_idle_state() {
     ));
     engine
         .set_session_archive(ArchiveChange {
+            work_owner: None,
             session_id: session.clone(),
             archived: false,
             changed_at_ms: 2_002,
@@ -9290,6 +9426,7 @@ fn archive_and_model_changes_are_persisted_and_recheck_idle_state() {
         .expect("approval mode change while run is active");
     assert!(matches!(
         engine.set_session_archive(ArchiveChange {
+                work_owner: None,
             session_id: session.clone(),
             archived: true,
             changed_at_ms: 2_007,
@@ -10009,6 +10146,7 @@ fn recall_index_applies_session_workspace_and_global_scopes_to_main_and_child_co
     }
     engine
         .set_session_archive(ArchiveChange {
+            work_owner: None,
             session_id: session_id("s-recall-one"),
             archived: true,
             changed_at_ms: 2_100,
@@ -10840,6 +10978,7 @@ fn clear_session_atomically_replaces_history_and_preserves_stable_resources() {
         .expect("report source"),
     ));
     let report_binding = CrossSessionInputEnvelope {
+        chain_id: None,
         binding: CrossSessionInputBinding::ProxyReport {
             source_session_id: target_session_id.clone(),
             source_run_id: source_run_id.clone(),
@@ -11663,6 +11802,7 @@ fn session_summary_refresh_reads_one_large_prefix_without_loading_bodies() {
     );
     fs::write(&body, b"invalid historical body\n").unwrap();
     let query = |offset, limit| assistant_runtime::SessionSummaryQuery {
+        assistant_id: None,
         group: None,
         pinned_only: false,
         filter: assistant_protocol::SessionListFilter::Active,
@@ -11727,6 +11867,7 @@ fn lazy_startup_and_summary_pages_ignore_unrelated_corrupt_details() {
     for offset in [0, 7, 14, 21] {
         let page = reopened
             .query_session_summaries(assistant_runtime::SessionSummaryQuery {
+                assistant_id: None,
                 group: None,
                 pinned_only: false,
                 filter: assistant_protocol::SessionListFilter::All,

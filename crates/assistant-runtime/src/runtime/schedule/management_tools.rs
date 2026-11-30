@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::{AssistantRuntime, RuntimeError, session::SessionController};
+use super::ScheduleCaller;
+use crate::{AssistantRuntime, RuntimeError, SessionRole, session::SessionController};
 
 const TOOL_NAME: &str = "manage_schedules";
 
@@ -26,6 +27,16 @@ pub(in crate::runtime) struct ScheduleTool {
 }
 
 impl ScheduleTool {
+    /// 助理主控管理本助理的计划；其他装配了本工具的会话（协作会话）管理主人的计划。
+    fn caller(&self) -> Result<ScheduleCaller, RuntimeError> {
+        Ok(match &self.session.assistant_id {
+            Some(assistant) if self.session.role()? == SessionRole::Controller => {
+                ScheduleCaller::Assistant(assistant.clone())
+            }
+            _ => ScheduleCaller::Session(self.session.id().clone()),
+        })
+    }
+
     pub(in crate::runtime) fn new(
         runtime: Weak<AssistantRuntime>,
         session: Arc<SessionController>,
@@ -128,6 +139,15 @@ enum Action {
     },
 }
 
+/// 与协议 `ScheduleReportTarget` 同形；工具侧单独声明，以便 JSON Schema 只暴露本版支持的类型。
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum ReportTarget {
+    None,
+    Session { session_id: String },
+    Assistant { assistant_id: String },
+}
+
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(in crate::runtime) struct Settings {
@@ -136,7 +156,8 @@ pub(in crate::runtime) struct Settings {
     workspace_id: Option<String>,
     rule: Rule,
     action: Action,
-    report_to_controller: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    report_target: Option<ReportTarget>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -212,7 +233,7 @@ impl Tool for ScheduleTool {
     }
 
     fn description(&self) -> String {
-        "Manage scheduled tasks on this conversation's Host. Read with list/get/list_executions/get_execution. Only change a schedule when requested by the user. Calendar dates use YYYY-MM-DD, times HH:MM on the execution device. Create with an Agent or exact Shell command and optional existing workspace_id. report_to_controller defaults to true on create and is required on update. Get the latest definition before a full update and preserve unrelated settings; use set_enabled for pause/resume. Run_now can join an already running execution. Delete stops execution and removes its history. Scheduled Agent tasks cannot ask for interactive approval.".into()
+        "Manage scheduled tasks on this conversation's Host. Read with list/get/list_executions/get_execution. Only change a schedule when requested by the user. Calendar dates use YYYY-MM-DD, times HH:MM on the execution device. Create with an Agent or exact Shell command and optional existing workspace_id. report_target chooses where results are reported: none, a collaboration session, or an assistant. In a collaboration session it defaults to that session on create; an assistant's own schedules always report to that assistant and must use its current model. report_target is required on update. Get the latest definition before a full update and preserve unrelated settings; use set_enabled for pause/resume. Run_now can join an already running execution. Delete stops execution and removes its history. Scheduled Agent tasks cannot ask for interactive approval.".into()
     }
 
     fn resolve(&self, input: Input) -> Result<ToolResolution<Request>, ToolError> {
@@ -225,9 +246,9 @@ impl Tool for ScheduleTool {
                 settings,
                 expected_settings,
             } => {
-                if settings.report_to_controller.is_none() {
+                if settings.report_target.is_none() {
                     return Err(ToolError::invalid_input(
-                        "report_to_controller is required on update",
+                        "report_target is required on update",
                     ));
                 }
                 Request::Update(protocol::UpdateScheduleRequest {
@@ -301,12 +322,20 @@ impl Tool for ScheduleTool {
                 .runtime
                 .upgrade()
                 .ok_or_else(|| ToolError::execution("schedule Runtime is unavailable"))?;
+            let caller = self.caller().map_err(safe_error)?;
+            let caller = &caller;
             match request {
-                Request::List(request) => encode(runtime.list_schedules(request).await),
-                Request::Get(request) => encode(runtime.get_schedule(request).await),
-                Request::Create(request) => encode(runtime.create_schedule(request).await),
-                Request::Update(request) => encode(runtime.update_schedule(request).await),
-                Request::SetEnabled(request) => encode(runtime.set_schedule_enabled(request).await),
+                Request::List(request) => encode(runtime.list_schedules_as(caller, request).await),
+                Request::Get(request) => encode(runtime.get_schedule_as(caller, request).await),
+                Request::Create(request) => {
+                    encode(runtime.create_schedule_as(caller, request).await)
+                }
+                Request::Update(request) => {
+                    encode(runtime.update_schedule_as(caller, request).await)
+                }
+                Request::SetEnabled(request) => {
+                    encode(runtime.set_schedule_enabled_as(caller, request).await)
+                }
                 Request::RunNow(target) => {
                     let mut digest = Sha256::new();
                     digest.update(self.run_id.as_str().as_bytes());
@@ -318,7 +347,7 @@ impl Tool for ScheduleTool {
                                 ToolError::execution("schedule execution identity is unavailable")
                             })?;
                     let plan = runtime
-                        .get_schedule(target.clone())
+                        .get_schedule_as(caller, target.clone())
                         .await
                         .map_err(safe_error)?;
                     let execution = runtime
@@ -334,19 +363,45 @@ impl Tool for ScheduleTool {
                 }
                 Request::Delete(request) => {
                     let plan = runtime
-                        .get_schedule(request.clone())
+                        .get_schedule_as(caller, request.clone())
                         .await
                         .map_err(safe_error)?;
-                    let deleted = runtime.delete_schedule(request).await.map_err(safe_error)?;
+                    let deleted = runtime
+                        .delete_schedule_as(caller, request)
+                        .await
+                        .map_err(safe_error)?;
                     Ok(
                         json!({"schedule_id": deleted.schedule_id, "name": plan.settings.configuration.name, "next_run_at": null, "deleted": true}),
                     )
                 }
                 Request::ListExecutions(request) => {
+                    runtime
+                        .get_schedule_as(
+                            caller,
+                            protocol::ScheduleTarget {
+                                schedule_id: request.schedule_id.clone(),
+                            },
+                        )
+                        .await
+                        .map_err(safe_error)?;
                     encode(runtime.list_schedule_executions(request).await)
                 }
                 Request::GetExecution(request) => {
-                    encode(runtime.get_schedule_execution(request).await)
+                    let execution = runtime
+                        .get_schedule_execution(request)
+                        .await
+                        .map_err(safe_error)?;
+                    // 执行记录随计划归属可见；范围外的执行与不存在同样处理。
+                    runtime
+                        .get_schedule_as(
+                            caller,
+                            protocol::ScheduleTarget {
+                                schedule_id: execution.summary.schedule_id.clone(),
+                            },
+                        )
+                        .await
+                        .map_err(|_| safe_error(RuntimeError::ScheduleExecutionNotFound))?;
+                    encode(Ok(execution))
                 }
             }
         })

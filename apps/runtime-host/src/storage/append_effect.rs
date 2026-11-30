@@ -197,8 +197,13 @@ pub(super) fn apply_purpose(
             AppendPurpose::FeedbackInput { input },
             ConversationStorageTarget::SessionMetadata { session_id },
         ) if &input.session_id == session_id && input.feedback_answer.is_some() => {
-            super::input_state::apply_input_acceptance(transaction, input, legacy_history)
-                .map(|_| ())
+            super::input_state::apply_input_acceptance(
+                transaction,
+                input,
+                legacy_history,
+                super::input_state::AcceptancePhase::FinalizeAnswer,
+            )
+            .map(|_| ())
         }
         (AppendPurpose::Messages, _) => Ok(()),
         (
@@ -579,6 +584,7 @@ pub(super) fn apply_run_settlement(
          AND (json_extract(snapshot_json,'$.mode')='wait' OR ?3 != 'completed')"
     } else {
         "DELETE FROM session_feedback WHERE run_id=?1 AND session_id=?2
+         AND NOT EXISTS (SELECT 1 FROM sessions WHERE session_id=?2 AND role='standard' AND assistant_id IS NOT NULL)
          AND json_extract(snapshot_json,'$.status')='pending'
          AND (json_extract(snapshot_json,'$.mode')='wait' OR ?3 != 'completed')"
     };
@@ -624,6 +630,9 @@ pub(super) fn apply_run_settlement(
     .map_err(|source| internal_error("run could not be settled", source))?;
     if updated != 1 {
         return Err(conflict("run is not in a settleable state"));
+    }
+    if !legacy_history && *status == assistant_protocol::RunStatus::Failed {
+        super::assistant_chat::mark_run_failure(transaction, session_id, run_id)?;
     }
     apply_goal_effect(
         transaction,

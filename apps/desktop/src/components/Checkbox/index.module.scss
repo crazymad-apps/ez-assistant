@@ -1,0 +1,63 @@
+.checkbox {
+  appearance: none;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  vertical-align: middle;
+  border: 1px solid color-mix(in srgb, var(--ez-text-secondary) 60%, var(--ez-surface));
+  border-radius: 4px;
+  background: var(--ez-surface);
+  color: var(--ez-on-primary);
+  cursor: pointer;
+
+  &:enabled:hover { border-color: var(--ez-primary); }
+  &:checked, &:indeterminate { border-color: var(--ez-primary); background: var(--ez-primary); }
+  &:checked::before {
+    content: '';
+    width: 9px;
+    height: 5px;
+    border: solid currentColor;
+    border-width: 0 0 2px 2px;
+    transform: translateY(-1px) rotate(-45deg);
+  }
+  &:indeterminate::before { content: ''; width: 8px; height: 2px; border: 0; background: currentColor; transform: none; }
+  &:focus-visible { outline: 2px solid var(--ez-focus); outline-offset: 2px; }
+  &:disabled { opacity: .5; cursor: not-allowed; }
+}
+
+.checkbox[data-variant='switch'] {
+  width: 34px;
+  height: 20px;
+  padding: 2px;
+  justify-items: start;
+  border-radius: 10px;
+  background: var(--ez-surface-muted);
+  &::before {
+    content: '';
+    width: 14px;
+    height: 14px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--ez-text-secondary);
+    transition: transform var(--ez-motion-fast) ease;
+  }
+  &:checked { background: var(--ez-primary); }
+  &:checked::before { background: var(--ez-on-primary); transform: translateX(14px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .checkbox[data-variant='switch']::before { transition: none; }
+}
+
+@media (forced-colors: active) {
+  .checkbox, .checkbox[data-variant='switch'] {
+    appearance: auto;
+    width: 16px;
+    height: 16px;
+    &::before, &:checked::before, &:indeterminate::before { content: none; }
+  }
+}

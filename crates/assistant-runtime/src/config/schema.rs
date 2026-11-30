@@ -16,6 +16,8 @@ pub(super) struct RawConfig {
     /// Agent 维度配置；整表缺失时不注入 generation 或执行上限。
     #[serde(default)]
     pub(super) agent: RawAgentConfig,
+    #[serde(default)]
+    pub(super) assistant: RawAssistantConfig,
     /// MCP 进程级运行参数；逐 Server 配置存放在独立的 `mcp.json` 中。
     #[serde(default)]
     pub(super) mcp: RawMcpConfig,
@@ -26,6 +28,12 @@ pub(super) struct RawConfig {
     /// Host 自行解释访问控制；密码哈希不进入 Runtime 配置投影。
     #[serde(default, rename = "host_access")]
     pub(super) _host_access: Option<toml::Value>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(super) struct RawAssistantConfig {
+    pub(super) collaboration: super::CollaborationConfig,
 }
 
 /// Runtime 统一拥有的模型传输与建立重试配置。

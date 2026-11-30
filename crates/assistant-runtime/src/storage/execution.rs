@@ -109,6 +109,24 @@ pub enum CrossSessionInputBinding {
         /// 用于整个投递操作幂等的主控 Tool Call。
         controller_tool_call_id: ToolCallId,
     },
+    /// 对方助理被删除，发给它的请求未获答复。
+    AssistantPeerDeleted {
+        message_id: assistant_protocol::AssistantMessageId,
+        peer_assistant_id: assistant_protocol::AssistantId,
+    },
+    /// 同一主人名下另一位助理发来的内部请求或关联答复。
+    AssistantMessage {
+        message_id: assistant_protocol::AssistantMessageId,
+        from_assistant_id: assistant_protocol::AssistantId,
+        in_reply_to: Option<assistant_protocol::AssistantMessageId>,
+    },
+    /// 本用户域 Host 启动时送给助理主控的内部提醒。
+    AssistantHostRestart,
+    /// 工作会话将正在等待的提问送给所属助理主控。
+    WorkSessionQuestion {
+        source_session_id: SessionId,
+        request_id: String,
+    },
     /// 定时执行归档后投递给主控的输入，不依赖临时会话或源 Run。
     ScheduleReport {
         execution_id: assistant_protocol::ScheduleExecutionId,
@@ -132,6 +150,9 @@ pub enum CrossSessionInputBinding {
 /// `reply-to`，由 `ControllerDelivery` 冻结并在 `ProxyReport` 实际输出前解析。
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct CrossSessionInputEnvelope {
+    /// 开启委托链的原始输入 ID。旧信封和普通代理投递没有委托链。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chain_id: Option<InputId>,
     /// 当前跨会话消息的来源类型和关联身份。
     pub binding: CrossSessionInputBinding,
     /// 从原始主控输入冻结并沿代理链传递的最终回复路径。
@@ -382,9 +403,22 @@ pub fn validate_input_message_with_channel_source(
             }
         }
         (InputOrigin::Runtime, Some(envelope), None) => {
-            let expected_kind = match &envelope.binding {
-                CrossSessionInputBinding::ControllerDelivery { .. } => "controller_delivery",
-                CrossSessionInputBinding::ScheduleReport { .. } => "schedule_report",
+            use TranscriptVisibility::{Hidden, Visible};
+            let (expected_kind, visibility) = match &envelope.binding {
+                CrossSessionInputBinding::AssistantPeerDeleted { .. } => {
+                    ("assistant_peer_deleted", Hidden)
+                }
+                CrossSessionInputBinding::AssistantMessage { .. } => ("assistant_message", Hidden),
+                CrossSessionInputBinding::AssistantHostRestart => {
+                    ("assistant_host_restart", Hidden)
+                }
+                CrossSessionInputBinding::WorkSessionQuestion { .. } => {
+                    ("work_session_question", Hidden)
+                }
+                CrossSessionInputBinding::ControllerDelivery { .. } => {
+                    ("controller_delivery", Visible)
+                }
+                CrossSessionInputBinding::ScheduleReport { .. } => ("schedule_report", Visible),
                 CrossSessionInputBinding::ProxyReport {
                     source_run_status, ..
                 } => {
@@ -397,9 +431,23 @@ pub fn validate_input_message_with_channel_source(
                     ) {
                         return Err(InputMessageValidationError);
                     }
-                    "proxy_report"
+                    ("proxy_report", Visible)
                 }
             };
+            if message.origin != UserMessageOrigin::Runtime
+                || message.transcript_visibility != visibility
+            {
+                return Err(InputMessageValidationError);
+            }
+            if visibility == Hidden {
+                return if goal_binding.is_none()
+                    && matches!(message.parts.as_slice(), [UserPart::InternalContext(p)] if p.kind == expected_kind)
+                {
+                    Ok(())
+                } else {
+                    Err(InputMessageValidationError)
+                };
+            }
             if goal_binding.is_some_and(|binding| {
                 !matches!(
                     envelope.binding,
@@ -415,12 +463,10 @@ pub fn validate_input_message_with_channel_source(
                     matches!(part, UserPart::InternalContext(part) if part.kind == expected_kind)
                 })
                 .count();
-            if message.origin != UserMessageOrigin::Runtime
-                || message.transcript_visibility != TranscriptVisibility::Visible
-                || !message
-                    .parts
-                    .iter()
-                    .any(|part| matches!(part, UserPart::Text(_)))
+            if !message
+                .parts
+                .iter()
+                .any(|part| matches!(part, UserPart::Text(_)))
                 || source_parts != 1
             {
                 return Err(InputMessageValidationError);
@@ -690,5 +736,51 @@ mod tests {
         );
         assert!(!json.contains("tools"));
         assert!(!json.contains("catalog"));
+    }
+}
+
+#[cfg(test)]
+mod envelope_tests {
+    use super::*;
+
+    #[test]
+    fn existing_cross_session_json_remains_unchanged_and_chain_round_trips() {
+        let legacy = serde_json::json!({"binding":{"kind":"schedule_report","execution_id":"schedule-run"},"reply_route":{"kind":"session_default"}});
+        let mut envelope: CrossSessionInputEnvelope =
+            serde_json::from_value(legacy.clone()).unwrap();
+        assert!(envelope.chain_id.is_none());
+        assert_eq!(serde_json::to_value(&envelope).unwrap(), legacy);
+        envelope.chain_id = Some(InputId::new("owner-input").unwrap());
+        let restored: CrossSessionInputEnvelope =
+            serde_json::from_value(serde_json::to_value(&envelope).unwrap()).unwrap();
+        assert_eq!(restored, envelope);
+    }
+}
+
+impl NewStoredInput {
+    /// 存储事务成功后，将本次接纳投影为排队控制。
+    pub fn into_accepted(self, queue_order: u64) -> AcceptedInput {
+        let stored = StoredInput {
+            agent_shell_target: self.agent_shell_target,
+            queue_order,
+            input_id: self.input_id.clone(),
+            session_id: self.session_id.clone(),
+            idempotency_key: self.idempotency_key,
+            agent_variant: self.agent_variant,
+            origin: self.origin,
+            goal_binding: self.goal_binding,
+            cross_session: self.cross_session,
+            channel_source: self.channel_source,
+            skill_activation: self.skill_activation,
+            user_message_id: self.message.id.clone(),
+            state: StoredInputState::Queued,
+            queued_message: Some(self.message),
+            accepted_at_ms: self.accepted_at_ms,
+        };
+        AcceptedInput::Control {
+            input: Box::new(stored),
+            run: None,
+            is_duplicate: false,
+        }
     }
 }

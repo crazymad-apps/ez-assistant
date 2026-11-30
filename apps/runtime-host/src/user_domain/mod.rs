@@ -223,6 +223,7 @@ impl UserDomains {
 
 #[derive(Clone, Default)]
 pub(crate) struct SharedResources {
+    pub(crate) host_boot: Option<(String, i64)>,
     pub(crate) protected_files: Arc<std::sync::RwLock<Vec<std::path::PathBuf>>>,
     speech_slots: crate::speech::SpeechSlots,
 }
@@ -456,6 +457,7 @@ async fn run_domain(
             shared.protected_files,
         )),
         shared.speech_slots,
+        shared.host_boot,
     );
     if let Some(key) = &key {
         let domain = match credentials.domain_access(key) {

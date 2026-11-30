@@ -11,17 +11,17 @@ pub(crate) use managed::CenterModelServiceFactory;
 
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 
-use agent_model::{ModelCapabilities, ModelService, ModelServiceBundle, ReasoningEffort};
-use agent_openai_compatible::{
-    BearerCredential, ChatProtocolAdapter, FunctionOutputShape, OpenAiChatCompletionsService,
-    OpenAiResponsesService, ReasoningReplayPolicy, ResponsesProtocolAdapter, TransportTimeouts,
-};
+use agent_model::{ModelCapabilities, ModelServiceBundle, ReasoningEffort};
+use agent_sdk::model::{BearerCredential, TransportTimeouts};
 use assistant_runtime::{
-    ModelProtocol, ModelServiceFactory, ModelServiceFactoryError, ModelServiceFactoryRequest,
-    ReasoningEffortKey, ReasoningEffortWireValue,
+    ModelServiceFactory, ModelServiceFactoryError, ModelServiceFactoryRequest, ReasoningEffortKey,
+    ReasoningEffortWireValue,
 };
 
 use crate::image::HostModelImagePreprocessor;
+
+#[cfg(test)]
+use agent_model::ModelProtocol;
 
 pub(crate) struct HostModelServiceFactory {
     image_preprocessor: Arc<HostModelImagePreprocessor>,
@@ -57,35 +57,6 @@ impl HostModelServiceFactory {
         request: ModelServiceFactoryRequest<'_>,
         transport: Option<Arc<dyn agent_openai_compatible::Transport>>,
     ) -> Result<ModelServiceBundle, ModelServiceFactoryError> {
-        let opencode_identity = if request.provider.as_str() == "opencode" {
-            if request.context_management_mode != agent_model::ContextManagementMode::LocalSummary
-                || request.server_history_binding.is_some()
-                || request.input_token_count_supported
-            {
-                return Err(ModelServiceFactoryError::new(
-                    "OpenCode 暂不支持服务端压缩、历史续接或输入计量。",
-                ));
-            }
-            Some(
-                agent_openai_compatible::OpenCodeRequestIdentity::new(
-                    request.conversation_routing_id.ok_or_else(|| {
-                        ModelServiceFactoryError::new("OpenCode 缺少稳定会话路由。")
-                    })?,
-                    &format!("ez-assistant/{}", assistant_protocol::SOFTWARE_VERSION),
-                )
-                .map_err(model_service_error)?,
-            )
-        } else {
-            None
-        };
-        if request.context_management_mode == agent_model::ContextManagementMode::ServerCompaction
-            && (request.protocol != ModelProtocol::OpenAiResponses
-                || request.provider_state_binding.is_none())
-        {
-            return Err(ModelServiceFactoryError::new(
-                "native compaction requires a scoped Responses route",
-            ));
-        }
         let capabilities = ModelCapabilities {
             reasoning: request.capabilities.reasoning_enabled(),
             image_input: request.capabilities.image_input,
@@ -95,112 +66,38 @@ impl HostModelServiceFactory {
             tool_choice: request.capabilities.tool_choice,
             streaming: request.capabilities.streaming,
         };
-        let timeouts = TransportTimeouts {
-            connect: request.connect_timeout,
-            request: request.request_timeout,
+        let config = agent_sdk::model::ModelConfig {
+            provider: request.provider,
+            protocol: request.protocol,
+            endpoint: request.endpoint,
+            model: request.model,
+            credential: BearerCredential::new(request.api_key),
+            context_window_tokens: request.context_window_tokens,
+            max_input_tokens: request.max_input_tokens,
+            capabilities,
+            tool_image_projection: request.capabilities.tool_image_projection,
+            reasoning_efforts: compile_effort_values(request.capabilities),
+            timeouts: TransportTimeouts {
+                connect: request.connect_timeout,
+                request: request.request_timeout,
+            },
+            conversation_routing_id: request.conversation_routing_id,
+            client_identity: &format!("ez-assistant/{}", assistant_protocol::SOFTWARE_VERSION),
+            context_management_mode: request.context_management_mode,
+            provider_state_binding: request.provider_state_binding,
+            server_history_binding: request.server_history_binding,
+            input_token_count_supported: request.input_token_count_supported,
+            compaction_threshold_tokens: request.compaction_threshold_tokens,
+            compatible_chat_stream: false,
         };
-        let transport = match transport {
-            Some(transport) => transport,
-            None => Arc::new(
-                agent_openai_compatible::ReqwestTransport::with_timeouts(timeouts)
-                    .map_err(model_service_error)?,
-            ),
-        };
-        let effort_values = compile_effort_values(request.capabilities);
-        let service: Arc<dyn ModelService> = match request.protocol {
-            ModelProtocol::OpenAiChatCompletions => {
-                let mut adapter =
-                    chat_adapter(request.provider, request.capabilities.reasoning_enabled());
-                if request.capabilities.reasoning.is_some() {
-                    let effort_field = (!effort_values.is_empty()).then_some("reasoning_effort");
-                    adapter = if adapter.supports_reasoning() {
-                        adapter.with_reasoning_efforts(effort_field, effort_values)
-                    } else {
-                        adapter.with_reasoning(
-                            Some("reasoning_content"),
-                            effort_field,
-                            effort_values,
-                        )
-                    };
-                    if let Some(policy) = reasoning_replay_policy(request.provider) {
-                        adapter = adapter.with_reasoning_replay(policy);
-                    }
+        let service = config
+            .build_with_transport(transport)
+            .map_err(|err| match err {
+                agent_sdk::model::ModelBuildError::Invalid(message) => {
+                    ModelServiceFactoryError::new(message)
                 }
-                adapter =
-                    adapter.with_tool_image_projection(request.capabilities.tool_image_projection);
-                let service = OpenAiChatCompletionsService::with_transport_and_capabilities(
-                    request.endpoint,
-                    BearerCredential::new(request.api_key.to_owned()),
-                    request.model,
-                    request.context_window_tokens,
-                    adapter,
-                    capabilities,
-                    transport,
-                )
-                .map_err(model_service_error)?
-                .with_max_input_tokens(request.max_input_tokens)
-                .map_err(model_service_error)?;
-                Arc::new(match opencode_identity {
-                    Some(identity) => service.with_opencode_identity(identity),
-                    None => service,
-                })
-            }
-            ModelProtocol::OpenAiResponses => {
-                let mut adapter = responses_adapter(request.provider)
-                    .with_reasoning_efforts(effort_values)
-                    .with_tool_choice(request.capabilities.tool_choice)
-                    .with_tool_image_projection(request.capabilities.tool_image_projection);
-                if request.capabilities.tool_image_projection
-                    == agent_model::ToolImageProjection::NativeFunctionOutput
-                {
-                    adapter = adapter.with_function_output_shape(FunctionOutputShape::ContentParts);
-                }
-                let service = OpenAiResponsesService::with_transport_and_capabilities(
-                    request.endpoint,
-                    BearerCredential::new(request.api_key.to_owned()),
-                    request.model,
-                    request.context_window_tokens,
-                    adapter,
-                    capabilities,
-                    transport,
-                )
-                .map_err(model_service_error)?
-                .with_max_input_tokens(request.max_input_tokens)
-                .map_err(model_service_error)?;
-                // 由 Runtime 保持主会话／子任务身份稳定；企业代理地址不改变 Provider 语义。
-                let service = if request.provider.as_str() == "openai"
-                    && let Some(key) = request.conversation_routing_id
-                {
-                    service.with_prompt_cache_key(key)
-                } else {
-                    service
-                };
-                let service = match opencode_identity {
-                    Some(identity) => service.with_opencode_identity(identity),
-                    None => service,
-                };
-                let service = if request.context_management_mode
-                    == agent_model::ContextManagementMode::ServerCompaction
-                {
-                    service
-                        .with_server_compaction(
-                            request.provider_state_binding.expect("scope checked"),
-                            request.compaction_threshold_tokens,
-                        )
-                        .map_err(model_service_error)?
-                } else {
-                    service
-                };
-                let service = service.with_input_token_count(request.input_token_count_supported);
-                let service = match request.server_history_binding {
-                    Some(binding) => service
-                        .with_server_history(binding)
-                        .map_err(model_service_error)?,
-                    None => service,
-                };
-                Arc::new(service)
-            }
-        };
+                err => model_service_error(err),
+            })?;
         if request.capabilities.image_input {
             Ok(ModelServiceBundle::with_image_preprocessor(
                 service,
@@ -209,33 +106,6 @@ impl HostModelServiceFactory {
         } else {
             Ok(ModelServiceBundle::text_only(service))
         }
-    }
-}
-
-/// 根据显式 Provider 身份选择 Chat Completions wire 方言。
-///
-/// `local` 仍是普通 OpenAI-compatible；只有 `provider = "vllm"` 才启用 vLLM 当前
-/// `reasoning` 字段及旧 `reasoning_content` 响应兼容，不能根据 loopback endpoint 猜测。
-fn chat_adapter(
-    provider: &agent_types::ProviderId,
-    reasoning_enabled: bool,
-) -> ChatProtocolAdapter {
-    match (provider.as_str(), reasoning_enabled) {
-        ("opencode", _) => ChatProtocolAdapter::opencode(),
-        ("deepseek", true) => ChatProtocolAdapter::deepseek(),
-        ("vllm", true) => ChatProtocolAdapter::vllm(),
-        _ => ChatProtocolAdapter::openai_compatible(provider.clone()),
-    }
-}
-
-fn responses_adapter(provider: &agent_types::ProviderId) -> ResponsesProtocolAdapter {
-    match provider.as_str() {
-        "opencode" => ResponsesProtocolAdapter::opencode(),
-        "deepseek" => ResponsesProtocolAdapter::deepseek(),
-        "dashscope_api" | "dashscope_plan" => ResponsesProtocolAdapter::qwen(),
-        "moonshot" => ResponsesProtocolAdapter::kimi(),
-        "openai" => ResponsesProtocolAdapter::openai(),
-        _ => ResponsesProtocolAdapter::openai_compatible(provider.clone()),
     }
 }
 
@@ -267,14 +137,6 @@ fn model_service_error(
     source: impl std::error::Error + Send + Sync + 'static,
 ) -> ModelServiceFactoryError {
     ModelServiceFactoryError::with_source("model service could not be created", source)
-}
-
-/// 思考历史编码属于服务商方言；是否思考由生效模型能力决定，不按模型 ID 分支。
-fn reasoning_replay_policy(provider: &agent_types::ProviderId) -> Option<ReasoningReplayPolicy> {
-    match provider.as_str() {
-        "dashscope_api" | "dashscope_plan" | "moonshot" => Some(ReasoningReplayPolicy::PreserveAll),
-        _ => None,
-    }
 }
 
 #[cfg(test)]
@@ -384,46 +246,5 @@ mod tests {
                 assert_eq!(bundle.model.max_input_tokens(), limit);
             }
         }
-    }
-
-    #[test]
-    fn provider_rules_select_responses_and_reasoning_replay_without_model_identity() {
-        use agent_openai_compatible::{ReasoningReplayPolicy, ResponsesProtocolAdapter};
-        for (name, adapter, replay) in [
-            ("deepseek", ResponsesProtocolAdapter::deepseek(), None),
-            (
-                "dashscope_api",
-                ResponsesProtocolAdapter::qwen(),
-                Some(ReasoningReplayPolicy::PreserveAll),
-            ),
-            (
-                "moonshot",
-                ResponsesProtocolAdapter::kimi(),
-                Some(ReasoningReplayPolicy::PreserveAll),
-            ),
-            ("openai", ResponsesProtocolAdapter::openai(), None),
-        ] {
-            let provider = ProviderId::new(name).unwrap();
-            assert_eq!(super::responses_adapter(&provider), adapter);
-            assert_eq!(super::reasoning_replay_policy(&provider), replay);
-        }
-    }
-
-    #[test]
-    fn vllm_chat_dialect_requires_explicit_provider_and_reasoning() {
-        let vllm = ProviderId::new("vllm").expect("provider id");
-        let local = ProviderId::new("local").expect("provider id");
-        assert_eq!(
-            super::chat_adapter(&vllm, true),
-            agent_openai_compatible::ChatProtocolAdapter::vllm()
-        );
-        assert_eq!(
-            super::chat_adapter(&vllm, false),
-            agent_openai_compatible::ChatProtocolAdapter::openai_compatible(vllm)
-        );
-        assert_eq!(
-            super::chat_adapter(&local, true),
-            agent_openai_compatible::ChatProtocolAdapter::openai_compatible(local)
-        );
     }
 }

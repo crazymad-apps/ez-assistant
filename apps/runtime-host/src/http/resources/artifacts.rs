@@ -95,6 +95,29 @@ impl ArtifactFiles for HostArtifactFiles {
             "artifact is outside this session's resource roots",
         ))
     }
+    fn open_for_publish<'a>(
+        &'a self,
+        locator: &'a SessionResourceLocator,
+    ) -> ToolExecuteFuture<'a, std::fs::File> {
+        Box::pin(async move {
+            let root = self
+                .roots()
+                .into_iter()
+                .find(|(key, _)| key == &locator.root)
+                .map(|(_, root)| root)
+                .ok_or_else(|| ToolError::invalid_input("resource root unavailable"))?;
+            let (_, path) = resolve_session_resource_path(root, locator)
+                .await
+                .map_err(|e| ToolError::execution(e.message))?;
+            let paths = self.paths.clone();
+            host::read(move || {
+                let path = paths.resolve(&path, false).map_err(files::error)?;
+                files::open_resolved(&path, false)
+            })
+            .await
+            .map_err(|e| ToolError::execution(e.message))
+        })
+    }
     fn check<'a>(&'a self, locator: &'a SessionResourceLocator) -> ToolExecuteFuture<'a, ()> {
         Box::pin(async move {
             let root = self

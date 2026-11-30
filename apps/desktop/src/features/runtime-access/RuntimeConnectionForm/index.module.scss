@@ -19,7 +19,6 @@
 .remote > input { height: var(--ez-control-height-large); min-width: 0; padding: 0 12px; border: 1px solid var(--ez-border-strong); border-radius: 9px; background: var(--ez-surface); color: var(--ez-text); font: inherit; font-size: var(--ez-font-base); }
 .remote > input:focus { @include fields.focus-border; }
 .remember { display: flex; align-items: center; gap: 7px; margin-top: 2px; }
-.remember input { accent-color: var(--ez-primary); }
 .submit { width: 100%; justify-content: space-between; padding: 0 16px; }
 .feedback:empty { display: none; }
 .feedback { font-size: var(--ez-font-small); color: var(--ez-text-muted); line-height: 1.6; overflow-wrap: anywhere; }

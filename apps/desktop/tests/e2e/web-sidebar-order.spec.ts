@@ -272,3 +272,44 @@ test("拖动悬停加载下一页并保持手势，触屏长按与短划滚动�
   }
   await page.screenshot({ path: info.outputPath("sidebar-drag-more.png"), animations: "disabled" });
 });
+
+// 回归：以助理模式启动（模式被记住）后切回协作模式，拖拽排序仍然可用。
+test("以助理模式启动后切回协作模式仍可拖动项目", async ({ page }) => {
+  const host = JSON.parse(process.env.EZ_ASSISTANT_E2E_BOOTSTRAP!) as { base_url: string; access_token: string };
+  const headers = { ...compatibilityHeaders(), Authorization: `Bearer ${host.access_token}`, "Content-Type": "application/json" };
+  async function command<T extends RuntimeCommand["type"]>(type: T, payload: object): Promise<Extract<RuntimeCommandResult, { type: T }>["payload"]> {
+    const response = await fetch(`${host.base_url}/commands`, {
+      method: "POST", headers,
+      body: JSON.stringify({ request_id: crypto.randomUUID(), command: { scope: "runtime", payload: { type, payload } } }),
+    });
+    expect(response.ok).toBe(true);
+    return (await response.json()).result.payload.payload;
+  }
+  const first = (await command("register_workspace", { label: "模式回归项目甲", primary_directory: null, additional_directories: [] })).workspace;
+  const second = (await command("register_workspace", { label: "模式回归项目乙", primary_directory: null, additional_directories: [] })).workspace;
+  const login = await fetch(`${host.base_url}/auth/login`, { method: "POST", headers, body: JSON.stringify({ method: "desktop" }) });
+  const { token } = await login.json() as { token: string };
+  await page.goto(`${host.base_url}/#token=${encodeURIComponent(token)}`);
+  const sidebar = page.getByRole("complementary", { name: "会话导航" });
+  const row = (id: string) => sidebar.locator(`[data-sidebar-item="${id}"]`);
+  await expect(row(first.workspace_id)).toBeVisible();
+
+  await page.getByRole("radio", { name: "助理模式" }).click();
+  await page.reload();
+  await expect(page.getByRole("radio", { name: "助理模式" })).toHaveAttribute("aria-checked", "true");
+  await page.getByRole("radio", { name: "协作模式" }).click();
+  await expect(row(first.workspace_id)).toBeVisible();
+
+  const projectRows = sidebar.locator('[data-sidebar-scope=\'{"scope":"workspaces"}\']');
+  const ids = () => projectRows.evaluateAll(nodes => nodes.map(n => n.getAttribute("data-sidebar-item")));
+  for (const id of [first.workspace_id, second.workspace_id]) {
+    const button = row(id).locator("[data-sidebar-handle]");
+    if (await button.getAttribute("aria-expanded") === "true") await button.click();
+  }
+  const before = await ids();
+  const [upper, lower] = before.indexOf(first.workspace_id) < before.indexOf(second.workspace_id) ? [first, second] : [second, first];
+  await drag(page, row(lower.workspace_id), row(upper.workspace_id));
+  await expect.poll(ids).not.toEqual(before);
+  const after = await ids();
+  expect(after.indexOf(lower.workspace_id)).toBeLessThan(after.indexOf(upper.workspace_id));
+});

@@ -30,7 +30,6 @@ type SessionManagementState = {
   interaction_error: string | null;
   pending_session_action: boolean;
   pending_workspace_action: boolean;
-  pending_proxy_session_id: SessionId | null;
   pending_compaction_session_id: SessionId | null;
   pending_compaction_cancel_session_id: SessionId | null;
   session_notice: Readonly<{
@@ -272,36 +271,6 @@ export class SessionManagementController {
       await runtime.loadSession(session_id);
       runInAction(() => {
         state.pending_compaction_cancel_session_id = null;
-      });
-    }
-  }
-
-  async setSessionProxy(session_id: SessionId, enabled: boolean): Promise<boolean> {
-    const { connection, runtime, state } = this.dependencies;
-    if (
-      !runtime.client
-      || connection.state !== "connected"
-      || state.pending_proxy_session_id
-      || state.pending_session_action
-    ) {
-      return false;
-    }
-    state.pending_proxy_session_id = session_id;
-    state.interaction_error = null;
-    try {
-      await runtime.client.command({ type: "set_session_proxy", payload: { session_id, enabled } });
-      await runtime.loadSession(session_id);
-      await runtime.loadApplication();
-      return true;
-    } catch (error: unknown) {
-      runInAction(() => {
-        state.interaction_error = displayError(error);
-      });
-      await runtime.loadSession(session_id);
-      return false;
-    } finally {
-      runInAction(() => {
-        state.pending_proxy_session_id = null;
       });
     }
   }

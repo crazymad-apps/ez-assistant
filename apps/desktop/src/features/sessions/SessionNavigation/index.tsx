@@ -7,10 +7,11 @@ import { useRootStore } from "../../../stores/RootStoreContext";
 import styles from "./index.module.scss";
 
 /** 左栏与中栏只挂载其中一处；导航能力和按钮顺序保持一致。 */
-export const SessionNavigation = observer(function SessionNavigation({ sidebar_open, on_toggle, on_search }: Readonly<{
+export const SessionNavigation = observer(function SessionNavigation({ sidebar_open, on_toggle, on_search, assistant_mode }: Readonly<{
+  assistant_mode?: boolean;
   sidebar_open: boolean;
   on_toggle: () => void;
-  on_search: () => void;
+  on_search?: () => void;
 }>) {
   const store = useRootStore();
   const recent = store.sidebar_projection.loadedSessions("active")
@@ -20,7 +21,7 @@ export const SessionNavigation = observer(function SessionNavigation({ sidebar_o
   return <nav aria-label="会话导航操作" className={styles.navigation} data-sidebar-open={sidebar_open}>
     <img alt="" aria-hidden="true" className={styles.app_logo} draggable={false} src={appLogo} />
     <InlineIconButton className={styles.icon_button} icon="sidebar-left" label={sidebar_open ? "收起会话栏" : "展开会话栏"} onClick={on_toggle} />
-    <InlineIconButton className={styles.icon_button} icon="search" label="搜索会话" onClick={on_search} />
+    {!assistant_mode && <><InlineIconButton className={styles.icon_button} icon="search" label="搜索会话" onClick={on_search} />
     <InlineIconButton className={styles.icon_button} disabled={!store.navigation.can_go_back} icon="chevron-left" label="返回上一处会话位置" onClick={() => void store.navigateBack()} />
     <InlineIconButton className={styles.icon_button} disabled={!store.navigation.can_go_forward} icon="chevron-right" label="前往下一处会话位置" onClick={() => void store.navigateForward()} />
     <DropdownMenu>
@@ -36,6 +37,6 @@ export const SessionNavigation = observer(function SessionNavigation({ sidebar_o
         </DropdownMenuItem>)}
         {recent.length === 0 && <span className={styles.recent_empty}>暂无会话</span>}
       </DropdownMenuContent>
-    </DropdownMenu>
+    </DropdownMenu></>}
   </nav>;
 });

@@ -4,14 +4,14 @@ impl VolatileRuntimeStore {
     pub(super) fn set_session_archive(&self, change: ArchiveChange) -> StoreFuture<'_, ()> {
         Box::pin(async move {
             let mut state = self.lock()?;
-            if change.archived {
+            if change.archived && change.work_owner.is_none() {
                 ensure_idle(&state, &change.session_id)?;
             }
             let session = state
                 .sessions
                 .get_mut(&change.session_id)
                 .ok_or_else(|| conflict("session does not exist in runtime storage"))?;
-            if session.role != SessionRole::Standard {
+            if session.role != SessionRole::Standard || session.assistant_id != change.work_owner {
                 return Err(conflict("session role cannot be archived"));
             }
             match (session.lifecycle, change.archived) {
@@ -36,7 +36,8 @@ impl VolatileRuntimeStore {
                 .sessions
                 .get(&change.controller_session_id)
                 .ok_or_else(|| conflict("controller session does not exist"))?;
-            if controller.role != SessionRole::Controller
+            if controller.assistant_id.is_some()
+                || controller.role != SessionRole::Controller
                 || controller.lifecycle != StoredSessionLifecycle::Active
                 || change.target_session_id == change.controller_session_id
             {
@@ -46,7 +47,8 @@ impl VolatileRuntimeStore {
                 .sessions
                 .get_mut(&change.target_session_id)
                 .ok_or_else(|| conflict("proxy target session does not exist"))?;
-            if target.role != SessionRole::Standard
+            if target.assistant_id.is_some()
+                || target.role != SessionRole::Standard
                 || target.lifecycle != StoredSessionLifecycle::Active
             {
                 return Err(conflict("proxy target session is invalid"));
@@ -166,7 +168,8 @@ impl VolatileRuntimeStore {
                 .sessions
                 .get_mut(&change.session_id)
                 .ok_or_else(|| conflict("session does not exist in runtime storage"))?;
-            if session.lifecycle != StoredSessionLifecycle::Active {
+            if session.assistant_id.is_some() || session.lifecycle != StoredSessionLifecycle::Active
+            {
                 return Err(conflict("session is archived"));
             }
             if session.is_pinned == change.is_pinned {
@@ -184,7 +187,11 @@ impl VolatileRuntimeStore {
     pub(super) fn set_session_model(&self, change: ModelChange) -> StoreFuture<'_, ()> {
         Box::pin(async move {
             let mut state = self.lock()?;
-            ensure_idle(&state, &change.session_id)?;
+            let assistant = state
+                .sessions
+                .get(&change.session_id)
+                .is_some_and(|s| s.assistant_id.is_some());
+            ensure_no_execution(&state, &change.session_id, assistant)?;
             let session = state
                 .sessions
                 .get_mut(&change.session_id)

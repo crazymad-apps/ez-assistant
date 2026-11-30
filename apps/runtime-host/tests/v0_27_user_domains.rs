@@ -1,4 +1,7 @@
 //! 正式 Host 进程的企业装配与 HTTP/SSE 路由；所有目录、Center 与 SQLite 均为本次新建夹具。
+#[path = "v0_34_assistant_chat/enterprise.rs"]
+mod enterprise_peers;
+mod support;
 use axum::{
     Json, Router,
     extract::Json as RequestJson,
@@ -149,10 +152,15 @@ async fn real_process_has_no_personal_fallback_and_routes_events_to_its_user() {
     });
     let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.runtime-test");
     std::fs::create_dir_all(&base).unwrap();
-    let home = tempfile::Builder::new()
+    let temp = std::env::temp_dir();
+    let root = std::fs::canonicalize(base).unwrap();
+    let mut home = tempfile::Builder::new()
         .prefix("f06-enterprise-domains-")
-        .tempdir_in(std::fs::canonicalize(base).unwrap())
+        .tempdir_in(if temp.starts_with(&root) { temp } else { root })
         .unwrap();
+    if std::env::var_os("EZ_ASSISTANT_KEEP_TEST_FIXTURES").is_some() {
+        home.disable_cleanup(true);
+    }
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()
@@ -245,6 +253,7 @@ async fn real_process_has_no_personal_fallback_and_routes_events_to_its_user() {
     assert!(!home.path().join("users/_personal").exists());
     let denied = request(&client, &url, "/commands", &bob).json(&json!({"request_id":"cross","command":{"scope":"runtime","payload":{"type":"get_session_view","payload":{"session_id":a_id}}}})).send().await.unwrap();
     assert_eq!(denied.status(), 404);
+    enterprise_peers::check(&url, &alice, &bob).await;
     assert_eq!(
         request(&client, &url, "/auth/logout", &alice)
             .send()
@@ -291,7 +300,13 @@ async fn real_process_has_no_personal_fallback_and_routes_events_to_its_user() {
         let count: i64 = connection
             .query_row("SELECT COUNT(*) FROM sessions", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(count, 2); // 既有默认主控 Session + 本测试创建的普通 Session。
+        assert_eq!(count, 3); // 普通会话与本成员的两位助理主控；v0.34.0 起不再创建旧主控。
+        let messages: i64 = connection
+            .query_row("SELECT COUNT(*) FROM assistant_collab_messages", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(messages, 0);
         let snapshots = connection
             .prepare("SELECT system_prompt_json FROM sessions")
             .unwrap()

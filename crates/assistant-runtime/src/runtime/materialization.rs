@@ -112,6 +112,34 @@ impl AssistantRuntime {
             .await
     }
 
+    /// 在冻结前重读修订，确保依赖检查与保存的专业智能体来自同一版本。
+    pub(super) async fn freeze_session_agent(
+        &self,
+        selection: &assistant_protocol::CustomAgentSelection,
+        workspace_id: Option<&assistant_protocol::WorkspaceId>,
+        blocks_creation: fn(assistant_protocol::AgentDependencyStatus) -> bool,
+    ) -> RuntimeResult<assistant_protocol::CustomAgentSnapshot> {
+        let mut current = self.resolve_custom_agent(selection).await?;
+        for _ in 0..2 {
+            let prepared = self
+                .prepare_resolved_custom_agent(&current, workspace_id)
+                .await?;
+            if prepared
+                .dependencies
+                .iter()
+                .any(|item| blocks_creation(item.status))
+            {
+                return Err(RuntimeError::ConfigurationUnavailable);
+            }
+            let latest = self.resolve_custom_agent(selection).await?;
+            if latest.revision == current.revision {
+                return Ok(current);
+            }
+            current = latest;
+        }
+        Err(RuntimeError::ConfigurationUnavailable)
+    }
+
     pub(super) async fn materialize_session_inner(
         &self,
         manifest: SessionMaterializationManifest,
@@ -126,32 +154,14 @@ impl AssistantRuntime {
             .map_err(materialization_lookup_error)?;
         let selected_agent = match (&manifest.custom_agent, existing.as_ref()) {
             (None, None) => None,
-            (Some(selection), None) => {
-                let mut current = self.resolve_custom_agent(selection).await?;
-                let mut stable = false;
-                for _ in 0..2 {
-                    let prepared = self
-                        .prepare_resolved_custom_agent(&current, manifest.workspace_id.as_ref())
-                        .await?;
-                    if prepared
-                        .dependencies
-                        .iter()
-                        .any(|item| dependency_blocks_session(item.status))
-                    {
-                        return Err(RuntimeError::ConfigurationUnavailable);
-                    }
-                    let latest = self.resolve_custom_agent(selection).await?;
-                    if latest.revision == current.revision {
-                        stable = true;
-                        break;
-                    }
-                    current = latest;
-                }
-                if !stable {
-                    return Err(RuntimeError::ConfigurationUnavailable);
-                }
-                Some(current)
-            }
+            (Some(selection), None) => Some(
+                self.freeze_session_agent(
+                    selection,
+                    manifest.workspace_id.as_ref(),
+                    dependency_blocks_session,
+                )
+                .await?,
+            ),
             (selection, Some(existing)) => {
                 let frozen = existing.session.custom_agent.clone();
                 if selection.as_ref().map(|item| (&item.source, &item.name))
@@ -275,6 +285,9 @@ impl AssistantRuntime {
         let created_at_ms = super::now_ms()?;
         let (agent_shell_kind, agent_shell_environment) = self.initial_agent_shell().await?;
         let new_session = NewStoredSession {
+            assistant: None,
+            // 助理计划的定时执行会话归属该助理，从而继承能力设置、无人值守并对协作侧隐藏。
+            work_owner: scheduled.as_ref().and_then(|plan| plan.owner.clone()),
             custom_agent: selected_agent,
             agent_shell_kind,
             agent_shell_environment,
@@ -592,6 +605,7 @@ fn validate_manifest(
 
 fn stored_session_preview(session: &NewStoredSession) -> crate::StoredSession {
     crate::StoredSession {
+        assistant_id: session.work_owner.clone(),
         context_management_mode: None,
         server_history_key: None,
         custom_agent: session.custom_agent.clone(),

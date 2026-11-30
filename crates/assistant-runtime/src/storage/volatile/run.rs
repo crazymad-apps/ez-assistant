@@ -141,7 +141,7 @@ impl VolatileRuntimeStore {
 
     pub(super) fn settle_run(
         &self,
-        settlement: StoredRunSettlement,
+        mut settlement: StoredRunSettlement,
     ) -> StoreFuture<'_, StoredRunSettlementResult> {
         Box::pin(async move {
             if !settlement.status.is_terminal() {
@@ -151,6 +151,17 @@ impl VolatileRuntimeStore {
                 ));
             }
             let mut state = self.lock()?;
+            if settlement.proxy_report.is_some()
+                && state
+                    .sessions
+                    .get(&settlement.session_id)
+                    .and_then(|s| s.assistant_id.as_ref())
+                    .and_then(|id| state.assistants.get(id))
+                    .is_some_and(|(a, _)| a.deleting)
+            {
+                settlement.proxy_report = None;
+            }
+
             if state
                 .pending_tool_exchanges
                 .values()
@@ -232,11 +243,18 @@ impl VolatileRuntimeStore {
             run.cancel_requested = settlement.cancel_requested;
             run.error = settlement.error;
             run.finished_at_ms = Some(settlement.finished_at_ms);
+            if settlement.status == RunStatus::Failed {
+                state.mark_chat_run_failure(&settlement.session_id, &input_id);
+            }
+            let owned_work = state.sessions.get(&settlement.session_id).is_some_and(|s| {
+                s.assistant_id.is_some() && s.role == crate::SessionRole::Standard
+            });
             let invalidated = state
                 .feedback
                 .values()
                 .filter(|r| {
-                    r.session_id == settlement.session_id
+                    !owned_work
+                        && r.session_id == settlement.session_id
                         && r.run_id == settlement.run_id
                         && r.status == assistant_protocol::FeedbackStatus::Pending
                         && (r.mode == assistant_protocol::FeedbackMode::Wait

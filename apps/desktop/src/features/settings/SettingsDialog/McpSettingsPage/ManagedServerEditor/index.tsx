@@ -1,3 +1,4 @@
+import { Checkbox } from '../../../../../components/Checkbox';
 import { UiResources } from '../UiResources';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useState } from 'react';
@@ -131,9 +132,8 @@ export const ManagedServerEditor = observer(function ManagedServerEditor(
           )}
           {!managed.configuration_ready && <p className={styles.warning}>配置尚不完整，请检查必要参数或来源诊断。</p>}
           <label className={styles.checkbox}>
-            <input
+            <Checkbox
               aria-label="启用此服务"
-              type="checkbox"
               checked={enabled}
               onChange={(event) => {
                 settings.cancelTest();

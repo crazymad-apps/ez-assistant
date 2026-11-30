@@ -1,4 +1,5 @@
 import type { SessionResourceRootItem } from "./SessionResourceTree";
+import type { ImageTransform } from "../../components/ImageViewer";
 import type { editor } from "monaco-editor";
 import type { SessionResourceLocator } from "@ez-assistant/protocol";
 
@@ -16,7 +17,7 @@ export type ResourceViewState = {
     scroll_top: number;
     scroll_left: number;
     word_wrap: boolean;
-    image?: { scale: number; position_x: number; position_y: number };
+    image?: ImageTransform;
     editor: editor.ICodeEditorViewState | null;
     initial_line?: number | null;
   };

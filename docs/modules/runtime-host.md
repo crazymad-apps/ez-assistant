@@ -739,6 +739,10 @@ prepare_session_execution 在手动操作前处理目标已记录提交，不重
 全量 load_runtime 只留给已有存储验证，不得用作生产加载失败后的回退。全局孤儿文件清理
 不再属于 Host 就绪路径；测试数据只在隔离目录中构造，生产历史数据修复需独立授权。
 
+v0.34.0 各登录用户域独立处理助理命令、私聊文件及头像；企业登录沿用中心、组织与用户绑定的 Runtime、存储和事件流。每个用户域在启动私聊转交前续办带删除标记的助理。Host 发布 Ready 后，用户域的存储 worker 核对会话附件、私聊文件和头像三处引用，回收无引用的登记正文及受管摘要目录内无登记的正文。上传与回收共用该 worker。
+
+跨会话文件交接复用接收方 Session 的附件。Host 在同一事务内登记附件和交接 ID 到实际附件 ID 的映射。相同文件按原始文件名和正文摘要去重，重试按首次映射恢复可读路径。映射随附件删除，Blob 仍由既有引用决定保留时间。
+
 
 MCP 连接与工具发现不再阻塞监听发布。Host Supervisor 管理可降级的 mcp_startup 子系统；
 初始化结束后等待 Host 关闭，初始化中收到关闭则取消，连接资源仍由既有 factory 统一回收。
@@ -796,6 +800,12 @@ StorageEngine 在打开日常业务连接前执行唯一 migrations manifest，�
 
 - `migrations/admission` 先核对普通文件、身份、SQLite 头和伴随日志，再建立只读连接；
   WAL／SHM、非 DELETE 模式及非空 rollback journal 均拒绝，不执行恢复、checkpoint 或删文件。
+  > **2026-11-30 调整（v0.34.0 版本验收，用户确认）：** 非空 rollback journal 不再一律拒绝。
+  > 进程在写事务中途被终止会残留日志，原规则使 Host 此后每次启动都失败且用户无法处理。现在持有
+  > 实例锁后、准入检查前，`recover_rollback_journal` 对 DELETE 模式数据库交给 SQLite 标准恢复：
+  > hot journal 打开即回滚；头部未同步的残留日志通过写回相同 `user_version` 的写事务清理。随后
+  > 做完整性检查，日志仍在则继续返回 `UnsafeJournal`；恢复后照常走全部准入与迁移。WAL／SHM、
+  > 非 DELETE 模式与主库缺失的情况维持原规则拒绝。
 - 无账本的既有库必须通过已知 v0.25.0 投影检查；仅文件 NotFound 可创建新库。
   下限表损坏或与已提交 manifest 不符时拒绝，不补表、不改值；保留高版本账本拒绝。
 - `database_compatibility` 仅由控制器在版本事务中创建／提升，v0.25.2 首值为 0.25.2；

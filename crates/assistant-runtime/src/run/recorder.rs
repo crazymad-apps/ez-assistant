@@ -355,6 +355,8 @@ mod tests {
         let run_id = RunId::new("r-recorder-child").expect("run id");
         store
             .create_session(NewStoredSession {
+                assistant: None,
+                work_owner: None,
                 custom_agent: None,
                 agent_shell_kind: None,
                 agent_shell_environment: None,

@@ -19,7 +19,9 @@ impl VolatileRuntimeStore {
                         session.environment.workspace_id.as_ref() == Some(workspace_id)
                     }
                 };
-                if !included || crate::runtime::schedule::is_scheduled_session(&session.session_id)
+                if session.assistant_id.is_some()
+                    || !included
+                    || crate::runtime::schedule::is_scheduled_session(&session.session_id)
                 {
                     continue;
                 }
@@ -75,6 +77,16 @@ impl VolatileRuntimeStore {
 
     pub(super) fn load_runtime_globals(&self) -> StoreFuture<'_, RecoveredRuntime> {
         Box::pin(async move {
+            let marked: Vec<_> = self
+                .lock()?
+                .assistants
+                .iter()
+                .filter(|(_, (row, _))| row.deleting)
+                .map(|(id, _)| id.clone())
+                .collect();
+            for id in marked {
+                self.finish_assistant_deletion_inner(id)?;
+            }
             let state = self.lock()?;
             Ok(RecoveredRuntime {
                 devices: state.devices.values().cloned().collect(),
@@ -523,7 +535,7 @@ impl VolatileRuntimeStore {
                 .sessions
                 .get_mut(&change.controller_session_id)
                 .ok_or_else(|| conflict("controller session does not exist"))?;
-            if session.role != SessionRole::Controller {
+            if session.assistant_id.is_some() || session.role != SessionRole::Controller {
                 return Err(conflict("hosting target session is not controller"));
             }
             let next = target.map(|device| PcOutputHosting {
@@ -783,6 +795,9 @@ fn session_rows(
 ) -> Result<Vec<assistant_protocol::SessionSummary>, StoreError> {
     let mut rows = Vec::new();
     for stored in state.sessions.values() {
+        if stored.assistant_id != query.assistant_id {
+            continue;
+        }
         if query
             .session_id
             .as_ref()
@@ -851,8 +866,8 @@ fn session_rows(
             .filter(|i| {
                 i.session_id == row.session_id
                     && i.state == StoredInputState::Queued
-                    && i.origin == InputOrigin::User
-                    && i.goal_binding.is_none()
+                    && (query.assistant_id.is_some()
+                        || (i.origin == InputOrigin::User && i.goal_binding.is_none()))
             })
             .count() as u64;
         row.resume_required = row.queued_input_count > 0

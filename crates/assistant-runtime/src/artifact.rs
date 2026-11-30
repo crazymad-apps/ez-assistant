@@ -13,6 +13,13 @@ use serde::{Deserialize, Serialize};
 pub trait ArtifactFiles: Send + Sync {
     /// 纯词法定位；撤销缺失文件也必须使用同一稳定定位。
     fn locate(&self, path: &str) -> Result<SessionResourceLocator, ToolError>;
+    /// 交付到独立 IM 时返回已按同一根与普通文件规则打开的句柄，避免检查后重新按路径打开。
+    fn open_for_publish<'a>(
+        &'a self,
+        _locator: &'a SessionResourceLocator,
+    ) -> ToolExecuteFuture<'a, std::fs::File> {
+        Box::pin(async { Err(ToolError::execution("file publication unavailable")) })
+    }
     /// 声明时核验根内可受控读取的普通文件，不读取或返回正文。
     fn check<'a>(&'a self, locator: &'a SessionResourceLocator) -> ToolExecuteFuture<'a, ()>;
 }
@@ -49,11 +56,21 @@ pub(crate) struct ArtifactAuthorizationFacts;
 pub(crate) struct DeclareArtifactTool {
     files: Arc<dyn ArtifactFiles>,
     run_id: RunId,
+    work_delivery: Option<(std::path::PathBuf, bool)>,
 }
 
 impl DeclareArtifactTool {
     pub(crate) fn new(files: Arc<dyn ArtifactFiles>, run_id: RunId) -> Self {
-        Self { files, run_id }
+        Self {
+            files,
+            run_id,
+            work_delivery: None,
+        }
+    }
+    /// 工作会话的声明在结算时自动向主控交付，因此声明时就校验实际读取权限。
+    pub(crate) fn for_work_delivery(mut self, working_directory: &str, restricted: bool) -> Self {
+        self.work_delivery = Some((working_directory.into(), restricted));
+        self
     }
 }
 
@@ -92,6 +109,28 @@ impl Tool for DeclareArtifactTool {
         };
         let semantic = serde_json::to_value(&declaration)
             .map_err(|_| ToolError::invalid_input("artifact declaration is invalid"))?;
+        if let Some((directory, restricted)) = &self.work_delivery
+            && matches!(declaration.action, ArtifactAction::Declare)
+        {
+            if *restricted
+                && declaration.locator.root
+                    != assistant_protocol::SessionResourceRoot::SessionPrivate
+            {
+                return Err(ToolError::invalid_input(
+                    "only session private files may be delivered",
+                ));
+            }
+            let path = agent_tools::AbsolutePath::new(directory.join(&input.path))
+                .map_err(|_| ToolError::invalid_input("invalid work deliverable path"))?;
+            return Ok(ToolResolution::with_facts(
+                declaration,
+                agent_tools::FileBatchAuthorizationFacts {
+                    operation: agent_tools::FileOperation::Read,
+                    paths: vec![path],
+                },
+                semantic,
+            ));
+        }
         Ok(ToolResolution::with_facts(
             declaration,
             ArtifactAuthorizationFacts,

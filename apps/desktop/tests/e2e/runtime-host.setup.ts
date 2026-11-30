@@ -1,3 +1,4 @@
+import { purchaseFixture } from './assistant-collaboration-fixture';
 import { compatibilityHeaders } from "@ez-assistant/protocol";
 import { spawn, type ChildProcess } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -17,7 +18,7 @@ export default async function setupRuntimeHost(_config: FullConfig): Promise<() 
   const retain_c03 = process.env.C03_E2E_RETAIN_HOME === "1";
   const retain_home = retain_c03 || process.env.EZ_ASSISTANT_E2E_RETAIN_HOME === "1";
   const retained_label = retain_c03 ? "retained C03 E2E Runtime Home" : "retained E2E Runtime Home";
-  const test_root = resolve(process.env.EZ_ASSISTANT_E2E_TEST_ROOT ?? "../../.runtime-test/c02-m4");
+  const test_root = resolve(process.env.EZ_ASSISTANT_E2E_TEST_ROOT || "../../.runtime-test/c02-m4");
   await mkdir(test_root, { recursive: true });
   const runtime_home = await mkdtemp(join(test_root, "ez-assistant-e2e-runtime-"));
   const workspace = await mkdtemp(join(test_root, "ez-assistant-e2e-workspace-"));
@@ -182,6 +183,11 @@ async function startFakeProvider(): Promise<FakeProvider> {
       chunks.push(Buffer.from(chunk));
     }
     const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as ProviderRequest;
+    const can_publish = body.tools?.some((tool) => tool.function?.name === "publish_message");
+    if (can_publish && JSON.stringify(body.messages?.at(-1)?.content ?? "").includes("F01_IM_FAILURE")) {
+      response.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: { message: "isolated model error" } }));
+      return;
+    }
     const marker = latestMarker(JSON.stringify(body));
     const has_tool_result = currentTurnHasToolResult(body);
     response_sequence += 1;
@@ -203,7 +209,60 @@ async function startFakeProvider(): Promise<FakeProvider> {
     }).findLast((text) => text.startsWith("F05_RESOURCES\n"));
     const schedule_summary = body.messages?.some((message) => message.role === "system"
       && JSON.stringify(message.content).includes("The current input is the result of a scheduled task."));
-    if (schedule_summary) {
+    const im_test = can_publish && JSON.stringify(body.messages ?? []).includes("F01_IM_CHECK");
+    const purchase = purchaseFixture(body.messages ?? []);
+    if (typeof purchase === 'string') {
+      frames = textFrames(response_id, purchase);
+    } else if (purchase) {
+      frames = [
+        { id: response_id, model: "offline-model", choices: [{ index: 0, delta: { role: "assistant", tool_calls: [{ index: 0, id: purchase.step + '--' + response_id, type: "function", function: { name: purchase.name, arguments: JSON.stringify(purchase.args) } }] }, finish_reason: null }] },
+        { id: response_id, model: "offline-model", choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] },
+      ];
+    } else if (can_publish && JSON.stringify(body.messages ?? []).includes("F01_IM_FILE_REPORT")) {
+      const file = "接口接入报告.md";
+      const last = body.messages?.at(-1)?.tool_call_id;
+      const call = !last
+        ? { id: "write-report", name: "write_file", args: { path: file, content: "# 接入摘要\n\n| 接口 | 状态 |\n| --- | --- |\n| 查询 | 已核对 |" } }
+        : last === "write-report"
+          ? { id: "deliver-report", name: "publish_message", args: { parts: [{ type: "text", text: "接口清单已核对，接入状态和待确认项整理在附件里。" }, { type: "file", path: file }] } }
+          : last === "deliver-report"
+            ? { id: "revise-source", name: "write_file", args: { path: file, content: "交付之后修改的工作稿" } }
+            : null;
+      if (call) {
+        frames = [
+          { id: response_id, model: "offline-model", choices: [{ index: 0, delta: { role: "assistant", tool_calls: [{ index: 0, id: call.id, type: "function", function: { name: call.name, arguments: JSON.stringify(call.args) } }] }, finish_reason: null }] },
+          { id: response_id, model: "offline-model", choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] },
+        ];
+      } else {
+        frames = textFrames(response_id, "内部完成");
+      }
+    } else if (can_publish && JSON.stringify(body.messages ?? []).includes("F03_PLAN")) {
+      // F03：助理主控在私聊里替主人安排两个 Agent 型计划，再回复主人。
+      const agent = (instructions: string) => ({ type: "agent", instructions, custom_agent: null, model_selection: null, approval_mode: "auto" });
+      const last = body.messages?.at(-1)?.tool_call_id;
+      const call = !last
+        ? { id: "plan-daily", name: "manage_schedules", args: { operation: "create", settings: { name: "每日晨报", enabled: true, workspace_id: null, rule: { type: "daily", time: "09:00" }, action: agent("整理晨报") } } }
+        : last === "plan-daily"
+          ? { id: "plan-weekly", name: "manage_schedules", args: { operation: "create", settings: { name: "每周周报跟进", enabled: true, workspace_id: null, rule: { type: "weekly", weekdays: ["monday"], time: "10:00" }, action: agent("跟进周报") } } }
+          : last === "plan-weekly"
+            ? { id: "plan-reply", name: "publish_message", args: { parts: [{ type: "text", text: "已安排每日晨报和每周周报跟进。" }] } }
+            : null;
+      frames = call
+        ? [
+          { id: response_id, model: "offline-model", choices: [{ index: 0, delta: { role: "assistant", tool_calls: [{ index: 0, id: call.id, type: "function", function: { name: call.name, arguments: JSON.stringify(call.args) } }] }, finish_reason: null }] },
+          { id: response_id, model: "offline-model", choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] },
+        ]
+        : textFrames(response_id, "计划已安排");
+    } else if (im_test && !has_tool_result) {
+      await new Promise(resolve => setTimeout(resolve, 600));
+      const call = { index:0, id:"publish_" + response_id, type:"function", function:{name:"publish_message", arguments:JSON.stringify({parts:[{type:"text",text:"已核对 **报价表**。"}]})} };
+      frames = [
+        {id:response_id, model:"offline-model", choices:[{index:0, delta:{role:"assistant", tool_calls:[call]}, finish_reason:null}]},
+        {id:response_id, model:"offline-model", choices:[{index:0, delta:{}, finish_reason:"tool_calls"}]},
+      ];
+    } else if (im_test) {
+      frames = textFrames(response_id, "内部执行完成");
+    } else if (schedule_summary) {
       const source = JSON.stringify(body.messages?.findLast((message) => message.role === "user"));
       frames = textFrames(response_id, source.includes("Agent 归档汇报") && !body.tools?.length
         ? "助理已整理定时任务结果，两份文件可以直接下载。"
@@ -310,8 +369,11 @@ async function uploadAttachment(discovery: Discovery, session_id: string): Promi
   }
 }
 
-type ProviderMessage = Readonly<{ role?: string; content?: unknown }>;
-type ProviderRequest = Readonly<{ messages?: readonly ProviderMessage[]; tools?: readonly unknown[] }>;
+type ProviderMessage = Readonly<{ role?: string; tool_call_id?: string; content?: unknown }>;
+type ProviderRequest = Readonly<{
+  messages?: readonly ProviderMessage[];
+  tools?: readonly { function?: { name?: string } }[];
+}>;
 
 function latestMarker(body: string): string {
   const markers = ["FIRST_CASE", "BLOCK_FOR_QUEUE", "QUEUED_CASE", "TOOL_CASE", "DELEGATE_CASE", "MCP_CASE", "PRIVATE_CASE", "C05_STREAM", "F02_STREAM", "GOAL_QUEUE_START", "GOAL_QUEUE_GUIDANCE", 'F03_CARD', 'F03_MCP_CARD', 'F03_APPS_CARD', "F01_BACKGROUND_JOBS", "F01_CONTEXT_PAGED", "F01_CONTEXT_CHILD", "F02_CHAT_SCHEDULE", "F02_AGENT_JOB"];

@@ -72,7 +72,7 @@ fn valid_plugin_name(name: &str) -> bool {
         })
 }
 
-fn valid_references(references: &[AgentCapabilityReference], mcp: bool) -> bool {
+pub(super) fn valid_references(references: &[AgentCapabilityReference], mcp: bool) -> bool {
     if references.len() > 256 {
         return false;
     }

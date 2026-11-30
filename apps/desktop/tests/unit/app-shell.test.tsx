@@ -121,7 +121,8 @@ describe("AppShell session header", () => {
     expect(rename).toHaveBeenCalledWith("session-1", "Renamed session");
   });
 
-  it("uses only the switch label to identify a proxied session", () => {
+  // v0.34.0 F03：旧主控删除后，协作会话顶栏不再提供「主控代理」开关。
+  it("no longer offers a controller proxy switch for collaboration sessions", () => {
     const store = new RootStore();
     const snapshot = applicationSnapshot();
     snapshot.session_groups[0].sessions[0] = {
@@ -139,8 +140,8 @@ describe("AppShell session header", () => {
     store.navigation.selectSession("session-1");
     renderShell(store);
 
-    expect(screen.getAllByText("主控代理")).toHaveLength(1);
-    expect(screen.getByRole("switch", { name: "主控代理" })).toBeChecked();
+    expect(screen.queryByText("主控代理")).not.toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: "主控代理" })).not.toBeInTheDocument();
   });
 
   it("does not duplicate output hosting state in the session header", () => {

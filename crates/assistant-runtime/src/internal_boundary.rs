@@ -39,7 +39,12 @@ pub(crate) enum InternalBoundarySource {
     DelegationDirectories,
     ControllerDelivery,
     ProxyReport,
+    WorkSessionQuestion,
+    AssistantMessage,
+    AssistantPeerDeleted,
+    HostRestart,
     SpeechDeliveryReminder,
+    AssistantChatPublicationReminder,
 }
 
 impl InternalBoundarySource {
@@ -66,7 +71,12 @@ impl InternalBoundarySource {
             Self::DelegationVariant => "delegation_variant",
             Self::DelegationDirectories => "delegation_directories",
             Self::ControllerDelivery => "controller_delivery",
+            Self::AssistantPeerDeleted => "assistant_peer_deleted",
+            Self::AssistantMessage => "assistant_message",
+            Self::WorkSessionQuestion => "work_session_question",
+            Self::HostRestart => "assistant_host_restart",
             Self::ProxyReport => "proxy_report",
+            Self::AssistantChatPublicationReminder => "assistant_chat_publication_reminder",
             Self::SpeechDeliveryReminder => "speech_delivery_reminder",
         }
     }

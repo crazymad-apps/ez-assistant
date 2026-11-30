@@ -113,6 +113,7 @@ fn file_input_source_projects_device_and_proxy_labels_without_runtime_input_reco
     input.origin = crate::InputOrigin::Runtime;
     input.channel_source = None;
     input.cross_session = Some(crate::CrossSessionInputEnvelope {
+        chain_id: None,
         binding: crate::CrossSessionInputBinding::ProxyReport {
             source_session_id: SessionId::new("actual-source").unwrap(),
             source_run_id: RunId::new("actual-run").unwrap(),

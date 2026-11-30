@@ -1,3 +1,4 @@
+import { Checkbox } from "../../../components/Checkbox";
 import { serverHistorySupport } from "@ez-assistant/protocol";
 import { observer } from "mobx-react-lite";
 import { useEffect, useId, useRef, useState } from "react";
@@ -330,14 +331,13 @@ export const ProviderConnectionForm = observer(function ProviderConnectionForm(p
       )}
       <div className={styles.history_policy}>
         <label className={styles.switch}>
-          <input
+          <Checkbox
             aria-label="使用服务端历史续接"
-            type="checkbox"
+            variant="switch"
             checked={connection.server_history_enabled}
             disabled={busy || history_support !== "supported"}
             onChange={(event) => change({ server_history_enabled: event.target.checked })}
           />
-          <span />
           <b>使用服务端历史续接</b>
         </label>
         <p>

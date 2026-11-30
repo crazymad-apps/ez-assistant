@@ -88,6 +88,9 @@ pub(crate) struct LocalRuntimeStore {
 }
 
 impl LocalRuntimeStore {
+    pub(crate) async fn enqueue_blob_collection(&self) -> Result<(), StoreError> {
+        self.enqueue(Command::CollectUnusedBlobs).await
+    }
     #[cfg(test)]
     pub(crate) async fn open(runtime_home: &Path, capacity: usize) -> Result<Self, StoreError> {
         Self::open_with_progress(
@@ -243,6 +246,33 @@ impl RuntimeStore for LocalRuntimeStore {
         })
     }
 
+    fn retire_legacy_controller(&self, id: assistant_protocol::SessionId) -> StoreFuture<'_, bool> {
+        Box::pin(async move {
+            self.request(|reply| Command::RetireLegacyController { id, reply })
+                .await
+        })
+    }
+
+    fn drop_schedule_report_target(
+        &self,
+        id: assistant_protocol::ScheduleExecutionId,
+    ) -> StoreFuture<'_, ()> {
+        Box::pin(async move {
+            self.request(|reply| Command::DropScheduleReportTarget { id, reply })
+                .await
+        })
+    }
+
+    fn invalidate_schedule_targets(
+        &self,
+        target: assistant_protocol::ScheduleReportTarget,
+    ) -> StoreFuture<'_, u32> {
+        Box::pin(async move {
+            self.request(|reply| Command::InvalidateScheduleTargets { target, reply })
+                .await
+        })
+    }
+
     fn archive_schedule_result(
         &self,
         id: assistant_protocol::ScheduleExecutionId,
@@ -353,11 +383,13 @@ impl RuntimeStore for LocalRuntimeStore {
         &self,
         offset: u32,
         limit: u32,
+        owner: Option<assistant_protocol::ScheduleOwner>,
     ) -> StoreFuture<'_, assistant_runtime::StoredSchedulePage> {
         Box::pin(async move {
             self.request(|reply| Command::ListSchedules {
                 offset,
                 limit,
+                owner,
                 reply,
             })
             .await
@@ -474,6 +506,169 @@ impl RuntimeStore for LocalRuntimeStore {
     ) -> StoreFuture<'_, ()> {
         Box::pin(async move {
             self.request(|reply| Command::MutateFeedback { mutation, reply })
+                .await
+        })
+    }
+
+    fn browse_chat(
+        &self,
+        assistant_id: assistant_protocol::AssistantId,
+        browse: assistant_runtime::ChatBrowse,
+    ) -> StoreFuture<'_, assistant_runtime::ChatBrowseResult> {
+        Box::pin(async move {
+            self.request(|reply| Command::BrowseChat {
+                assistant_id,
+                browse,
+                reply,
+            })
+            .await
+        })
+    }
+
+    fn chat_messages(
+        &self,
+        assistant_id: assistant_protocol::AssistantId,
+        read: assistant_runtime::ChatRead,
+    ) -> StoreFuture<'_, Vec<assistant_protocol::AssistantChatMessage>> {
+        Box::pin(async move {
+            self.request(|reply| Command::ChatMessages {
+                assistant_id,
+                read,
+                reply,
+            })
+            .await
+        })
+    }
+    fn append_chat_message(
+        &self,
+        message: assistant_runtime::NewChatMessage,
+    ) -> StoreFuture<'_, assistant_protocol::AssistantChatMessage> {
+        Box::pin(async move {
+            self.request(|reply| Command::AppendChatMessage { message, reply })
+                .await
+        })
+    }
+    fn record_chat_handoff(&self, handoff: assistant_runtime::ChatHandoff) -> StoreFuture<'_, ()> {
+        Box::pin(async move {
+            self.request(|reply| Command::RecordChatHandoff { handoff, reply })
+                .await
+        })
+    }
+    fn save_chat_file(
+        &self,
+        request: assistant_runtime::NewChatFile,
+    ) -> StoreFuture<'_, assistant_protocol::AssistantChatFile> {
+        Box::pin(async move {
+            self.request(|reply| Command::SaveChatFile { request, reply })
+                .await
+        })
+    }
+    fn get_chat_file(
+        &self,
+        assistant_id: assistant_protocol::AssistantId,
+        file_id: assistant_protocol::AssistantFileId,
+    ) -> StoreFuture<'_, Option<assistant_runtime::StoredChatFile>> {
+        Box::pin(async move {
+            self.request(|reply| Command::GetChatFile {
+                assistant_id,
+                file_id,
+                reply,
+            })
+            .await
+        })
+    }
+    fn import_session_files(
+        &self,
+        request: assistant_runtime::ImportSessionFiles,
+    ) -> StoreFuture<'_, Vec<assistant_runtime::StoredAttachment>> {
+        Box::pin(async move {
+            self.request(|reply| Command::ImportSessionFiles { request, reply })
+                .await
+        })
+    }
+    fn link_chat_file(
+        &self,
+        link: assistant_runtime::ChatFileLink,
+    ) -> StoreFuture<'_, assistant_runtime::StoredAttachment> {
+        Box::pin(async move {
+            self.request(|reply| Command::LinkChatFile { link, reply })
+                .await
+        })
+    }
+    fn assistant_deletion_scope(
+        &self,
+        id: assistant_protocol::AssistantId,
+    ) -> StoreFuture<'_, Option<assistant_runtime::AssistantDeletionScope>> {
+        Box::pin(async move {
+            self.request(|reply| Command::AssistantDeletionScope { id, reply })
+                .await
+        })
+    }
+    fn mark_assistant_deleting(
+        &self,
+        id: assistant_protocol::AssistantId,
+        now: i64,
+    ) -> StoreFuture<'_, ()> {
+        Box::pin(async move {
+            self.request(|reply| Command::MarkAssistantDeleting { id, now, reply })
+                .await
+        })
+    }
+    fn finish_assistant_deletion(
+        &self,
+        id: assistant_protocol::AssistantId,
+    ) -> StoreFuture<'_, Vec<AcceptedInput>> {
+        Box::pin(async move {
+            self.request(|reply| Command::FinishAssistantDeletion { id, reply })
+                .await
+        })
+    }
+    fn set_assistant_avatar(
+        &self,
+        id: assistant_protocol::AssistantId,
+        upload: assistant_runtime::StagedBlobUpload,
+        now: i64,
+    ) -> StoreFuture<'_, ()> {
+        Box::pin(async move {
+            self.request(|reply| Command::SetAssistantAvatar {
+                id,
+                upload,
+                now,
+                reply,
+            })
+            .await
+        })
+    }
+    fn assistant_avatar(
+        &self,
+        id: assistant_protocol::AssistantId,
+    ) -> StoreFuture<'_, Option<assistant_runtime::StoredAssistantAvatar>> {
+        Box::pin(async move {
+            self.request(|reply| Command::AssistantAvatar { id, reply })
+                .await
+        })
+    }
+    fn expire_chat_files(&self, cutoff: i64) -> StoreFuture<'_, ()> {
+        Box::pin(async move {
+            self.request(|reply| Command::ExpireChatFiles { cutoff, reply })
+                .await
+        })
+    }
+    fn assistants(
+        &self,
+        lookup: assistant_runtime::AssistantLookup,
+    ) -> StoreFuture<'_, Vec<assistant_runtime::StoredAssistant>> {
+        Box::pin(async move {
+            self.request(|reply| Command::Assistants { lookup, reply })
+                .await
+        })
+    }
+    fn update_assistant(
+        &self,
+        snapshot: assistant_protocol::AssistantSnapshot,
+    ) -> StoreFuture<'_, ()> {
+        Box::pin(async move {
+            self.request(|reply| Command::UpdateAssistant { snapshot, reply })
                 .await
         })
     }
@@ -1243,6 +1438,21 @@ impl RuntimeStore for LocalRuntimeStore {
             self.request(|reply| Command::FindRequestAcceptance {
                 session_id,
                 key,
+                reply,
+            })
+            .await
+        })
+    }
+
+    fn accept_assistant_message(
+        &self,
+        send: assistant_runtime::PeerSend,
+        input: Option<NewStoredInput>,
+    ) -> StoreFuture<'_, assistant_runtime::PeerAdmission> {
+        Box::pin(async move {
+            self.request(|reply| Command::AcceptAssistantMessage {
+                send: Box::new(send),
+                input: input.map(Box::new),
                 reply,
             })
             .await

@@ -94,9 +94,12 @@ impl IntoResponse for HttpError {
 pub(super) fn runtime_status(code: RuntimeErrorCode) -> StatusCode {
     match code {
         RuntimeErrorCode::InvalidRequest
+        | RuntimeErrorCode::AssistantAvatarInvalid
+        | RuntimeErrorCode::AssistantChatReferenceInvalid
         | RuntimeErrorCode::SkillNameInvalid
         | RuntimeErrorCode::McpConfigInvalid => StatusCode::BAD_REQUEST,
         RuntimeErrorCode::ScheduleExecutionNotFound
+        | RuntimeErrorCode::AssistantNotFound
         | RuntimeErrorCode::ScheduleNotFound
         | RuntimeErrorCode::SessionNotFound
         | RuntimeErrorCode::RunNotFound
@@ -110,7 +113,8 @@ pub(super) fn runtime_status(code: RuntimeErrorCode) -> StatusCode {
         RuntimeErrorCode::PluginOperationNotFound => StatusCode::NOT_FOUND,
         RuntimeErrorCode::GoalNotFound => StatusCode::NOT_FOUND,
         RuntimeErrorCode::ApprovalNotFound => StatusCode::NOT_FOUND,
-        RuntimeErrorCode::ScheduleBusy
+        RuntimeErrorCode::AssistantDeleting
+        | RuntimeErrorCode::ScheduleBusy
         | RuntimeErrorCode::SessionBusy
         | RuntimeErrorCode::SessionArchived
         | RuntimeErrorCode::UserMessageNotEditable

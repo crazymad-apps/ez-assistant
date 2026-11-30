@@ -27,6 +27,12 @@ struct WatchedScope {
     durable_sequence: u64,
 }
 
+enum EventAudience {
+    Product,
+    RuntimeOnly,
+    Suppressed,
+}
+
 struct ObservationState {
     sequence: u64,
     application: u64,
@@ -148,8 +154,12 @@ impl ObservationCoordinator {
         state: &mut ObservationState,
         event: RuntimeEvent,
     ) -> Result<usize, ()> {
-        if !state.observe(&event) {
-            return Ok(0);
+        match state.observe(&event) {
+            EventAudience::Suppressed => return Ok(0),
+            EventAudience::RuntimeOnly => {
+                return self.inner.legacy_sender.send(event).map_err(|_| ());
+            }
+            EventAudience::Product => {}
         }
         let legacy_event = event.clone();
         let envelope = RuntimeEventEnvelope {
@@ -324,7 +334,7 @@ impl ObservationState {
         }
     }
 
-    fn observe(&mut self, event: &RuntimeEvent) -> bool {
+    fn observe(&mut self, event: &RuntimeEvent) -> EventAudience {
         use RuntimeEvent::*;
         let sequence = self.sequence.saturating_add(1);
         let (session_id, application) = match event {
@@ -338,6 +348,10 @@ impl ObservationState {
                 self.mcp = sequence;
                 (None, true)
             }
+            AssistantChatChanged { .. }
+            | AssistantTyping { .. }
+            | AssistantDeleted { .. }
+            | AssistantChanged { .. } => (None, false),
             SidebarOrderChanged => (None, true),
             WorkspaceChanged { workspace_id } => {
                 if let Some(scope) = self.workspaces.get_mut(workspace_id) {
@@ -409,7 +423,10 @@ impl ObservationState {
             | CustomAgentCatalogChanged => (None, false),
         };
         if session_id.is_some_and(crate::runtime::schedule::is_scheduled_session) {
-            return false;
+            return EventAudience::Suppressed;
+        }
+        if session_id.is_some_and(crate::runtime::is_work_session) {
+            return EventAudience::RuntimeOnly;
         }
         self.sequence = sequence;
         if application {
@@ -426,7 +443,7 @@ impl ObservationState {
                 scope.durable_sequence = sequence;
             }
         }
-        true
+        EventAudience::Product
     }
 }
 
@@ -534,6 +551,27 @@ mod tests {
             read.capture(|| Ok(())).unwrap().is_none(),
             "reliable commits still invalidate the view"
         );
+    }
+
+    #[test]
+    fn work_session_events_only_reach_runtime_subscribers() {
+        let events = ObservationCoordinator::new(8);
+        let mut product = events.subscribe();
+        let mut internal = events.subscribe_legacy();
+        let session_id = SessionId::new("work_cd_receipt").unwrap();
+        events
+            .send(RuntimeEvent::SessionChanged {
+                session_id: session_id.clone(),
+            })
+            .unwrap();
+        assert!(
+            matches!(internal.try_recv(), Ok(RuntimeEvent::SessionChanged{session_id:id}) if id==session_id)
+        );
+        assert!(matches!(
+            product.try_recv(),
+            Err(broadcast::error::TryRecvError::Empty)
+        ));
+        assert_eq!(events.sequence(), 0);
     }
 
     #[test]

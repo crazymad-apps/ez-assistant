@@ -9,8 +9,14 @@
 
 mod agent_shell;
 mod append_effect;
+mod assistant;
+mod assistant_chat;
+mod assistant_collaboration;
 mod attachment;
+mod attachment_import;
 mod attachment_io;
+mod blob_gc;
+
 mod card;
 mod child_task;
 mod context_replacement;
@@ -23,6 +29,7 @@ mod goal;
 mod history;
 mod history_titles;
 mod input_state;
+mod legacy_controller;
 mod materialization;
 mod memory;
 mod mode;
@@ -88,6 +95,8 @@ pub(crate) struct DatabaseStartupProgress {
     pub(crate) database_version: Option<String>,
     pub(crate) min_compatible_host_version: Option<String>,
 }
+
+pub(crate) use attachment_io::attachment_blob_path;
 
 type StorageResult<T> = Result<T, StoreError>;
 

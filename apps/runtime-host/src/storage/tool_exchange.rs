@@ -435,6 +435,28 @@ impl StorageEngine {
                         call,
                     );
                 }
+                if !self.allow_legacy_history
+                    && call.name.as_str() == "publish_message"
+                    && pending.started_calls.contains(call.id.as_str())
+                    && let PendingTarget::Run { session_id, run_id } = &pending.target
+                    && let Some(id) = self.recovered_publication(
+                        &pending.receipt,
+                        index,
+                        session_id,
+                        run_id,
+                        call,
+                    )?
+                {
+                    return Ok(ToolMessage {
+                        id: tool_message_id(pending.receipt.as_str(), index)?,
+                        result: ToolResult {
+                            call_id: call.id.clone(),
+                            status: ToolResultStatus::Success,
+                            content: ToolResultContent::json(serde_json::Value::String(id)),
+                            metadata: None,
+                        },
+                    });
+                }
                 recovered_unknown_result(
                     pending.receipt.as_str(),
                     index,
@@ -443,6 +465,51 @@ impl StorageEngine {
                 )
             })
             .collect()
+    }
+
+    fn recovered_publication(
+        &self,
+        exchange: &ExchangeReceipt,
+        index: usize,
+        session: &SessionId,
+        run: &RunId,
+        call: &agent_types::ToolCall,
+    ) -> StorageResult<Option<String>> {
+        let key = assistant_runtime::ChatReceipt::publish_key(exchange, index);
+        let lookup_error = |e| internal_error("published receipt unavailable", e);
+        let current = self.connection.query_row(
+            "SELECT m.message_id FROM assistant_chat_messages m JOIN sessions s USING(assistant_id)
+             WHERE s.session_id=?1 AND s.role='controller' AND m.source_tool_call_id=?2",
+            params![session.as_str(), key], |row| row.get(0),
+        ).optional().map_err(lookup_error)?;
+        if current.is_some() {
+            return Ok(current);
+        }
+
+        // 旧测试包曾用裸 Call ID 或 Run ID/Call ID。只在恢复已 started 的 pending 时读旧键。
+        // 同一主控串行发布：消息晚于本批 begin 且不早于 started 才能归给本批。
+        // 三者同毫秒时，首步可用更早的 Run 起点界定；无法证明或两个旧键均匹配则保持 unknown。
+        let file_count = i64::try_from(call.arguments["files"].as_array().map_or(0, Vec::len))
+            .map_err(|_| invalid_data("published attachment count is out of range"))?;
+        self.connection.query_row(
+            "SELECT MIN(m.message_id) FROM pending_tool_exchanges p
+             JOIN pending_tool_starts t USING(receipt_id)
+             JOIN sessions s ON s.session_id=p.session_id AND s.role='controller'
+             JOIN runs r ON r.run_id=p.run_id
+             JOIN assistant_chat_messages m ON m.assistant_id=s.assistant_id AND m.sender='assistant'
+             WHERE p.receipt_id=?1 AND p.session_id=?2 AND p.run_id=?3 AND t.call_id=?4
+               AND m.source_tool_call_id IN (?4, ?3 || '/' || ?4)
+               AND m.created_at_ms >= t.started_at_ms
+               AND (m.created_at_ms > p.created_at_ms
+                    OR (p.step=1 AND m.created_at_ms > r.started_at_ms))
+               AND m.body_text=?5 AND m.reply_to_message_id IS ?6
+               AND (SELECT COUNT(*) FROM assistant_chat_files f WHERE f.message_id=m.message_id)=?7
+             HAVING COUNT(*)=1",
+            params![exchange.as_str(), session.as_str(), run.as_str(), call.id.as_str(),
+                call.arguments["text"].as_str().unwrap_or_default(), call.arguments["reply_to_message_id"].as_str(),
+                file_count],
+            |row| row.get(0),
+        ).optional().map_err(lookup_error)
     }
 
     fn recovered_delegate_result(

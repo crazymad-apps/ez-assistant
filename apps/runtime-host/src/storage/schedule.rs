@@ -1,6 +1,6 @@
 //! 用户 SQLite 中的计划定义。所有操作由既有 Store worker 串行执行。
 
-use assistant_protocol::{ContextPage, ScheduleId, ScheduleSettings};
+use assistant_protocol::{AssistantId, ContextPage, ScheduleId, ScheduleOwner, ScheduleSettings};
 use assistant_runtime::{StoredSchedule, StoredSchedulePage};
 use rusqlite::{OptionalExtension, params};
 
@@ -24,40 +24,54 @@ impl StorageEngine {
         &self,
         offset: u32,
         limit: u32,
+        owner: Option<ScheduleOwner>,
     ) -> StorageResult<StoredSchedulePage> {
+        // owner 过滤：?3 为 0 表示全部归属；1 表示主人的计划；2 表示 ?4 指定的助理。
+        let (scope, assistant) = match &owner {
+            None => (0, None),
+            Some(ScheduleOwner::User) => (1, None),
+            Some(ScheduleOwner::Assistant { assistant_id }) => (2, Some(assistant_id.as_str())),
+        };
+        const OWNER_FILTER: &str = "(?1=0 OR (?1=1 AND s.owner_assistant_id IS NULL)
+            OR (?1=2 AND s.owner_assistant_id=?2))";
         // 唯一连接上的同一个 worker 命令内读取总数与当前页，其他 Store 操作不会穿插。
         let total = self
             .connection
-            .query_row("SELECT COUNT(*) FROM schedules", [], |row| {
-                row.get::<_, i64>(0)
-            })
+            .query_row(
+                &format!("SELECT COUNT(*) FROM schedules s WHERE {OWNER_FILTER}"),
+                params![scope, assistant],
+                |row| row.get::<_, i64>(0),
+            )
             .map_err(|source| internal_error("schedule count could not be read", source))?;
         let sql = format!(
-            "SELECT schedule_id, settings_json, next_due_at_ms, deleting, {ONCE_TRIGGERED}
-                  FROM schedules s ORDER BY schedule_id LIMIT ?1 OFFSET ?2"
+            "SELECT schedule_id, settings_json, next_due_at_ms, deleting, {ONCE_TRIGGERED},
+                    owner_assistant_id
+                  FROM schedules s WHERE {OWNER_FILTER}
+                  ORDER BY schedule_id LIMIT ?3 OFFSET ?4"
         );
         let mut statement = self
             .connection
             .prepare(&sql)
             .map_err(|source| internal_error("schedules could not be listed", source))?;
         let rows = statement
-            .query_map(params![limit, offset], |row| {
+            .query_map(params![scope, assistant, limit, offset], |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
                     row.get(2)?,
                     row.get(3)?,
                     row.get(4)?,
+                    row.get::<_, Option<String>>(5)?,
                 ))
             })
             .map_err(|source| internal_error("schedules could not be listed", source))?;
         let schedules = rows
             .map(|row| {
-                let (raw_id, settings, next_due_at_ms, deleting, once_triggered) =
+                let (raw_id, settings, next_due_at_ms, deleting, once_triggered, owner) =
                     row.map_err(|source| invalid_data_with_source("invalid schedule row", source))?;
                 let id = ScheduleId::new(raw_id)
                     .map_err(|source| invalid_data_with_source("invalid schedule id", source))?;
-                let mut schedule = decode(id, &settings, next_due_at_ms, deleting)?;
+                let mut schedule = decode(id, &settings, next_due_at_ms, deleting, owner)?;
                 schedule.once_triggered = once_triggered;
                 Ok(schedule)
             })
@@ -74,7 +88,7 @@ impl StorageEngine {
 
     pub(super) fn get_schedule(&self, id: ScheduleId) -> StorageResult<Option<StoredSchedule>> {
         let sql = format!(
-            "SELECT settings_json, next_due_at_ms, deleting, {ONCE_TRIGGERED}
+            "SELECT settings_json, next_due_at_ms, deleting, {ONCE_TRIGGERED}, owner_assistant_id
                   FROM schedules s WHERE schedule_id=?1"
         );
         self.connection
@@ -84,15 +98,18 @@ impl StorageEngine {
                     row.get(1)?,
                     row.get(2)?,
                     row.get(3)?,
+                    row.get::<_, Option<String>>(4)?,
                 ))
             })
             .optional()
             .map_err(|source| internal_error("schedule could not be read", source))?
-            .map(|(settings, next_due_at_ms, deleting, once_triggered)| {
-                let mut schedule = decode(id, &settings, next_due_at_ms, deleting)?;
-                schedule.once_triggered = once_triggered;
-                Ok(schedule)
-            })
+            .map(
+                |(settings, next_due_at_ms, deleting, once_triggered, owner)| {
+                    let mut schedule = decode(id, &settings, next_due_at_ms, deleting, owner)?;
+                    schedule.once_triggered = once_triggered;
+                    Ok(schedule)
+                },
+            )
             .transpose()
     }
 
@@ -101,9 +118,17 @@ impl StorageEngine {
         let changed = self
             .connection
             .execute(
-                "INSERT INTO schedules(schedule_id, settings_json, next_due_at_ms) VALUES(?1, ?2, ?3)
-             ON CONFLICT(schedule_id) DO NOTHING",
-                params![schedule.schedule_id.as_str(), settings, schedule.next_due_at_ms],
+                "INSERT INTO schedules(schedule_id, settings_json, next_due_at_ms, owner_assistant_id)
+             VALUES(?1, ?2, ?3, ?4) ON CONFLICT(schedule_id) DO NOTHING",
+                params![
+                    schedule.schedule_id.as_str(),
+                    settings,
+                    schedule.next_due_at_ms,
+                    match &schedule.owner {
+                        ScheduleOwner::User => None,
+                        ScheduleOwner::Assistant { assistant_id } => Some(assistant_id.as_str()),
+                    }
+                ],
             )
             .map_err(|source| database_write_error("schedule could not be created", source))?;
         Ok(changed == 1)
@@ -151,11 +176,20 @@ fn decode(
     settings: &str,
     next_due_at_ms: Option<i64>,
     deleting: bool,
+    owner: Option<String>,
 ) -> StorageResult<StoredSchedule> {
     let settings = serde_json::from_str(settings)
         .map_err(|source| invalid_data_with_source("invalid stored schedule settings", source))?;
+    let owner = match owner {
+        None => ScheduleOwner::User,
+        Some(raw) => ScheduleOwner::Assistant {
+            assistant_id: AssistantId::new(raw)
+                .map_err(|source| invalid_data_with_source("invalid schedule owner", source))?,
+        },
+    };
     Ok(StoredSchedule {
         schedule_id,
+        owner,
         deleting,
         once_triggered: false,
         settings,

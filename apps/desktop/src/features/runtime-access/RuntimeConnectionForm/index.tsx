@@ -1,3 +1,4 @@
+import { Checkbox } from "../../../components/Checkbox";
 import { useRef, useState, useEffect } from "react";
 import { observer } from "mobx-react-lite";
 import { Button } from "../../../components/Button";
@@ -97,7 +98,7 @@ export const RuntimeConnectionForm = observer(function RuntimeConnectionForm({ c
         {connection.mode === "enterprise" && <><label htmlFor="runtime-username">企业账号</label><input id="runtime-username" autoComplete="username" placeholder="输入企业账号" value={username} onChange={(event) => setUsername(event.target.value)} required /></>}
         <label htmlFor="runtime-password">{connection.mode === "enterprise" ? "账号密码" : "访问密码"}</label>
         <input placeholder="请输入" id="runtime-password" type="password" autoComplete="off" value={password} onChange={(event) => { read_owner.current += 1; setPassword(event.target.value); }} required />
-        {keychain && connection.mode !== "enterprise" && connection.target === "remote" && <label className={styles.remember}><input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)} />记住密码</label>}
+        {keychain && connection.mode !== "enterprise" && connection.target === "remote" && <label className={styles.remember}><Checkbox checked={remember} onChange={(event) => setRemember(event.target.checked)} />记住密码</label>}
       </div>}
     </div>
     {update_required && <div className={styles.update} role="status">

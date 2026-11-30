@@ -2,6 +2,7 @@
 members = [
     "apps/desktop/src-tauri",
     "apps/runtime-host",
+    "bindings/c",
     "crates/agent-context",
     "crates/agent-core",
     "crates/agent-memory",
@@ -32,10 +33,10 @@ tauri-plugin-updater = { path = "vendor/tauri-plugin-updater", version = "=2.12.
 [workspace.package]
 edition = "2024"
 license = "MIT"
-version = "0.33.2"
+version = "0.34.0"
 
 [workspace.metadata.ez-assistant]
-min_compatible_version = "0.33.2"
+min_compatible_version = "0.34.0"
 
 [workspace.dependencies]
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }

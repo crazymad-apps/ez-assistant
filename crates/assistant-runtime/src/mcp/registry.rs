@@ -63,6 +63,8 @@ pub(crate) struct McpCatalogServer {
 
 #[derive(Clone, Debug, serde::Serialize)]
 pub(crate) struct ResolvedMcpInvocation {
+    #[serde(skip)]
+    pub(crate) plugin_name: Option<String>,
     pub(crate) server_key: McpServerKey,
     pub(crate) server_display_name: String,
     pub(crate) tool_name: String,
@@ -133,6 +135,7 @@ impl ResolvedMcpInvocation {
     #[cfg(test)]
     pub(crate) fn unavailable_for_test(server_key: McpServerKey, tool_name: String) -> Self {
         Self {
+            plugin_name: None,
             server_display_name: server_key.as_str().to_owned(),
             server_key,
             tool_name,
@@ -885,6 +888,7 @@ impl McpRegistry {
             return Err(catalog_changed());
         }
         Ok(ResolvedMcpInvocation {
+            plugin_name: state.plugin_name.clone(),
             server_key: state.server_key.clone(),
             server_display_name: state.display_name.clone(),
             tool_name: tool_name.to_owned(),

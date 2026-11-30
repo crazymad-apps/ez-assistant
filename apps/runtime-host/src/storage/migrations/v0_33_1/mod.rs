@@ -247,8 +247,42 @@ fn transfer_keys(
             ))
         })?
         .collect::<rusqlite::Result<HashMap<_, _>>>()?;
+    let mut compacted_inputs = std::collections::HashSet::new();
+    if history
+        .inputs
+        .iter()
+        .any(|input| !messages.messages.contains_key(&input.user_message_id))
+    {
+        use crate::storage::history::legacy_compaction::{CompactionReceipt, ReceiptGeneration};
+        if let Some(receipt) = CompactionReceipt::read(
+            connection,
+            session,
+            messages,
+            ReceiptGeneration::BeforeHistoryUpgrade,
+        )? {
+            for run in &history.runs {
+                if !run.inherited
+                    && run.status.is_some_and(|status| status.is_terminal())
+                    && receipt.covers(run.finished_at_ms)
+                    && let (Some(input), Some(user)) = (&run.input_id, &run.user_message_id)
+                    && !messages.messages.contains_key(user)
+                {
+                    compacted_inputs.insert((input, user));
+                }
+            }
+            if compacted_inputs.len() as u64 > receipt.removed {
+                return Err(MigrationError::HistorySource(
+                    "missing Input messages exceed the compact receipt",
+                ));
+            }
+        }
+    }
     for input in &mut history.inputs {
-        if !messages.is_user(&input.user_message_id) || input.idempotency_key.is_some() {
+        let compacted = !input.inherited
+            && compacted_inputs.contains(&(&input.input_id, &input.user_message_id));
+        if (!messages.is_user(&input.user_message_id) && !compacted)
+            || input.idempotency_key.is_some()
+        {
             return Err(MigrationError::HistorySource(
                 "invalid local Input message or request key",
             ));

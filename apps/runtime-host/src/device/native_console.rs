@@ -190,7 +190,14 @@ impl NativeConsoleStore {
         let mut allowed = false;
         let canonical_cap = canonical_capability(capability);
         for rule in doc.acls.values() {
-            if !rule_matches(rule, agent_id, hardware, device_id, capability, canonical_cap) {
+            if !rule_matches(
+                rule,
+                agent_id,
+                hardware,
+                device_id,
+                capability,
+                canonical_cap,
+            ) {
                 continue;
             }
             if !rule.allow {
@@ -353,7 +360,14 @@ impl NativeConsoleStore {
     pub(super) async fn delete_speaker(
         &self,
         speaker_id: &str,
-    ) -> Result<(bool, Option<VoiceprintSyncRequest>, Option<WakeConfigSyncRequest>), String> {
+    ) -> Result<
+        (
+            bool,
+            Option<VoiceprintSyncRequest>,
+            Option<WakeConfigSyncRequest>,
+        ),
+        String,
+    > {
         let mut doc = self.doc.lock().await;
         let removed = doc.speakers.remove(speaker_id).is_some();
         if !removed {
@@ -596,7 +610,10 @@ pub(crate) async fn handle_native_console_request(
         .trim_start_matches('/');
 
     let Some(hardware) = shared.native_hardware(device_id).await else {
-        return json_error(StatusCode::NOT_FOUND, "直连终端当前离线或不支持原生控制台。");
+        return json_error(
+            StatusCode::NOT_FOUND,
+            "直连终端当前离线或不支持原生控制台。",
+        );
     };
 
     if subpath == "devices" && method == Method::GET {
@@ -623,7 +640,9 @@ pub(crate) async fn handle_native_console_request(
         return match method {
             Method::PUT | Method::POST => handle_upsert_acl(shared, rule_id, body).await,
             Method::DELETE => match shared.native_console.delete_acl(&rule_id).await {
-                Ok(deleted) => (StatusCode::OK, Json(json!({ "deleted": deleted }))).into_response(),
+                Ok(deleted) => {
+                    (StatusCode::OK, Json(json!({ "deleted": deleted }))).into_response()
+                }
                 Err(msg) => json_error(StatusCode::INTERNAL_SERVER_ERROR, &msg),
             },
             _ => StatusCode::METHOD_NOT_ALLOWED.into_response(),
@@ -899,11 +918,7 @@ fn default_true() -> bool {
     true
 }
 
-async fn handle_upsert_acl(
-    shared: &Arc<GatewayShared>,
-    rule_id: String,
-    body: Bytes,
-) -> Response {
+async fn handle_upsert_acl(shared: &Arc<GatewayShared>, rule_id: String, body: Bytes) -> Response {
     let payload: UpsertAclPayload = match serde_json::from_slice(&body) {
         Ok(v) => v,
         Err(_) => return json_error(StatusCode::BAD_REQUEST, "ACL 规则 JSON 格式无效。"),
@@ -972,7 +987,11 @@ async fn handle_upsert_speaker(
     match shared.native_console.upsert_speaker_metadata(record).await {
         Ok((saved, sync)) => {
             shared.broadcast_voiceprint_sync(sync).await;
-            (StatusCode::OK, Json(json!({ "speaker": speaker_to_json(saved) }))).into_response()
+            (
+                StatusCode::OK,
+                Json(json!({ "speaker": speaker_to_json(saved) })),
+            )
+                .into_response()
         }
         Err(msg) => json_error(StatusCode::INTERNAL_SERVER_ERROR, &msg),
     }
@@ -1395,9 +1414,10 @@ async fn handle_voice_transcribe(speech: &SpeechServiceHandle, body: Bytes) -> R
             StatusCode::SERVICE_UNAVAILABLE,
             "尚未配置或启用语音识别（ASR），请先在「智能终端 → 语音服务」配置 ASR。",
         ),
-        Err(SpeechServiceError::Busy) => {
-            json_error(StatusCode::TOO_MANY_REQUESTS, "语音识别服务正忙，请稍后重试。")
-        }
+        Err(SpeechServiceError::Busy) => json_error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "语音识别服务正忙，请稍后重试。",
+        ),
         Err(err) => json_error(StatusCode::BAD_GATEWAY, &format!("ASR 转写失败：{err:?}")),
     }
 }
@@ -1795,15 +1815,18 @@ pub(super) fn decode_audio_base64_to_pcm16(
         return Err("音频体积为空或超过 4 MiB 上限。".to_owned());
     }
     let pcm_bytes = if raw.len() >= 12 && &raw[0..4] == b"RIFF" && &raw[8..12] == b"WAVE" {
-        wav_bytes_to_pcm16_16k_mono(&raw).map_err(|_| "WAV 音频格式不受支持（需 PCM16）。".to_owned())?
+        wav_bytes_to_pcm16_16k_mono(&raw)
+            .map_err(|_| "WAV 音频格式不受支持（需 PCM16）。".to_owned())?
     } else if raw.len().is_multiple_of(2) {
         raw
     } else {
         return Err("原始 PCM 字节长度必须为偶数。".to_owned());
     };
     let samples = pcm_bytes
-        .chunks_exact(2)
-        .map(|chunk| i16::from_le_bytes([chunk[0], chunk[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|chunk| i16::from_le_bytes(*chunk))
         .collect::<Vec<_>>();
     Ok((pcm_bytes, samples))
 }
@@ -1831,7 +1854,8 @@ pub(super) fn extract_fbank_embedding_192(pcm: &[i16]) -> Option<Vec<f32>> {
     for (i, bin_slot) in fft_bins.iter_mut().enumerate() {
         let mel = mel_min + (mel_max - mel_min) * (i as f32) / ((num_points - 1) as f32);
         let hz = mel_to_hz(mel);
-        let bin = (((FBANK_FFT_SIZE + 1) as f32) * hz / (FBANK_SAMPLE_RATE as f32)).floor() as usize;
+        let bin =
+            (((FBANK_FFT_SIZE + 1) as f32) * hz / (FBANK_SAMPLE_RATE as f32)).floor() as usize;
         *bin_slot = bin.min(FBANK_FFT_SIZE / 2);
     }
 
@@ -1915,12 +1939,12 @@ pub(super) fn extract_fbank_embedding_192(pcm: &[i16]) -> Option<Vec<f32>> {
 
     for f in 0..num_frames {
         let row = &fbank[f * bins..(f + 1) * bins];
-        for m in 0..bins {
-            mean[m] += row[m];
+        for (total, value) in mean.iter_mut().zip(row) {
+            *total += value;
         }
     }
-    for m in 0..bins {
-        mean[m] /= num_frames as f32;
+    for total in &mut mean {
+        *total /= num_frames as f32;
     }
 
     for f in 0..num_frames {
@@ -2095,7 +2119,10 @@ mod tests {
             vp_version: 0,
             multinet_ready: true,
             wake_config: None,
-            capabilities: vec!["device.display_show".to_owned(), "device.actuator_set".to_owned()],
+            capabilities: vec![
+                "device.display_show".to_owned(),
+                "device.actuator_set".to_owned(),
+            ],
         };
 
         // 默认种子允许 ez-assistant Owner 调用全部能力，拒绝 Guest。
@@ -2208,10 +2235,7 @@ mod tests {
         // Reconnect at matching version skips redundant NVS sync
         assert!(store.prepare_initial_sync(5).await.is_none());
         // Reconnect at stale device version pushes full sync at v5
-        let catchup = store
-            .prepare_initial_sync(4)
-            .await
-            .expect("catchup sync");
+        let catchup = store.prepare_initial_sync(4).await.expect("catchup sync");
         assert_eq!(catchup.vp_version, 5);
         assert_eq!(catchup.upserts.len(), 1);
     }

@@ -48,7 +48,7 @@ fn schedule_schema_upgrade_preserves_previous_tables_and_blocks_rollback() {
     assert!(!before.tables.contains_key("schedules"));
     drop(source);
 
-    let report = migrate(home.path(), DATABASE_SCHEMA_VERSION, &entries).unwrap();
+    let report = migrate(home.path(), "0.33.2", &entries[..boundary + 5]).unwrap();
     assert_eq!(
         report.applied,
         ["0.33.2", "0.33.2", "0.33.2", "0.33.2", "0.33.2"]
@@ -1463,6 +1463,12 @@ fn product_upgrade_removes_only_its_backup_after_verified_success() {
         "schedule_executions",
         "schedule_deliveries",
         "controller_permission_grants",
+        "assistants",
+        "assistant_chat_messages",
+        "assistant_chat_files",
+        "assistant_collab_chains",
+        "assistant_collab_messages",
+        "assistant_file_imports",
     ] {
         actual.tables.remove(table).unwrap();
         assert_eq!(
@@ -1699,8 +1705,7 @@ fn schedule_delivery_migration_preserves_prior_execution_and_restorable_backup()
     let before = backup::evidence(&source).unwrap();
     drop(source);
 
-    let m3 = &entries[..m2.len() + 1];
-    let upgraded = migrate(home.path(), "0.33.2", m3).unwrap();
+    let upgraded = migrate(home.path(), "0.33.2", &entries[..m2.len() + 1]).unwrap();
     assert_eq!(upgraded.applied, ["0.33.2"]);
     let backup_path = upgraded.backup.unwrap().join(DATABASE_FILE);
     let snapshot =

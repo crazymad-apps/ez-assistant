@@ -793,3 +793,39 @@ async fn history_global_generation_reload_is_durable_and_publishes_only_after_in
         );
     }
 }
+
+#[tokio::test]
+async fn reload_changes_collaboration_limits_for_next_send() {
+    use crate::config::CollaborationLimit;
+    let source = Arc::new(MutableConfigSource::new("schema_version=1".into()));
+    let runtime = AssistantRuntime::new(
+        RuntimeConfig::new(NonZeroUsize::new(32).unwrap()),
+        source.clone(),
+        Arc::new(RecordingModelFactory::new([])),
+        Arc::new(StaticSystemPromptFactory),
+        static_run_tool_factory(ToolSetSnapshot::default()),
+        Arc::new(TestChildWorkspaceFactory::default()),
+    );
+    let current = || {
+        runtime
+            .config_registry
+            .snapshot()
+            .unwrap()
+            .active()
+            .unwrap()
+            .collaboration()
+    };
+    assert_eq!(current().exceeded_limit(2, 5, 5), None);
+    source.replace(Some(
+        "schema_version=1\n[assistant.collaboration]\nmax_round_trips_per_pair=2".into(),
+    ));
+    runtime
+        .reload_config(ReloadConfigRequest::default())
+        .await
+        .unwrap();
+    assert_eq!(current().exceeded_limit(2, 4, 4), None);
+    assert_eq!(
+        current().exceeded_limit(2, 5, 5),
+        Some(CollaborationLimit::RoundTrips)
+    );
+}

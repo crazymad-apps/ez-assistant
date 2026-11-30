@@ -203,8 +203,14 @@ impl StorageEngine {
             }
         }
         let mut identities = Vec::new();
+        let owner = state
+            .sessions
+            .iter()
+            .find(|s| &s.session_id == id)
+            .and_then(|s| s.assistant_id.clone());
         for reference in ids {
             let rows = self.query_session_summaries(SessionSummaryQuery {
+                assistant_id: owner.clone(),
                 group: None,
                 pinned_only: false,
                 filter: assistant_protocol::SessionListFilter::All,
@@ -291,12 +297,13 @@ impl StorageEngine {
                     r.workspace_id, s.message_count, s.created_at_ms, s.updated_at_ms,
                     s.archived_at_ms, s.is_pinned, s.title_origin,
                     (SELECT COUNT(*) FROM inputs i WHERE i.session_id = s.session_id
-                     AND i.state = 'queued' AND i.input_kind = 'message' AND i.origin = 'user' AND i.goal_id IS NULL),
+                     AND i.state = 'queued' AND i.input_kind = 'message' AND (?8 IS NOT NULL OR (i.origin = 'user' AND i.goal_id IS NULL))),
                     EXISTS(SELECT 1 FROM inputs i WHERE i.session_id = s.session_id AND i.state = 'queued' AND i.goal_id IS NULL),
                     s.custom_agent_json
              FROM {source}
              LEFT JOIN devices d ON d.device_id = s.pc_output_device_id
              WHERE (?1 IS NULL OR s.lifecycle = ?1) AND (?2 IS NULL OR s.session_id = ?2)
+               AND s.assistant_id IS ?8
                AND NOT EXISTS(SELECT 1 FROM schedule_executions se WHERE se.session_id=s.session_id)
                AND (?3 IS NULL OR s.role = ?3) AND (?6 IS NULL OR instr(lower(s.title), lower(?6)) > 0)
              AND {scope}
@@ -313,7 +320,8 @@ impl StorageEngine {
                 query.limit.max(1),
                 query.offset,
                 query.query.as_deref(),
-                workspace
+                workspace,
+                query.assistant_id.as_ref().map(|id| id.as_str())
             ])
             .map_err(|e| internal_error("session summaries could not be read", e))?;
         let mut summaries = Vec::new();

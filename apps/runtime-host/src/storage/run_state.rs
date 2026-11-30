@@ -352,13 +352,19 @@ impl StorageEngine {
     /// 将 Run 与本次新增的完整规范消息作为一个可恢复操作提交。
     pub(super) fn settle_run(
         &mut self,
-        settlement: StoredRunSettlement,
+        mut settlement: StoredRunSettlement,
     ) -> StorageResult<assistant_runtime::StoredRunSettlementResult> {
         if !settlement.status.is_terminal() {
             return Err(assistant_runtime::StoreError::new(
                 assistant_runtime::StoreErrorKind::InvalidInput,
                 "run settlement status is not terminal",
             ));
+        }
+        if settlement.proxy_report.is_some() {
+            let deleting:bool=self.connection.query_row("SELECT EXISTS(SELECT 1 FROM sessions s JOIN assistants a USING(assistant_id) WHERE s.session_id=?1 AND a.deleting_at_ms IS NOT NULL)",[settlement.session_id.as_str()],|row|row.get(0)).map_err(|e|internal_error("read work report owner status",e))?;
+            if deleting {
+                settlement.proxy_report = None;
+            }
         }
         let pending_count: i64 = self
             .connection

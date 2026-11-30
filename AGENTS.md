@@ -133,8 +133,8 @@
   `assistant-runtime` 依赖 `assistant-protocol`。Agent Core 内部模型、对话和执行
   类型不依赖应用协议。`agent-memory` 只承载实现无关的记忆领域与能力契约，
   `agent-tools -> agent-memory` 提供普通记忆工具壳；`agent-tools-local -> agent-tools`。
-  `agent-sdk` 只向下依赖 `agent-core`、`agent-context`、`agent-model`、`agent-tools` 和
-  必要的 `agent-types`，不依赖具体 Adapter 或应用层。`core-demo`、`safety-demo`、
+  `agent-sdk` 默认向下依赖 `agent-core`、`agent-context`、`agent-model`、`agent-tools` 和
+  必要的 `agent-types`。可选 `providers` feature 装配 `agent-openai-compatible`，保持与应用层独立。`core-demo`、`safety-demo`、
   `memory-demo` 与 `reliability-demo` 只作为顶层开发工具向下依赖 Agent crate 与所需 Adapter；
   所有依赖禁止反向。
 

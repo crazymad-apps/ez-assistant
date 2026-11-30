@@ -2,12 +2,16 @@ import type { ReactNode } from "react";
 import type { ScheduleSnapshot } from "@ez-assistant/protocol";
 import { MarkdownContent } from "../../../components/MarkdownContent";
 import { useAppearance } from "../../../stores/AppearanceContext";
-import { planStatus, schedule_frequencies, scheduledTime, weekdays } from "./display";
+import { planStatus, reportTargetLabel, schedule_frequencies, scheduledTime, weekdays } from "./display";
+import { useReportTargetName } from "./targetName";
 import styles from "./index.module.scss";
 
 export function PlanDefinition({ plan, workspace }: Readonly<{ plan: ScheduleSnapshot; workspace?: string }>) {
   const theme = useAppearance().preset;
-  const { action, rule, workspace_id, report_to_controller } = plan.settings;
+  const { action, rule, workspace_id, report_target, report_target_invalidated } = plan.settings;
+  const target_name = useReportTargetName();
+  const destination = report_target_invalidated ? "原汇报目标已失效（不汇报）"
+    : target_name(report_target) ? "汇报给：" + target_name(report_target) : reportTargetLabel(report_target);
   const status = planStatus(plan);
   return <section className={styles.definition} aria-label="计划配置">
     <dl className={styles.fields_row}>
@@ -42,7 +46,7 @@ export function PlanDefinition({ plan, workspace }: Readonly<{ plan: ScheduleSna
       <ReadField label="工具权限模式">{action.approval_mode === "auto" ? "按规则自动决定" : "需要授权时询问"}</ReadField>
     </dl>}
     <dl>
-      <ReadField label="结果去向">{report_to_controller ? "返回主控会话" : "仅保存在执行记录"}</ReadField>
+      <ReadField label="结果去向">{destination}</ReadField>
     </dl>
   </section>;
 }

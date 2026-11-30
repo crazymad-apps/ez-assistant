@@ -42,7 +42,8 @@ fn schedule_commands_replace_type_persist_and_isolate_devices() {
     let id = &created["schedule_id"];
     let target = json!({ "schedule_id": id });
     assert_eq!(created["settings"]["name"], "Daily summary");
-    assert_eq!(created["settings"]["report_to_controller"], true);
+    // F03：定时任务页创建计划缺省不汇报。
+    assert_eq!(created["settings"]["report_target"]["kind"], "none");
     assert_eq!(
         created["settings"]["workspace_id"],
         settings["workspace_id"]
@@ -91,13 +92,13 @@ fn schedule_commands_replace_type_persist_and_isolate_devices() {
 
     let mut script = settings;
     script["enabled"] = json!(false);
-    script["report_to_controller"] = json!(false);
+    script["report_target"] = json!({"kind":"none"});
     script["action"] = json!({"type":"script","command":"printf 'hello\\n'"});
     let mut missing_report_choice = script.clone();
     missing_report_choice
         .as_object_mut()
         .unwrap()
-        .remove("report_to_controller");
+        .remove("report_target");
     rejected(
         &host,
         "update_schedule",
@@ -111,13 +112,13 @@ fn schedule_commands_replace_type_persist_and_isolate_devices() {
     );
     assert_eq!(paused["settings"]["action"], script["action"]);
     assert!(paused["next_run_at"].is_null());
-    assert_eq!(paused["settings"]["report_to_controller"], false);
+    assert_eq!(paused["settings"]["report_target"]["kind"], "none");
     let resumed = client.runtime(
         "set_schedule_enabled",
         json!({"schedule_id":id,"enabled":true}),
     );
     assert_eq!(resumed["settings"]["action"], script["action"]);
-    assert_eq!(resumed["settings"]["report_to_controller"], false);
+    assert_eq!(resumed["settings"]["report_target"]["kind"], "none");
     rejected(
         &host,
         "update_schedule",
@@ -172,7 +173,7 @@ fn schedule_commands_replace_type_persist_and_isolate_devices() {
         json!({"schedule_id":id,"settings":script}),
     );
     assert!(resumed["next_run_at"].is_string());
-    assert_eq!(resumed["settings"]["report_to_controller"], false);
+    assert_eq!(resumed["settings"]["report_target"]["kind"], "none");
     assert_eq!(client.runtime("delete_schedule", target.clone()), target);
     rejected(
         &host,
@@ -287,7 +288,7 @@ fn manual_scripts_settle_exit_output_timeout_and_stop() {
     let in_project = client.runtime(
         "create_schedule",
         json!({
-            "name":"workspace script","enabled":false,"report_to_controller":false,
+            "name":"workspace script","enabled":false,"report_target":{"kind":"none"},
             "workspace_id":project_target["workspace"]["workspace_id"],
             "rule":{"type":"daily","time":"04:37"},
             "action":{"type":"script","command":"touch workspace-marker"}
@@ -422,7 +423,7 @@ fn timer_runs_without_client_and_skips_once_elapsed_while_host_was_stopped() {
     let timed_agent = client.runtime(
         "create_schedule",
         json!({
-            "name":"Automatic agent admission","enabled":true,"report_to_controller":false,
+            "name":"Automatic agent admission","enabled":true,"report_target":{"kind":"none"},
             "rule":rule.clone(),
             "action":{"type":"agent","instructions":"Offline fixture","approval_mode":"ask"},
         }),
@@ -503,7 +504,7 @@ fn script_plan(
     client.runtime(
         "create_schedule",
         json!({
-            "name":name,"enabled":enabled,"report_to_controller":false,
+            "name":name,"enabled":enabled,"report_target":{"kind":"none"},
             "rule":rule,"action":{"type":"script","command":command},
         }),
     )
@@ -674,7 +675,7 @@ fn scheduled_agent_reports_after_background_exit_and_denies_interactive_approval
         client.runtime(
             "create_schedule",
             json!({
-                "name":instructions,"enabled":false,"report_to_controller":report,
+                "name":instructions,"enabled":false,"report_target":if report { json!({"kind":"session","session_id":regular}) } else { json!({"kind":"none"}) },
                 "workspace_id":workspace,"rule":{"type":"daily","time":"09:00"},
                 "action":{"type":"agent","instructions":instructions,"approval_mode":mode},
             }),
@@ -789,7 +790,7 @@ fn scheduled_agent_reports_after_background_exit_and_denies_interactive_approval
     assert_eq!(manual(&mut client, &plan, "agent-overlap")["type"], "busy");
     let mut changed =
         client.runtime("get_schedule", json!({"schedule_id":plan}))["settings"].clone();
-    changed["report_to_controller"] = json!(false);
+    changed["report_target"] = json!({"kind":"none"});
     client.runtime(
         "update_schedule",
         json!({"schedule_id":plan,"settings":changed}),
@@ -830,7 +831,7 @@ fn scheduled_agent_reports_after_background_exit_and_denies_interactive_approval
     let delivered = wait_execution(&mut client, execution, |detail| {
         detail["delivery"].is_object() && detail["agent_session_id"].is_null()
     });
-    assert_eq!(delivered["settings"]["report_to_controller"], true);
+    assert_eq!(delivered["settings"]["report_target"]["kind"], "session");
     assert!(delivered["result_finalized"].as_bool().unwrap());
     let delivery = delivered["delivery"].clone();
     let retried = client.runtime("retry_schedule_result", json!({"execution_id":execution}));
@@ -880,7 +881,7 @@ fn scheduled_agent_reports_after_background_exit_and_denies_interactive_approval
     assert_ne!(second["agent_session_id"], *private);
     let mut changed =
         client.runtime("get_schedule", json!({"schedule_id":plan}))["settings"].clone();
-    changed["report_to_controller"] = json!(true);
+    changed["report_target"] = json!({"kind":"session","session_id":regular});
     client.runtime(
         "update_schedule",
         json!({"schedule_id":plan,"settings":changed}),
@@ -899,7 +900,7 @@ fn scheduled_agent_reports_after_background_exit_and_denies_interactive_approval
                 .is_some_and(|files| files.len() == 1)
     });
     assert!(undelivered["delivery"].is_null());
-    assert_eq!(undelivered["settings"]["report_to_controller"], false);
+    assert_eq!(undelivered["settings"]["report_target"]["kind"], "none");
     let unsent_file = undelivered["files"][0]["file_id"].as_str().unwrap();
     assert_eq!(
         download_result(&host, stop_id, unsent_file).status(),
@@ -1055,8 +1056,12 @@ fn scheduled_script_delivery_uses_frozen_settings_and_deletion_recovers_processe
         host.base_url()
     );
     let mut client = host.connect();
+    // F03：结果汇报给协作会话，在该会话中整理。
+    let report_session = client.runtime("create_session", json!({"title":"Script reports"}))
+        ["session"]["session_id"]
+        .clone();
     let plan = client.runtime("create_schedule", json!({
-        "name":"Script delivery","enabled":false,"report_to_controller":true,
+        "name":"Script delivery","enabled":false,"report_target":{"kind":"session","session_id":report_session},
         "rule":{"type":"daily","time":"09:00"},
         "action":{"type":"script","command":"printf 'plain output\\n'; printf 'plain error\\n' >&2; n=0; while [ ! -f release ] && [ \"$n\" -lt 300 ]; do n=$((n+1)); sleep 0.05; done; test -f release"}
     }));
@@ -1074,7 +1079,7 @@ fn scheduled_script_delivery_uses_frozen_settings_and_deletion_recovers_processe
         thread::sleep(Duration::from_millis(25));
     }
     let mut settings = plan["settings"].clone();
-    settings["report_to_controller"] = json!(false);
+    settings["report_target"] = json!({"kind":"none"});
     client.runtime(
         "update_schedule",
         json!({"schedule_id":schedule,"settings":settings}),
@@ -1082,7 +1087,7 @@ fn scheduled_script_delivery_uses_frozen_settings_and_deletion_recovers_processe
     fs::write(&release, "").unwrap();
     let completed = wait_execution(&mut client, sent, |detail| detail["delivery"].is_object());
     assert_eq!(completed["status"], "succeeded");
-    assert_eq!(completed["settings"]["report_to_controller"], true);
+    assert_eq!(completed["settings"]["report_target"]["kind"], "session");
     assert_eq!(completed["script_result"]["stdout"], "plain output\n");
     assert_eq!(completed["script_result"]["stderr"], "plain error\n");
     let delivery = &completed["delivery"];

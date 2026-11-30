@@ -1,3 +1,4 @@
+import { Checkbox } from '../../../components/Checkbox';
 import type { ModelParameters, ProviderConnection } from '@ez-assistant/protocol';
 import { CollapsibleSection } from '../../../components/CollapsibleSection';
 import { ModelFieldSelector } from './ModelFieldSelector';
@@ -18,12 +19,12 @@ export function ModelCompactionFields(props: Readonly<{
       <ModelFieldSelector label="服务端压缩能力" value={parameters.server_compaction_support} options={support_options}
         disabled={props.disabled} onChange={value => on_change({ server_compaction_support: value,
           ...(value !== 'supported' ? { server_compaction_enabled: false } : {}) })} />
-      <label><input type="checkbox" checked={parameters.server_compaction_enabled}
+      <label><Checkbox checked={parameters.server_compaction_enabled}
         disabled={props.disabled || (!parameters.server_compaction_enabled && (opencode || !responses || parameters.server_compaction_support !== 'supported'))}
         onChange={event => on_change({ server_compaction_enabled: event.target.checked, server_auto_compaction_enabled: false })} />
         启用服务端压缩
       </label>
-      <label><input type="checkbox" checked={parameters.server_auto_compaction_enabled} disabled />服务端自行触发压缩（本版本暂不开放）</label>
+      <label><Checkbox checked={parameters.server_auto_compaction_enabled} disabled />服务端自行触发压缩（本版本暂不开放）</label>
       <ModelFieldSelector label="输入计量能力" value={parameters.input_token_count_support} options={opencode ? support_options.filter(option => option.value !== "supported") : support_options}
         disabled={props.disabled} onChange={value => on_change({ input_token_count_support: value })} />
     </div>

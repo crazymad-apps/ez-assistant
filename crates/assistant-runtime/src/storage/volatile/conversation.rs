@@ -307,7 +307,8 @@ impl VolatileRuntimeStore {
                 let Some(session) = state.sessions.get(session_id) else {
                     continue;
                 };
-                if crate::runtime::schedule::is_scheduled_session(session_id)
+                if session.assistant_id.is_some()
+                    || crate::runtime::schedule::is_scheduled_session(session_id)
                     || !volatile_scope_matches(&request.scope, session)
                 {
                     continue;

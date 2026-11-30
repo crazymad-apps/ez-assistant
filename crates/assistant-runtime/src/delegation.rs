@@ -155,6 +155,17 @@ impl ChildTaskRegistry {
             })
     }
 
+    /// 删除只等待当前进程持有的执行句柄，冷加载的旧进程诊断行没有可等待的 future。
+    pub(crate) fn has_live_child(&self, session_id: &SessionId) -> crate::RuntimeResult<bool> {
+        let active =
+            self.active
+                .lock()
+                .map_err(|_| crate::RuntimeError::InternalStateUnavailable {
+                    component: "active child task registry",
+                })?;
+        Ok(active.values().any(|task| &task.session_id == session_id))
+    }
+
     pub(crate) fn active_count_for_session(
         &self,
         session_id: &SessionId,

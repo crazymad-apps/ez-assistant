@@ -318,6 +318,12 @@ fn prepare_model_image(path: &Path) -> Result<Option<PreparedModelImage>, ImageR
     Err(ImageResourceError::OutputLimit)
 }
 
+pub(crate) fn validate_chat_image(path: &Path) -> Result<(), ImageResourceError> {
+    decode_normalized(path)?
+        .map(|_| ())
+        .ok_or(ImageResourceError::Unsupported)
+}
+
 fn decode_normalized(path: &Path) -> Result<Option<DynamicImage>, ImageResourceError> {
     // 普通附件共用此入口；先有界嗅探类型，避免把图片限制施加给大型文档。
     if !sniff_media_type(path)?.starts_with("image/") {

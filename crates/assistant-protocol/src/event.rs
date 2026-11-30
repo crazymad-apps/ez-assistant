@@ -215,6 +215,22 @@ pub enum RuntimeEvent {
     PermissionChanged,
     /// 后台预授权记录发生变化。
     PermissionGrantsChanged,
+    AssistantChatChanged {
+        assistant_id: crate::AssistantId,
+        sequence: i64,
+    },
+    AssistantTyping {
+        assistant_id: crate::AssistantId,
+        typing: bool,
+    },
+    /// 删除标记已可靠保存，客户端立即移除该助理。
+    AssistantDeleted {
+        assistant_id: crate::AssistantId,
+    },
+    /// 助理资料变更，客户端按助理 ID 重读。
+    AssistantChanged {
+        assistant_id: crate::AssistantId,
+    },
     /// 一个 Session 已完整创建。
     SessionCreated {
         /// 新 Session 的稳定摘要。

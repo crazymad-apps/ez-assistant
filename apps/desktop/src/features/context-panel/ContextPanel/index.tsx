@@ -21,9 +21,9 @@ import {
 import { AttachmentPreviewDialog } from "../AttachmentPreviewDialog";
 import { isPreviewableResource } from "../../resource-workspace/ResourceWorkspaceStore";
 import {
-  ResourceContextMenu,
-  type ResourceMenuLocation,
-} from "../../resource-workspace/ResourceContextMenu";
+  ContextMenu,
+  type ContextMenuLocation,
+} from "../../../components/ContextMenu";
 import { SystemContextDialog } from "../SystemContextDialog";
 import { ContextRing, ContextSection } from "./ContextSection";
 import { ContextSectionLayout } from "./ContextSectionLayout";
@@ -74,7 +74,7 @@ export const ContextPanel = observer(function ContextPanel(props: ContextPanelPr
   const [preview_attachment, setPreviewAttachment] = useState<AttachmentSummary | null>(null);
   const [attachment_menu, setAttachmentMenu] = useState<Readonly<{
     attachment: AttachmentSummary;
-    location: ResourceMenuLocation;
+    location: ContextMenuLocation;
   }> | null>(null);
   const [system_context, setSystemContext] = useState<SystemContextSnapshot | null>(null);
   const [system_context_error, setSystemContextError] = useState<string | null>(null);
@@ -530,7 +530,7 @@ export const ContextPanel = observer(function ContextPanel(props: ContextPanelPr
         </ContextSection>
       </ContextSectionLayout>
       {attachment_menu && (
-        <ResourceContextMenu
+        <ContextMenu
           items={[
             {
               disabled: !isPreviewableResource(

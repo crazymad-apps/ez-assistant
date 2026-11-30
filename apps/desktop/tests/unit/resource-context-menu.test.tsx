@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { ResourceContextMenu } from "../../src/features/resource-workspace/ResourceContextMenu";
+import { ContextMenu } from "../../src/components/ContextMenu";
 
 afterEach(() => {
   cleanup();
@@ -15,7 +15,7 @@ it("keeps resource actions outside contained messages and closes on conversation
   const close = vi.fn();
   const select = vi.fn();
   const { container } = render(<section style={{ contentVisibility: "auto" }}>
-    <ResourceContextMenu location={{ x: 100, y: 150 }} on_close={close}
+    <ContextMenu location={{ x: 100, y: 150 }} on_close={close}
       items={[{ label: "下载文件", on_select: select }]} />
   </section>);
   const menu = screen.getByRole("menu");
@@ -41,7 +41,7 @@ it("clamps the measured menu at viewport edges and restores focus without scroll
   opener.focus();
   const focus = vi.spyOn(opener, "focus");
   const close = vi.fn();
-  const view = render(<ResourceContextMenu
+  const view = render(<ContextMenu
     location={{ x: innerWidth - 1, y: innerHeight - 1 }} on_close={close}
     items={[{ label: "在资源栏打开", on_select: vi.fn() }]} />);
   expect(screen.getByRole("menu")).toHaveStyle({

@@ -12,7 +12,7 @@ import { SessionResourceTree, type SessionResourceRootItem } from "../SessionRes
 import { ResourcePreview } from "../ResourcePreview";
 import { ResourceTerminal } from "../ResourceTerminal";
 import { ResourceBrowser } from "../ResourceBrowser";
-import { ResourceContextMenu, type ResourceMenuItem, type ResourceMenuLocation } from "../ResourceContextMenu";
+import { ContextMenu, type ContextMenuItem, type ContextMenuLocation } from "../../../components/ContextMenu";
 import { type CachedResourcePage } from "../ResourceWorkspaceStore";
 
 /** 内容按标签 owner 取根目录；后台保活页面不能改用当前会话的投影或打开回调。 */
@@ -38,7 +38,7 @@ export const ResourcePage = observer(function ResourcePage(props: Readonly<{
     // Host 重连会暂时清掉投影；保留根的展示信息，不把已有页面改成另一个根。
     if (session_view || workspace) view_state.roots = roots;
   }, [roots, session_view, workspace, view_state]);
-  const [resource_menu, setResourceMenu] = useState<Readonly<{ items: readonly ResourceMenuItem[]; location: ResourceMenuLocation }> | null>(null);
+  const [resource_menu, setResourceMenu] = useState<Readonly<{ items: readonly ContextMenuItem[]; location: ContextMenuLocation }> | null>(null);
   useEffect(() => { if (!active) setResourceMenu(null); }, [active]);
   function runResourceAction(request: Promise<void>, fallback: string) {
     void request.catch((failure: unknown) => {
@@ -46,7 +46,7 @@ export const ResourcePage = observer(function ResourcePage(props: Readonly<{
     });
   }
 
-  function openTreeResourceMenu(entry: SessionResourceEntry, location: ResourceMenuLocation) {
+  function openTreeResourceMenu(entry: SessionResourceEntry, location: ContextMenuLocation) {
     if (!session_id || !scope_key) return;
     const directory = entry.kind === "directory";
     setResourceMenu({
@@ -144,7 +144,7 @@ export const ResourcePage = observer(function ResourcePage(props: Readonly<{
     return null;
   }
 
-  return <>{renderTabContent()}{active && resource_menu && <ResourceContextMenu
+  return <>{renderTabContent()}{active && resource_menu && <ContextMenu
     items={resource_menu.items} location={resource_menu.location} on_close={() => setResourceMenu(null)} />}</>;
 });
 

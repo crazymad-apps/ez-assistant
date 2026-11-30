@@ -28,7 +28,10 @@ use assistant_runtime::{
     AssistantRuntime, ChannelOutput, ChannelOutputDispatchError, ChannelSpeechSegment,
     DeviceDeliveryPreference, DeviceLifecycle, OutputPreference, ResolvedChannelDelivery,
 };
-use axum::{Router, routing::{get, post}};
+use axum::{
+    Router,
+    routing::{get, post},
+};
 use axum_server::{Handle as ServerHandle, tls_rustls::RustlsConfig};
 use mdns_sd::{ServiceDaemon, ServiceInfo};
 use thiserror::Error;
@@ -346,11 +349,15 @@ impl DeviceGatewayService {
         pairing_expiry.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let should_auto_enable = match load_gateway_enabled_preference(&self.runtime_home) {
             Some(enabled) => enabled,
-            None => self.shared.runtime.registered_devices().is_ok_and(|devices| {
-                devices
-                    .iter()
-                    .any(|device| device.lifecycle == DeviceLifecycle::Paired)
-            }),
+            None => self
+                .shared
+                .runtime
+                .registered_devices()
+                .is_ok_and(|devices| {
+                    devices
+                        .iter()
+                        .any(|device| device.lifecycle == DeviceLifecycle::Paired)
+                }),
         };
         if should_auto_enable {
             match self.start_gateway().await {
@@ -557,11 +564,8 @@ impl DeviceGatewayService {
                 .serve(router.into_make_service_with_connect_info::<SocketAddr>())
                 .await
         });
-        let mcp_server_task = tokio::spawn(async move {
-            mcp_server
-                .serve(mcp_router.into_make_service())
-                .await
-        });
+        let mcp_server_task =
+            tokio::spawn(async move { mcp_server.serve(mcp_router.into_make_service()).await });
         Ok(ActiveGateway {
             server_handle,
             server_task,
@@ -1145,21 +1149,6 @@ impl DeviceGatewayHandle {
         self.shared.notify_changed();
     }
 
-    /// 当主控会话收到桌面端新输入或取消指令时，立即打断在线终端正在播报的旧长文本 TTS。
-    pub(crate) async fn interrupt_controller_playbacks_if_session(
-        &self,
-        session_id: &assistant_protocol::SessionId,
-        reason: &str,
-    ) -> usize {
-        let Ok(controller) = self.shared.runtime.controller_summary().await else {
-            return 0;
-        };
-        if controller.session_id != *session_id {
-            return 0;
-        }
-        self.shared.interrupt_playbacks(None, reason).await
-    }
-
     pub(crate) async fn console_target(
         &self,
         device_id: &assistant_protocol::DeviceId,
@@ -1314,16 +1303,17 @@ impl GatewayShared {
             && let Some(fingerprint) = registration.key_fingerprint.as_deref()
         {
             let normalized_fp = fingerprint.to_ascii_uppercase();
-            let matches_peer = state.targeted_auto_approves.get(&normalized_fp).is_some_and(
-                |targeted| {
+            let matches_peer = state
+                .targeted_auto_approves
+                .get(&normalized_fp)
+                .is_some_and(|targeted| {
                     targeted.expires_at_ms > now
                         && registration.peer_address.as_deref().is_some_and(|addr| {
                             addr.parse::<IpAddr>().ok().is_some_and(|ip| {
                                 ip.to_canonical() == targeted.peer_ip.to_canonical()
                             })
                         })
-                },
-            );
+                });
             if matches_peer {
                 state.targeted_auto_approves.remove(&normalized_fp)
             } else {
@@ -1337,9 +1327,11 @@ impl GatewayShared {
                 .display_name
                 .or_else(|| Some(registration.display_name.clone()));
             drop(state);
-            let _ = registration.decision.try_send(PairingDecision::ApproveDirect {
-                display_name: preferred_name,
-            });
+            let _ = registration
+                .decision
+                .try_send(PairingDecision::ApproveDirect {
+                    display_name: preferred_name,
+                });
             return Ok((window_expires, token));
         }
         let request_id = registration.request_id.clone();
@@ -2229,7 +2221,10 @@ fn resolve_local_ip_for_peer(peer: IpAddr) -> Option<IpAddr> {
     };
     let socket = std::net::UdpSocket::bind(bind_addr).ok()?;
     socket.connect(SocketAddr::new(peer, 80)).ok()?;
-    socket.local_addr().ok().map(|addr| addr.ip().to_canonical())
+    socket
+        .local_addr()
+        .ok()
+        .map(|addr| addr.ip().to_canonical())
 }
 
 async fn send_connect_nudge(url: &str, payload: &serde_json::Value) -> Result<(), String> {

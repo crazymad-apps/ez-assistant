@@ -22,3 +22,37 @@ pub use schema::{
     ChatToolChoiceMode, ChatToolKind, ChatToolMessage, ChatUsage, ChatUserContent, ChatUserMessage,
 };
 pub use service::{OpenAiChatCompletionsService, OpenAiChatCompletionsServiceError};
+
+/// Raw Chat spelling for the immediately preceding canonical tool call.
+const RAW_ARGUMENTS_STATE: &str = "chat.tool_arguments.raw";
+
+/// Preserve the wire spelling of the immediately preceding tool call when needed for Chat replay.
+pub fn retain_chat_arguments(
+    parts: &mut Vec<agent_types::AssistantPart>,
+    provider: &agent_types::ProviderId,
+    raw: &str,
+) -> Result<(), agent_model::ModelError> {
+    let Some(agent_types::AssistantPart::ToolCall(call)) = parts.last() else {
+        return Err(agent_model::ModelError::Protocol(
+            "orphaned Chat tool arguments".into(),
+        ));
+    };
+    let canonical_json = call.arguments.to_string();
+    if raw != canonical_json {
+        let state = agent_types::OpaqueProviderState::new(
+            provider.clone(),
+            agent_types::ProtocolId::new("openai.chat_completions").expect("constant protocol"),
+            RAW_ARGUMENTS_STATE,
+            "text/plain",
+            1,
+            raw.as_bytes().to_vec(),
+        )
+        .map_err(|_| {
+            agent_model::ModelError::Protocol(
+                "tool argument replay data exceeds the supported limit".into(),
+            )
+        })?;
+        parts.push(agent_types::AssistantPart::ProviderState(state));
+    }
+    Ok(())
+}

@@ -1,0 +1,469 @@
+//! 进程内 Store 使用同一所有权、顺序和幂等规则；文件视图沿用 volatile 附件的元数据语义。
+use super::*;
+use crate::{
+    ChatFileLink, ChatFileSource, ChatHandoff, ChatPartLayout, ChatRead, ChatReceipt, NewChatFile,
+    NewChatMessage, StoredChatFile,
+};
+use assistant_protocol::{
+    AssistantChatFile, AssistantChatMessage, AssistantChatPart, AssistantChatSender,
+    AssistantFileId, AssistantId, AssistantOwnerStatus,
+};
+use std::collections::BTreeSet;
+
+pub(super) struct Message {
+    pub(super) assistant: AssistantId,
+    message: AssistantChatMessage,
+    receipt: ChatReceipt,
+    input: Option<InputId>,
+}
+pub(super) struct File {
+    pub(super) assistant: AssistantId,
+    stored: StoredChatFile,
+    bound: bool,
+    created_at: i64,
+}
+fn invalid_ref() -> StoreError {
+    StoreError::new(
+        StoreErrorKind::InvalidInput,
+        "invalid assistant chat reference",
+    )
+}
+
+impl State {
+    /// 与 Input 接纳共用一把 Store 锁；领取后临时控制行会释放请求键，IM 只保存稳定 Input ID。
+    pub(super) fn bind_chat_input(&mut self, input: &StoredInput) {
+        let Some(key) = &input.idempotency_key else {
+            return;
+        };
+        let Some(owner) = self
+            .sessions
+            .get(&input.session_id)
+            .and_then(|s| s.assistant_id.as_ref())
+        else {
+            return;
+        };
+        if let Some(row) = self.chat_messages.iter_mut().find(|row| {
+            &row.assistant == owner
+                && row.message.message_id.as_str() == key.as_str()
+                && row.input.is_none()
+                && matches!(row.receipt, ChatReceipt::Owner(_))
+        }) {
+            row.input = Some(input.input_id.clone());
+            row.message.owner_status = Some(AssistantOwnerStatus::Delivered);
+        }
+    }
+
+    pub(super) fn mark_chat_run_failure(&mut self, session: &SessionId, input: &InputId) {
+        let Some(owner) = self
+            .sessions
+            .get(session)
+            .and_then(|s| s.assistant_id.as_ref())
+        else {
+            return;
+        };
+        if let Some(row) = self
+            .chat_messages
+            .iter_mut()
+            .find(|row| &row.assistant == owner && row.input.as_ref() == Some(input))
+        {
+            row.message.owner_status = Some(AssistantOwnerStatus::Failed);
+        }
+    }
+}
+
+impl VolatileRuntimeStore {
+    /// 与 Host 同口径：按消息倒序取文件；搜索匹配文字片段与文件名，不区分 ASCII 大小写。
+    pub(super) fn browse_chat_inner(
+        &self,
+        assistant_id: AssistantId,
+        browse: crate::ChatBrowse,
+    ) -> Result<crate::ChatBrowseResult, StoreError> {
+        use assistant_protocol::{AssistantChatFileEntry, AssistantChatPart};
+        let state = self.lock()?;
+        let active = state
+            .assistants
+            .get(&assistant_id)
+            .is_some_and(|(a, _)| !a.deleting);
+        let rows = state
+            .chat_messages
+            .iter()
+            .rev()
+            .filter(|r| active && r.assistant == assistant_id);
+        Ok(match browse {
+            crate::ChatBrowse::Files {
+                images_only,
+                before,
+                limit,
+            } => {
+                let mut files = Vec::new();
+                for row in rows {
+                    let message = &row.message;
+                    let media = message.parts.iter().filter_map(|part| match part {
+                        AssistantChatPart::Image { file } | AssistantChatPart::File { file } => {
+                            Some(file)
+                        }
+                        AssistantChatPart::Text { .. } => None,
+                    });
+                    let mut entries = media
+                        .enumerate()
+                        .map(|(position, file)| AssistantChatFileEntry {
+                            file: file.clone(),
+                            message_id: message.message_id.clone(),
+                            sequence: message.sequence,
+                            position: position as u32,
+                            sender: message.sender.clone(),
+                            created_at_ms: message.created_at_ms,
+                        })
+                        .filter(|entry| {
+                            !images_only
+                                || entry
+                                    .file
+                                    .media_type
+                                    .as_deref()
+                                    .is_some_and(|t| t.starts_with("image/"))
+                        })
+                        .filter(|entry| {
+                            before.is_none_or(|cursor| {
+                                entry.sequence < cursor.sequence
+                                    || (entry.sequence == cursor.sequence
+                                        && entry.position > cursor.position)
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    files.append(&mut entries);
+                    if files.len() >= limit as usize {
+                        break;
+                    }
+                }
+                files.truncate(limit as usize);
+                crate::ChatBrowseResult::Files(files)
+            }
+            crate::ChatBrowse::Search {
+                query,
+                before,
+                limit,
+            } => {
+                let needle = query.to_ascii_lowercase();
+                let hit = |text: &str| text.to_ascii_lowercase().contains(&needle);
+                let mut found = Vec::new();
+                for row in rows.filter(|r| before.is_none_or(|n| r.message.sequence < n)) {
+                    let message = &row.message;
+                    let text = message.parts.iter().find_map(|part| match part {
+                        AssistantChatPart::Text { text } if hit(text) => Some(text.clone()),
+                        _ => None,
+                    });
+                    let file = message.parts.iter().find_map(|part| match part {
+                        AssistantChatPart::Image { file } | AssistantChatPart::File { file }
+                            if hit(&file.original_name) =>
+                        {
+                            Some(file.clone())
+                        }
+                        _ => None,
+                    });
+                    if text.is_none() && file.is_none() {
+                        continue;
+                    }
+                    found.push(crate::ChatSearchRow {
+                        message_id: message.message_id.clone(),
+                        sequence: message.sequence,
+                        sender: message.sender.clone(),
+                        created_at_ms: message.created_at_ms,
+                        text,
+                        file,
+                    });
+                    if found.len() >= limit as usize {
+                        break;
+                    }
+                }
+                crate::ChatBrowseResult::Search(found)
+            }
+        })
+    }
+
+    pub(super) fn chat_messages_inner(
+        &self,
+        assistant_id: AssistantId,
+        read: ChatRead,
+    ) -> Result<Vec<AssistantChatMessage>, StoreError> {
+        let state = self.lock()?;
+        if !state
+            .assistants
+            .get(&assistant_id)
+            .is_some_and(|(a, _)| !a.deleting)
+        {
+            return Ok(Vec::new());
+        }
+        let rows = state
+            .chat_messages
+            .iter()
+            .filter(|r| r.assistant == assistant_id);
+        let selected = match read {
+            ChatRead::Page { before, limit } => rows
+                .rev()
+                .filter(|r| before.is_none_or(|n| r.message.sequence < n))
+                .take(limit as usize)
+                .collect(),
+            ChatRead::Message(id) => rows.filter(|r| r.message.message_id == id).collect(),
+            ChatRead::Receipt(receipt) => rows.filter(|r| r.receipt == receipt).collect(),
+            ChatRead::Pending { after, limit } => rows
+                .filter(|r| {
+                    matches!(r.receipt, ChatReceipt::Owner(_))
+                        && r.input.is_none()
+                        && r.message.sequence > after
+                })
+                .take(limit as usize)
+                .collect::<Vec<_>>(),
+        };
+        Ok(selected.into_iter().map(|r| r.message.clone()).collect())
+    }
+    pub(super) fn append_chat_message_inner(
+        &self,
+        new: NewChatMessage,
+    ) -> Result<AssistantChatMessage, StoreError> {
+        let mut state = self.lock()?;
+        if !state
+            .assistants
+            .get(&new.assistant_id)
+            .is_some_and(|(a, _)| !a.deleting)
+        {
+            return Err(invalid_ref());
+        }
+        if let Some(existing) = state
+            .chat_messages
+            .iter()
+            .find(|r| r.assistant == new.assistant_id && r.receipt == new.receipt)
+        {
+            return Ok(existing.message.clone());
+        }
+        if new.reply_to.as_ref().is_some_and(|id| {
+            !state
+                .chat_messages
+                .iter()
+                .any(|r| r.assistant == new.assistant_id && &r.message.message_id == id)
+        }) {
+            return Err(invalid_ref());
+        }
+        let mut seen = BTreeSet::new();
+        let mut files = Vec::new();
+        for id in &new.files {
+            let f = state
+                .chat_files
+                .get(id)
+                .filter(|f| f.assistant == new.assistant_id && !f.bound && seen.insert(id))
+                .ok_or_else(|| {
+                    StoreError::new(
+                        StoreErrorKind::ResourceUnavailable,
+                        "chat upload is no longer available",
+                    )
+                })?;
+            files.push(f.stored.file.clone());
+        }
+        let parts = ChatPartLayout::with_files(new.parts, files)?;
+        for part in &parts {
+            if let AssistantChatPart::Image { file } = part
+                && !matches!(
+                    file.media_type.as_deref(),
+                    Some("image/png" | "image/jpeg" | "image/webp" | "image/gif")
+                )
+            {
+                return Err(StoreError::new(
+                    StoreErrorKind::InvalidInput,
+                    ChatPartLayout::INVALID_IMAGE,
+                ));
+            }
+        }
+        for id in &new.files {
+            state.chat_files.get_mut(id).expect("validated file").bound = true;
+        }
+        let owner = matches!(new.receipt, ChatReceipt::Owner(_));
+        let message = AssistantChatMessage {
+            message_id: new.message_id,
+            client_idempotency_key: match &new.receipt {
+                ChatReceipt::Owner(key) => Some(key.clone()),
+                ChatReceipt::Publish(_) => None,
+            },
+            sequence: state.chat_messages.len() as i64 + 1,
+            sender: if owner {
+                AssistantChatSender::Owner
+            } else {
+                AssistantChatSender::Assistant
+            },
+            parts,
+            reply_to_message_id: new.reply_to,
+            created_at_ms: new.created_at_ms,
+            owner_status: owner.then_some(AssistantOwnerStatus::Delivered),
+        };
+        state
+            .assistants
+            .get_mut(&new.assistant_id)
+            .expect("validated assistant")
+            .0
+            .item
+            .last_message = Some(assistant_protocol::AssistantMessagePreview {
+            sender: message.sender.clone(),
+            preview: match message.parts.first() {
+                Some(AssistantChatPart::Text { text }) => text.clone(),
+                Some(AssistantChatPart::Image { file }) => format!("[图片] {}", file.original_name),
+                Some(AssistantChatPart::File { file }) => format!("[文件] {}", file.original_name),
+                None => String::new(),
+            }
+            .chars()
+            .take(160)
+            .collect(),
+            created_at_ms: message.created_at_ms,
+        });
+        state.chat_messages.push(Message {
+            assistant: new.assistant_id,
+            message: message.clone(),
+            receipt: new.receipt,
+            input: None,
+        });
+        Ok(message)
+    }
+    pub(super) fn record_chat_handoff_inner(&self, handoff: ChatHandoff) -> Result<(), StoreError> {
+        let mut state = self.lock()?;
+        if let Some(r) = state.chat_messages.iter_mut().find(|r| {
+            r.assistant == handoff.assistant_id
+                && r.message.message_id == handoff.message_id
+                && r.input.is_none()
+        }) {
+            r.message.owner_status = Some(if handoff.input_id.is_some() {
+                AssistantOwnerStatus::Delivered
+            } else {
+                AssistantOwnerStatus::Failed
+            });
+            r.input = handoff.input_id;
+        }
+        Ok(())
+    }
+    pub(super) fn get_chat_file_inner(
+        &self,
+        id: AssistantId,
+        file: AssistantFileId,
+    ) -> Result<Option<StoredChatFile>, StoreError> {
+        Ok(self
+            .lock()?
+            .chat_files
+            .get(&file)
+            .filter(|r| r.assistant == id)
+            .map(|r| r.stored.clone()))
+    }
+    pub(super) fn save_chat_file_inner(
+        &self,
+        new: NewChatFile,
+    ) -> Result<AssistantChatFile, StoreError> {
+        let mut state = self.lock()?;
+        let controller = &state
+            .assistants
+            .get(&new.assistant_id)
+            .filter(|(a, _)| !a.deleting)
+            .ok_or_else(invalid_ref)?
+            .0
+            .controller_session_id;
+        let (name, size, media, hash, path) = match new.source {
+            ChatFileSource::ImportReceiptOnly => return Err(invalid_ref()),
+            ChatFileSource::Upload(u) => (
+                u.original_name,
+                u.size_bytes,
+                u.media_type,
+                u.blob_hash,
+                u.staging_path,
+            ),
+            ChatFileSource::SessionAttachment(id) => {
+                let a = state
+                    .attachments
+                    .get(&id)
+                    .filter(|a| &a.session_id == controller)
+                    .ok_or_else(invalid_ref)?;
+                (
+                    a.original_name.clone(),
+                    a.size_bytes,
+                    a.media_type.clone(),
+                    a.blob_hash.clone(),
+                    a.agent_readable_path.clone(),
+                )
+            }
+            ChatFileSource::Opened {
+                original_name,
+                mut file,
+            } => {
+                let (hash, size, media) =
+                    super::attachment_import::opened_hash(&original_name, &mut file)?;
+                (original_name, size, media, hash, String::new())
+            }
+        };
+        let file = AssistantChatFile {
+            file_id: new.file_id.clone(),
+            original_name: name,
+            size_bytes: size,
+            media_type: media,
+        };
+        state.chat_files.insert(
+            new.file_id,
+            File {
+                assistant: new.assistant_id,
+                stored: StoredChatFile {
+                    file: file.clone(),
+                    blob_hash: hash,
+                    blob_path: path,
+                },
+                bound: false,
+                created_at: new.created_at_ms,
+            },
+        );
+        Ok(file)
+    }
+    pub(super) fn link_chat_file_inner(
+        &self,
+        link: ChatFileLink,
+    ) -> Result<StoredAttachment, StoreError> {
+        let mut state = self.lock()?;
+        let session = state
+            .sessions
+            .get(&link.session_id)
+            .filter(|s| {
+                s.assistant_id.as_ref() == Some(&link.assistant_id)
+                    && s.role == SessionRole::Controller
+            })
+            .ok_or_else(invalid_ref)?;
+        let f = &state
+            .chat_files
+            .get(&link.file_id)
+            .filter(|f| f.assistant == link.assistant_id)
+            .ok_or_else(invalid_ref)?
+            .stored;
+        if let Some(a) = state
+            .attachments
+            .values()
+            .find(|a| a.session_id == link.session_id && a.blob_hash == f.blob_hash)
+        {
+            return Ok(a.clone());
+        }
+        let attachment = StoredAttachment {
+            agent_readable_path: format!(
+                "{}/{}/{}",
+                session.environment.session_attachment_directory,
+                link.attachment_id,
+                f.file.original_name
+            ),
+            attachment_id: link.attachment_id,
+            session_id: link.session_id,
+            original_name: f.file.original_name.clone(),
+            size_bytes: f.file.size_bytes,
+            media_type: f.file.media_type.clone(),
+            blob_hash: f.blob_hash.clone(),
+            state: crate::StoredAttachmentState::Ready,
+            created_at_ms: link.created_at_ms,
+        };
+        state
+            .attachments
+            .insert(attachment.attachment_id.clone(), attachment.clone());
+        Ok(attachment)
+    }
+    pub(super) fn expire_chat_files_inner(&self, cutoff: i64) -> Result<(), StoreError> {
+        self.lock()?
+            .chat_files
+            .retain(|_, f| f.bound || f.created_at > cutoff);
+        Ok(())
+    }
+}

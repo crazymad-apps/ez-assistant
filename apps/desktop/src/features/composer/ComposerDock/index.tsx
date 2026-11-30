@@ -34,7 +34,6 @@ import { ExecutionSettingsPopover } from './ExecutionSettingsPopover';
 import { GoalStatusRow } from './GoalStatusRow';
 import { ModelSettingsPopover } from './ModelSettingsPopover';
 import { useDraftModelEfforts } from './useDraftModelEfforts';
-import { OutputHostingMenu } from './OutputHostingMenu';
 import { QueueDrawer } from './QueueDrawer';
 import { queuePresentation } from './queuePresentation';
 import { parseSessionCommand } from './sessionCommand';
@@ -48,6 +47,7 @@ import { PluginOperationDialog } from '../../settings/SettingsDialog/PluginOpera
 import { TodoSummary } from './TodoSummary';
 import { type ComposerAttachment, useComposerAttachments } from './useComposerAttachments';
 import { QUICK_ACTIONS, resolveQuickAction, type QuickActionConfig, type ResolvedQuickAction } from './quickActions';
+import { ComposerAttachmentButton, ComposerAttachmentCard, ComposerPrimaryButton, ComposerTextarea, composerStyles } from '../../../components/MessageComposer';
 import styles from './index.module.scss';
 
 export const ComposerDock = observer(function ComposerDock({
@@ -262,10 +262,6 @@ const SessionComposerDock = observer(function SessionComposerDock({
       setMcpPickerOpen(false);
     }
   }, [approval, approval_minimized, feedback?.request_id]);
-
-  useEffect(() => {
-    resizeTextarea(textarea_ref.current);
-  }, [draft, feedback?.request_id]);
 
   const focus_revision = editor.focus_revision;
   const applied_focus = useRef({ revision: focus_revision, edit_key: undefined as string | undefined });
@@ -576,7 +572,6 @@ const SessionComposerDock = observer(function SessionComposerDock({
   if (edit) placeholder = '编辑历史消息…';
   else if (model_required) placeholder = '选择模型后开始对话，或输入 / 使用控制指令';
   else if (manual_compaction || compaction_command_pending) placeholder = '正在压缩上下文…';
-  else if (feedback) placeholder = `输入新指令，${interventionShortcutLabel()} 介入…`;
   else if (goal?.state === 'paused') placeholder = '输入新指导并恢复目标…';
   const execution_initial_category =
     active_overlay === 'execution' &&
@@ -595,7 +590,8 @@ const SessionComposerDock = observer(function SessionComposerDock({
     });
   }
 
-  if (!read_only && feedback && !supports_intervention) {
+  // 等待回答时只保留专用问答；问答提供取消，取消后才回到普通输入。
+  if (!read_only && feedback) {
     return <div className={styles.dock}>
       <FeedbackPanel key={feedback.request_id} request={feedback} store={store.feedback} />
     </div>;
@@ -604,7 +600,6 @@ const SessionComposerDock = observer(function SessionComposerDock({
   return (
     <div className={styles.dock}>
       <div className={styles.composer_top}>
-        {!read_only && feedback && <FeedbackPanel key={feedback.request_id} request={feedback} store={store.feedback} />}
         {!read_only && session_id && store.feedback.errors.has(session_id) && <ComposerNotice tone="error"
           action={{ label: '重试', onClick: () => void store.feedback.refresh(session_id) }}>
           无法读取问答状态：{store.feedback.errors.get(session_id)}
@@ -742,7 +737,7 @@ const SessionComposerDock = observer(function SessionComposerDock({
           </button>
         </div>
       ) : (
-        <section className={styles.composer}>
+        <section className={composerStyles.surface}>
           {!edit && session.proxy && (
             <div className={styles.proxy_takeover_hint}>当前由主控代理；发送消息后将由你接管并退出代理。</div>
           )}
@@ -840,7 +835,7 @@ const SessionComposerDock = observer(function SessionComposerDock({
             </div>
           )}
           {!edit && !draft_intervening && <AppComposerDraftReceiver text={draft} has_other_content={has_composer_content} on_fill={setDraft} />}
-          <textarea
+          <ComposerTextarea
             aria-label={edit ? '编辑消息' : '输入消息'}
             readOnly={edit_locked || draft_intervening}
             disabled={
@@ -860,32 +855,23 @@ const SessionComposerDock = observer(function SessionComposerDock({
             }}
             placeholder={placeholder}
             ref={textarea_ref}
-            rows={2}
             value={draft}
           />
-          <footer className={styles.composer_actions}>
+          <footer className={composerStyles.actions}>
             {edit ? <EditContextMenu disabled={edit_locked || attachment_flow.pending || !connected}
               on_attachment={() => void attachment_flow.choose()}
               on_skill={() => { setMcpPickerOpen(false); setSkillPickerOpen(true); }}
               on_mcp={() => { setSkillPickerOpen(false); setMcpPickerOpen(true); }}
-            /> : <Tooltip content="添加附件">
-              <Button
-                aria-label="添加附件"
-                className={styles.attachment_button}
-                disabled={
+            /> : <ComposerAttachmentButton
+              disabled={
                   store.composer_pending ||
                   draft_intervening ||
                   attachment_flow.pending ||
                   Boolean(manual_compaction) ||
                   compaction_command_pending
                 }
-                iconOnly
-                onClick={() => void attachment_flow.choose()}
-                variant="text"
-              >
-                <Icon name="plus" size={17} />
-              </Button>
-            </Tooltip>}
+              onClick={() => void attachment_flow.choose()}
+            />}
             <ExecutionSettingsPopover
               approval_mode={session.approval_mode}
               disabled={edit_locked || store.composer_pending || Boolean(manual_compaction) || compaction_command_pending}
@@ -905,7 +891,6 @@ const SessionComposerDock = observer(function SessionComposerDock({
               trigger_class_name={styles.execution_selector}
               variant={variant ?? session.current_variant}
             />
-            {!edit && session.role === 'controller' && <OutputHostingMenu session={session} />}
             <span className={styles.action_spacer} />
             <ContextUsageRing context={context_usage} />
             <ModelSettingsPopover
@@ -930,13 +915,12 @@ const SessionComposerDock = observer(function SessionComposerDock({
               open={active_overlay === 'model'}
               trigger_class_name={styles.model_selector}
             />
-            <button
+            <ComposerPrimaryButton
               aria-label={edit ? '发送修改' : normal_send_label}
-              title={edit ? '发送修改' : show_send_shortcut ? sendShortcutLabel(Boolean(feedback)) : undefined}
-              className={styles.send_button}
-              data-action={primary_action}
+              title={edit ? '发送修改' : show_send_shortcut ? sendShortcutLabel() : undefined}
+              action={primary_action}
               disabled={
-                edit ? !edit_can_send : (has_composer_content && (Boolean(feedback) || Boolean(intervention))) ||
+                edit ? !edit_can_send : (has_composer_content && Boolean(intervention)) ||
                 (store.composer_pending && !compaction_cancels_from_primary) ||
                 attachment_flow.pending ||
                 !primary_action_available ||
@@ -956,17 +940,7 @@ const SessionComposerDock = observer(function SessionComposerDock({
                   void store.interruptRun(session.session_id, active_run_id);
                 }
               }}
-              type="button"
-            >
-              <Icon
-                name={
-                  compaction_cancels_from_primary || goal_stops_from_primary || run_interrupts_from_primary
-                    ? 'stop'
-                    : 'arrow-down'
-                }
-                size={compaction_cancels_from_primary || goal_stops_from_primary || run_interrupts_from_primary ? 28 : 20}
-              />
-            </button>
+            />
           </footer>
         </section>
       )}
@@ -1009,7 +983,7 @@ function EditContextMenu(props: Readonly<{
 }>) {
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger aria-label="添加输入内容" className={styles.attachment_button} disabled={props.disabled} iconOnly variant="text">
+      <DropdownMenuTrigger aria-label="添加输入内容" className={composerStyles.round_button} disabled={props.disabled} iconOnly variant="text">
         <Icon name="plus" size={17} />
       </DropdownMenuTrigger>
       <DropdownMenuContent aria-label="添加输入内容" align="start" className={styles.hosting_menu}>
@@ -1105,7 +1079,6 @@ const NewSessionDraftComposer = observer(function NewSessionDraftComposer({
     },
     [draft_key, drafts],
   );
-  useEffect(() => resizeTextarea(textarea_ref.current), [draft?.text]);
   useEffect(() => {
     if (!agent_picker_open || !store.runtime_client) return;
     const client = store.runtime_client;
@@ -1489,7 +1462,7 @@ const NewSessionDraftComposer = observer(function NewSessionDraftComposer({
           />
         </section>
       </div>
-      <section className={styles.composer}>
+      <section className={composerStyles.surface}>
         <SlashCommandMenu
           active_index={slash_active_index}
           items={slash_items}
@@ -1588,7 +1561,7 @@ const NewSessionDraftComposer = observer(function NewSessionDraftComposer({
           </div>
         )}
         <AppComposerDraftReceiver text={draft.text} has_other_content={draft.attachments.length > 0 || draft.quotes.length > 0} on_fill={(text) => drafts.updateText(draft_key,text)} />
-          <textarea
+        <ComposerTextarea
           aria-label="输入消息"
           disabled={
             model_required ||
@@ -1612,22 +1585,13 @@ const NewSessionDraftComposer = observer(function NewSessionDraftComposer({
           }
           placeholder={model_required ? '请先选择一个可用模型' : '输入消息…  / 使用指令'}
           ref={textarea_ref}
-          rows={2}
           value={draft.text}
         />
-        <footer className={styles.composer_actions}>
-          <Tooltip content="添加附件">
-            <Button
-              aria-label="添加附件"
-              className={styles.attachment_button}
-              disabled={store.composer_pending || attachment_flow.pending || unresolved}
-              iconOnly
-              onClick={() => void attachment_flow.choose()}
-              variant="text"
-            >
-              <Icon name="plus" size={17} />
-            </Button>
-          </Tooltip>
+        <footer className={composerStyles.actions}>
+          <ComposerAttachmentButton
+            disabled={store.composer_pending || attachment_flow.pending || unresolved}
+            onClick={() => void attachment_flow.choose()}
+          />
           <ExecutionSettingsPopover
             approval_mode={draft.approval_mode}
             disabled={store.composer_pending || unresolved}
@@ -1666,18 +1630,13 @@ const NewSessionDraftComposer = observer(function NewSessionDraftComposer({
             open={active_overlay === 'model'}
             trigger_class_name={styles.model_selector}
           />
-          <button
+          <ComposerPrimaryButton
             aria-label={unresolved ? "重试确认首次发送" : "发送消息"}
-            className={styles.send_button}
-            data-action="send"
             title={application?.capabilities.input_intervention && !unresolved && !draft.goal_armed
               && slash_query === null ? sendShortcutLabel() : undefined}
             disabled={!can_send || (!unresolved && (model_required || capability_blocked)) || store.composer_pending || attachment_flow.pending || agent_preparing}
             onClick={() => void submitNewDraft()}
-            type="button"
-          >
-            <Icon name="arrow-down" size={20} />
-          </button>
+          />
         </footer>
       </section>
     </div>
@@ -1696,9 +1655,8 @@ function interventionShortcutLabel(): string {
   return isMacPlatform() ? 'Command + Enter' : 'Ctrl + Enter';
 }
 
-function sendShortcutLabel(feedback = false): string {
-  const intervention = `介入（${interventionShortcutLabel()}）`;
-  return feedback ? intervention : `发送（Enter）· ${intervention}`;
+function sendShortcutLabel(): string {
+  return `发送（Enter）· 介入（${interventionShortcutLabel()}）`;
 }
 
 function agentOptionValue(selection: CustomAgentSelection): string {
@@ -1820,7 +1778,7 @@ function ComposerAttachmentContext(
   return (
     <>
       {(context_items.length > 0 || props.paste_pending) && (
-        <div aria-label="待发送附件和引用" className={styles.attachment_list}>
+        <div aria-label="待发送附件和引用" className={composerStyles.attachment_list}>
           {order.flatMap((key) => {
             const item = by_key.get(key);
             if (!item) return [];
@@ -1829,7 +1787,7 @@ function ComposerAttachmentContext(
                 <div data-state="selected" key={item.key} title={item.quote.exact}>
                   <button
                     aria-label={`查看引用 ${item.quote.exact}`}
-                    className={styles.attachment_body}
+                    className={composerStyles.attachment_body}
                     onClick={() => setQuoteDetail(item.quote)}
                     type="button"
                   >
@@ -1840,7 +1798,7 @@ function ComposerAttachmentContext(
                   <button
                     aria-label={`移除引用 ${item.quote.exact}`}
                     disabled={props.remove_disabled}
-                    className={styles.attachment_remove}
+                    className={composerStyles.attachment_remove}
                     onClick={() => {
                       if (quote_detail?.quote_id === item.quote.quote_id) setQuoteDetail(null);
                       props.on_quote_remove?.(item.quote);
@@ -1853,34 +1811,22 @@ function ComposerAttachmentContext(
               ];
             const attachment = item.attachment;
             return [
-              <div data-state={attachment.state} key={item.key} title={attachment.error ?? attachment.original_name}>
-                <button
-                  aria-label={`查看附件 ${attachment.original_name}`}
-                  className={styles.attachment_body}
-                  onClick={() => setDetail(attachment)}
-                  type="button"
-                >
-                  <Icon name="paperclip" size={14} />
-                  <span>{attachment.original_name}</span>
-                  <small>{attachmentStateLabel(attachment)}</small>
-                </button>
-                <button
-                  aria-label={`移除附件 ${attachment.original_name}`}
-                  className={styles.attachment_remove}
-                  title={attachment.state === 'uploading' ? '取消上传' : '移除附件'}
-                  onClick={() => {
-                    if (detail?.selection_id === attachment.selection_id) setDetail(null);
-                    props.on_remove(attachment);
-                  }}
-                  type="button"
-                >
-                  <Icon name="x" size={13} />
-                </button>
-              </div>,
+              <ComposerAttachmentCard
+                key={item.key}
+                name={attachment.original_name}
+                state={attachment.state}
+                status={attachmentStateLabel(attachment)}
+                error={attachment.error ?? undefined}
+                on_open={() => setDetail(attachment)}
+                on_remove={() => {
+                  if (detail?.selection_id === attachment.selection_id) setDetail(null);
+                  props.on_remove(attachment);
+                }}
+              />,
             ];
           })}
           {props.paste_pending && (
-            <div className={styles.attachment_pending} role="status">
+            <div className={composerStyles.attachment_pending} role="status">
               正在添加图片…
             </div>
           )}
@@ -1931,13 +1877,6 @@ function handleComposerPaste(
     });
   }
   void paste_images(images);
-}
-
-function resizeTextarea(textarea: HTMLTextAreaElement | null) {
-  if (!textarea) return;
-  textarea.style.height = 'auto';
-  const line_height = 23;
-  textarea.style.height = `${Math.min(line_height * 8, Math.max(line_height * 2, textarea.scrollHeight))}px`;
 }
 
 function composerModelLabel(

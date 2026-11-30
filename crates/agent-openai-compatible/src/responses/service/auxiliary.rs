@@ -174,14 +174,10 @@ impl OpenAiResponsesService {
                 trace: context.trace.clone(),
                 method: "POST".into(),
                 url: join_endpoint(&self.base_url, endpoint),
-                headers: vec![
+                headers: self.credential.headers(vec![
                     ("content-type".into(), "application/json".into()),
                     ("accept".into(), "application/json".into()),
-                    (
-                        "authorization".into(),
-                        self.credential.authorization_header(),
-                    ),
-                ],
+                ]),
                 body: serde_json::to_vec(&body)
                     .map_err(|_| protocol("auxiliary request encoding failed"))?,
             };

@@ -65,350 +65,403 @@ impl VolatileRuntimeStore {
     }
 
     pub(super) fn accept_input(&self, input: NewStoredInput) -> StoreFuture<'_, AcceptedInput> {
-        Box::pin(async move {
-            let mut state = self.lock()?;
-            if let Some(key) = &input.idempotency_key {
-                if state.command_request(&input.session_id, key).is_some() {
-                    return Err(conflict("message request key belongs to a session command"));
-                }
-                if let Some(id) = state.message_request(&input.session_id, key) {
-                    let existing = state.input_projection(&input.session_id, id)?;
-                    return state.existing_input_acceptance(existing);
-                }
+        Box::pin(async move { Self::accept_input_locked(&mut *self.lock()?, input, false) })
+    }
+
+    pub(super) fn accept_input_locked(
+        state: &mut State,
+        input: NewStoredInput,
+        peer_admitted: bool,
+    ) -> Result<AcceptedInput, StoreError> {
+        if let Some(key) = &input.idempotency_key {
+            if state.command_request(&input.session_id, key).is_some() {
+                return Err(conflict("message request key belongs to a session command"));
             }
-            state.ensure_new_input_identity(
-                &input.session_id,
-                &input.input_id,
-                None,
-                &input.message.id,
+            if let Some(id) = state.message_request(&input.session_id, key) {
+                let existing = state.input_projection(&input.session_id, id)?;
+                return state.existing_input_acceptance(existing);
+            }
+        }
+        state.ensure_new_input_identity(
+            &input.session_id,
+            &input.input_id,
+            None,
+            &input.message.id,
+        )?;
+        if let Some(request) = &input.feedback_answer {
+            if request.session_id != input.session_id
+                || (request.mode != assistant_protocol::FeedbackMode::EndTurn
+                    && !matches!(
+                        input.cross_session.as_ref().map(|e| &e.binding),
+                        Some(CrossSessionInputBinding::ControllerDelivery { .. })
+                    ))
+                || request.status != assistant_protocol::FeedbackStatus::Answered
+            {
+                return Err(conflict("feedback input ownership mismatch"));
+            }
+            super::feedback::validate_feedback_mutation(
+                &state.feedback_projection(&input.session_id),
+                &crate::FeedbackMutation {
+                    request: request.clone(),
+                    expected_status: Some(assistant_protocol::FeedbackStatus::Pending),
+                },
             )?;
-            if let Some(request) = &input.feedback_answer {
-                if request.session_id != input.session_id
-                    || request.mode != assistant_protocol::FeedbackMode::EndTurn
-                    || request.status != assistant_protocol::FeedbackStatus::Answered
-                {
-                    return Err(conflict("feedback input ownership mismatch"));
-                }
-                super::feedback::validate_feedback_mutation(
-                    &state.feedback_projection(&input.session_id),
-                    &crate::FeedbackMutation {
-                        request: request.clone(),
-                        expected_status: Some(assistant_protocol::FeedbackStatus::Pending),
-                    },
-                )?;
+        }
+        validate_input_message_with_channel_source(
+            input.origin,
+            input.goal_binding.as_ref(),
+            input.cross_session.as_ref(),
+            input.channel_source.as_ref(),
+            &input.message,
+        )
+        .map_err(|_| conflict("input message origin or Goal binding is invalid"))?;
+        if let Some(crate::InputChannelSource::Device(source)) = input.channel_source.as_ref() {
+            let paired = state
+                .devices
+                .get(&source.device_id)
+                .is_some_and(|device| device.lifecycle == crate::DeviceLifecycle::Paired);
+            let target_is_active = state
+                .sessions
+                .get(&input.session_id)
+                .is_some_and(|session| session.lifecycle == StoredSessionLifecycle::Active);
+            if !paired || !target_is_active {
+                return Err(conflict("device input source is not authorized"));
             }
-            validate_input_message_with_channel_source(
-                input.origin,
-                input.goal_binding.as_ref(),
-                input.cross_session.as_ref(),
-                input.channel_source.as_ref(),
-                &input.message,
-            )
-            .map_err(|_| conflict("input message origin or Goal binding is invalid"))?;
-            if let Some(crate::InputChannelSource::Device(source)) = input.channel_source.as_ref() {
-                let paired = state
-                    .devices
-                    .get(&source.device_id)
-                    .is_some_and(|device| device.lifecycle == crate::DeviceLifecycle::Paired);
-                let target_is_active = state
+        }
+        validate_volatile_input_activation(state, &input)?;
+        validate_volatile_mcp_selection(state, &input)?;
+        if input.new_goal.is_some() && input.resumed_goal.is_some() {
+            return Err(conflict("input cannot start and resume a Goal together"));
+        }
+        if let Some(goal) = input.new_goal.as_ref() {
+            let binding = input
+                .goal_binding
+                .as_ref()
+                .ok_or_else(|| conflict("new Goal input has no Goal binding"))?;
+            let valid_origin = input.origin == InputOrigin::User
+                || (input.origin == InputOrigin::Runtime
+                    && input.cross_session.as_ref().is_some_and(|envelope| {
+                        matches!(
+                            envelope.binding,
+                            CrossSessionInputBinding::ControllerDelivery { .. }
+                        )
+                    }));
+            if !valid_origin
+                || goal.session_id != input.session_id
+                || goal.goal_id != binding.goal_id
+                || goal.generation != binding.generation
+                || goal.turn != binding.turn
+                || goal.objective.source_message_id != input.message.id
+                || state.goals.contains_key(&goal.session_id)
+            {
+                return Err(conflict("new Goal does not match its first input"));
+            }
+        }
+        if let Some(goal) = input.resumed_goal.as_ref() {
+            let binding = input
+                .goal_binding
+                .as_ref()
+                .ok_or_else(|| conflict("resumed Goal input has no Goal binding"))?;
+            let current = state
+                .goals
+                .get(&input.session_id)
+                .ok_or_else(|| conflict("resumed Goal does not exist"))?;
+            if goal.session_id != input.session_id
+                || goal.goal_id != binding.goal_id
+                || goal.generation != binding.generation
+                || goal.turn != binding.turn
+                || current.state != StoredGoalState::Paused
+                || goal.state != StoredGoalState::Running
+                || goal.pause_reason.is_some()
+                || goal.generation
+                    != current
+                        .generation
+                        .checked_add(1)
+                        .ok_or_else(|| conflict("Goal generation is exhausted"))?
+                || goal.turn
+                    != current
+                        .turn
+                        .checked_add(1)
+                        .ok_or_else(|| conflict("Goal turn is exhausted"))?
+                || goal.objective != current.objective
+                || goal.budget != current.budget
+                || goal.consecutive_failures != current.consecutive_failures
+                || goal.created_at_ms != current.created_at_ms
+                || goal.updated_at_ms < current.updated_at_ms
+                || goal.completed_at_ms.is_some()
+                || (input.origin == InputOrigin::Runtime
+                    && ((input.idempotency_key.is_some() && input.feedback_answer.is_none())
+                        || input.generated_title.is_some()
+                        || input.new_goal.is_some()))
+            {
+                return Err(conflict("resumed Goal projection is invalid"));
+            }
+        }
+        let mut schedule_delivery = None;
+        match input
+            .cross_session
+            .as_ref()
+            .map(|envelope| &envelope.binding)
+        {
+            Some(
+                CrossSessionInputBinding::AssistantMessage { .. }
+                | CrossSessionInputBinding::AssistantPeerDeleted { .. },
+            ) => {
+                if !peer_admitted {
+                    return Err(conflict("peer message requires atomic admission"));
+                }
+            }
+            Some(CrossSessionInputBinding::ControllerDelivery {
+                controller_session_id,
+                controller_run_id,
+                ..
+            }) => {
+                let source = state.sessions.get(controller_session_id);
+                let work_owner = source.and_then(|s| s.assistant_id.as_ref());
+                let source_valid = source.is_some_and(|s| {
+                    s.role == SessionRole::Controller
+                        && s.lifecycle == StoredSessionLifecycle::Active
+                }) && state.runs.get(controller_run_id).is_some_and(|r| {
+                    r.session_id == *controller_session_id
+                        && matches!(r.status, RunStatus::Running | RunStatus::Cancelling)
+                });
+                let target_valid = state.sessions.get(&input.session_id).is_some_and(|s| {
+                    s.role == SessionRole::Standard
+                        && s.lifecycle == StoredSessionLifecycle::Active
+                        && s.assistant_id.as_ref() == work_owner
+                        && match work_owner {
+                            Some(id) => state.assistants.get(id).is_some_and(|(a, _)| !a.deleting),
+                            None => s
+                                .proxy
+                                .as_ref()
+                                .is_some_and(|p| p.controller_session_id == *controller_session_id),
+                        }
+                });
+                let queue_exists = work_owner.is_none()
+                    && state.inputs.values().any(|i| {
+                        i.session_id == input.session_id && i.state == StoredInputState::Queued
+                    });
+                let starts_goal = input.new_goal.is_some();
+                if input.origin != InputOrigin::Runtime
+                    || input.goal_binding.is_some()
+                        != (starts_goal
+                            || input.feedback_answer.is_some() && input.resumed_goal.is_some())
+                    || input.skill_activation.is_some()
+                    || (input.resumed_goal.is_some() && input.feedback_answer.is_none())
+                    || input.generated_title.is_some()
+                    || input.idempotency_key.is_none()
+                    || !source_valid
+                    || !target_valid
+                    || queue_exists
+                {
+                    return Err(conflict("controller delivery is not currently accepted"));
+                }
+            }
+            Some(
+                CrossSessionInputBinding::AssistantHostRestart
+                | CrossSessionInputBinding::WorkSessionQuestion { .. },
+            ) => {
+                let owner = state
                     .sessions
                     .get(&input.session_id)
-                    .is_some_and(|session| session.lifecycle == StoredSessionLifecycle::Active);
-                if !paired || !target_is_active {
-                    return Err(conflict("device input source is not authorized"));
+                    .filter(|s| {
+                        s.role == SessionRole::Controller
+                            && s.lifecycle == StoredSessionLifecycle::Active
+                    })
+                    .and_then(|s| s.assistant_id.as_ref())
+                    .filter(|id| state.assistants.get(*id).is_some_and(|(a, _)| !a.deleting));
+                if owner.is_none() {
+                    return Err(conflict("work notification target is unavailable"));
                 }
-            }
-            validate_volatile_input_activation(&state, &input)?;
-            validate_volatile_mcp_selection(&state, &input)?;
-            if input.new_goal.is_some() && input.resumed_goal.is_some() {
-                return Err(conflict("input cannot start and resume a Goal together"));
-            }
-            if let Some(goal) = input.new_goal.as_ref() {
-                let binding = input
-                    .goal_binding
-                    .as_ref()
-                    .ok_or_else(|| conflict("new Goal input has no Goal binding"))?;
-                let valid_origin = input.origin == InputOrigin::User
-                    || (input.origin == InputOrigin::Runtime
-                        && input.cross_session.as_ref().is_some_and(|envelope| {
-                            matches!(
-                                envelope.binding,
-                                CrossSessionInputBinding::ControllerDelivery { .. }
-                            )
-                        }));
-                if !valid_origin
-                    || goal.session_id != input.session_id
-                    || goal.goal_id != binding.goal_id
-                    || goal.generation != binding.generation
-                    || goal.turn != binding.turn
-                    || goal.objective.source_message_id != input.message.id
-                    || state.goals.contains_key(&goal.session_id)
+                if let Some(CrossSessionInputBinding::WorkSessionQuestion {
+                    source_session_id,
+                    request_id,
+                }) = input.cross_session.as_ref().map(|e| &e.binding)
                 {
-                    return Err(conflict("new Goal does not match its first input"));
+                    let valid = state.sessions.get(source_session_id).is_some_and(|s| {
+                        s.role == SessionRole::Standard
+                            && s.lifecycle == StoredSessionLifecycle::Active
+                            && s.assistant_id.as_ref() == owner
+                    }) && state.feedback_projection(source_session_id).values().any(
+                        |q| {
+                            q.request_id == *request_id
+                                && q.status == assistant_protocol::FeedbackStatus::Pending
+                        },
+                    );
+                    if !valid {
+                        return Err(conflict("work question is no longer pending"));
+                    }
                 }
             }
-            if let Some(goal) = input.resumed_goal.as_ref() {
-                let binding = input
-                    .goal_binding
-                    .as_ref()
-                    .ok_or_else(|| conflict("resumed Goal input has no Goal binding"))?;
-                let current = state
-                    .goals
-                    .get(&input.session_id)
-                    .ok_or_else(|| conflict("resumed Goal does not exist"))?;
-                if goal.session_id != input.session_id
-                    || goal.goal_id != binding.goal_id
-                    || goal.generation != binding.generation
-                    || goal.turn != binding.turn
-                    || current.state != StoredGoalState::Paused
-                    || goal.state != StoredGoalState::Running
-                    || goal.pause_reason.is_some()
-                    || goal.generation
-                        != current
-                            .generation
-                            .checked_add(1)
-                            .ok_or_else(|| conflict("Goal generation is exhausted"))?
-                    || goal.turn
-                        != current
-                            .turn
-                            .checked_add(1)
-                            .ok_or_else(|| conflict("Goal turn is exhausted"))?
-                    || goal.objective != current.objective
-                    || goal.budget != current.budget
-                    || goal.consecutive_failures != current.consecutive_failures
-                    || goal.created_at_ms != current.created_at_ms
-                    || goal.updated_at_ms < current.updated_at_ms
-                    || goal.completed_at_ms.is_some()
-                    || (input.origin == InputOrigin::Runtime
-                        && (input.idempotency_key.is_some()
-                            || input.generated_title.is_some()
-                            || input.new_goal.is_some()))
+            Some(CrossSessionInputBinding::ScheduleReport { execution_id }) => {
+                let eligible =
+                    state
+                        .schedule_executions
+                        .get(execution_id)
+                        .is_some_and(|execution| {
+                            execution.record.settings.report_target
+                                != assistant_protocol::ScheduleReportTarget::None
+                                && execution.record.delivery.is_none()
+                                && !matches!(
+                                    execution.record.summary.status,
+                                    assistant_protocol::ScheduleExecutionStatus::Running
+                                        | assistant_protocol::ScheduleExecutionStatus::Skipped
+                                )
+                                && state
+                                    .schedules
+                                    .get(&execution.record.summary.schedule_id)
+                                    .is_some_and(|plan| !plan.deleting)
+                        });
+                if !eligible
+                    || !state
+                        .sessions
+                        .get(&input.session_id)
+                        .is_some_and(|session| {
+                            session.assistant_id.is_none()
+                                && session.role == SessionRole::Controller
+                                && session.lifecycle == StoredSessionLifecycle::Active
+                        })
                 {
-                    return Err(conflict("resumed Goal projection is invalid"));
+                    return Err(conflict("schedule report is not eligible"));
                 }
+                let message_id = assistant_protocol::MessageId::new(input.message.id.as_str())
+                    .map_err(|_| conflict("schedule report message identity is invalid"))?;
+                schedule_delivery = Some((
+                    execution_id.clone(),
+                    assistant_protocol::ScheduleDelivery {
+                        session_id: input.session_id.clone(),
+                        message_id,
+                    },
+                ));
             }
-            let mut schedule_delivery = None;
-            match input
-                .cross_session
-                .as_ref()
-                .map(|envelope| &envelope.binding)
-            {
-                Some(CrossSessionInputBinding::ControllerDelivery {
-                    controller_session_id,
-                    controller_run_id,
-                    ..
-                }) => {
-                    let source_valid =
-                        state
-                            .sessions
-                            .get(controller_session_id)
-                            .is_some_and(|session| {
-                                session.role == SessionRole::Controller
-                                    && session.lifecycle == StoredSessionLifecycle::Active
-                            })
-                            && state.runs.get(controller_run_id).is_some_and(|run| {
-                                run.session_id == *controller_session_id
-                                    && matches!(
-                                        run.status,
-                                        RunStatus::Running | RunStatus::Cancelling
-                                    )
-                            });
-                    let target_valid =
-                        state
-                            .sessions
-                            .get(&input.session_id)
-                            .is_some_and(|session| {
-                                session.role == SessionRole::Standard
-                                    && session.lifecycle == StoredSessionLifecycle::Active
-                                    && session.proxy.as_ref().is_some_and(|proxy| {
-                                        proxy.controller_session_id == *controller_session_id
-                                    })
-                            });
-                    let queue_exists = state.inputs.values().any(|candidate| {
+            Some(CrossSessionInputBinding::ProxyReport { .. }) => {
+                return Err(conflict(
+                    "proxy reports must be accepted through run settlement",
+                ));
+            }
+            None if input.origin == InputOrigin::User => {
+                let removed = state
+                    .inputs
+                    .values()
+                    .filter(|candidate| {
                         candidate.session_id == input.session_id
                             && candidate.state == StoredInputState::Queued
-                    });
-                    let starts_goal = input.new_goal.is_some();
-                    if input.origin != InputOrigin::Runtime
-                        || input.goal_binding.is_some() != starts_goal
-                        || input.skill_activation.is_some()
-                        || input.resumed_goal.is_some()
-                        || input.generated_title.is_some()
-                        || input.idempotency_key.is_none()
-                        || !source_valid
-                        || !target_valid
-                        || queue_exists
-                    {
-                        return Err(conflict("controller delivery is not currently accepted"));
-                    }
-                }
-                Some(CrossSessionInputBinding::ScheduleReport { execution_id }) => {
-                    let eligible =
-                        state
-                            .schedule_executions
-                            .get(execution_id)
-                            .is_some_and(|execution| {
-                                execution.record.settings.report_to_controller
-                                    && execution.record.delivery.is_none()
-                                    && !matches!(
-                                        execution.record.summary.status,
-                                        assistant_protocol::ScheduleExecutionStatus::Running
-                                            | assistant_protocol::ScheduleExecutionStatus::Skipped
-                                    )
-                                    && state
-                                        .schedules
-                                        .get(&execution.record.summary.schedule_id)
-                                        .is_some_and(|plan| !plan.deleting)
-                            });
-                    if !eligible
-                        || !state
-                            .sessions
-                            .get(&input.session_id)
-                            .is_some_and(|session| {
-                                session.role == SessionRole::Controller
-                                    && session.lifecycle == StoredSessionLifecycle::Active
+                            && candidate.cross_session.as_ref().is_some_and(|envelope| {
+                                matches!(
+                                    envelope.binding,
+                                    CrossSessionInputBinding::ControllerDelivery { .. }
+                                )
                             })
-                    {
-                        return Err(conflict("schedule report is not eligible"));
-                    }
-                    let message_id = assistant_protocol::MessageId::new(input.message.id.as_str())
-                        .map_err(|_| conflict("schedule report message identity is invalid"))?;
-                    schedule_delivery = Some((
-                        execution_id.clone(),
-                        assistant_protocol::ScheduleDelivery {
-                            session_id: input.session_id.clone(),
-                            message_id,
-                        },
-                    ));
+                    })
+                    .map(|candidate| candidate.input_id.clone())
+                    .collect::<std::collections::BTreeSet<_>>();
+                state
+                    .inputs
+                    .retain(|input_id, _| !removed.contains(input_id));
+                state.input_identities.retain(|id, _| !removed.contains(id));
+                state.runs.retain(|_, run| !removed.contains(&run.input_id));
+                state.skill_activations.retain(|_, activation| {
+                    !activation
+                        .input_id
+                        .as_ref()
+                        .is_some_and(|input_id| removed.contains(input_id))
+                });
+                state.mcp_input_selections.retain(|_, selection| {
+                    !selection
+                        .input_id
+                        .as_ref()
+                        .is_some_and(|input_id| removed.contains(input_id))
+                });
+                if let Some(session) = state.sessions.get_mut(&input.session_id) {
+                    session.proxy = None;
                 }
-                Some(CrossSessionInputBinding::ProxyReport { .. }) => {
-                    return Err(conflict(
-                        "proxy reports must be accepted through run settlement",
-                    ));
-                }
-                None if input.origin == InputOrigin::User => {
-                    let removed = state
-                        .inputs
-                        .values()
-                        .filter(|candidate| {
-                            candidate.session_id == input.session_id
-                                && candidate.state == StoredInputState::Queued
-                                && candidate.cross_session.as_ref().is_some_and(|envelope| {
-                                    matches!(
-                                        envelope.binding,
-                                        CrossSessionInputBinding::ControllerDelivery { .. }
-                                    )
-                                })
-                        })
-                        .map(|candidate| candidate.input_id.clone())
-                        .collect::<std::collections::BTreeSet<_>>();
-                    state
-                        .inputs
-                        .retain(|input_id, _| !removed.contains(input_id));
-                    state.input_identities.retain(|id, _| !removed.contains(id));
-                    state.runs.retain(|_, run| !removed.contains(&run.input_id));
-                    state.skill_activations.retain(|_, activation| {
-                        !activation
-                            .input_id
-                            .as_ref()
-                            .is_some_and(|input_id| removed.contains(input_id))
-                    });
-                    state.mcp_input_selections.retain(|_, selection| {
-                        !selection
-                            .input_id
-                            .as_ref()
-                            .is_some_and(|input_id| removed.contains(input_id))
-                    });
-                    if let Some(session) = state.sessions.get_mut(&input.session_id) {
-                        session.proxy = None;
-                    }
-                }
-                None => {}
             }
-            let queue_order = if input.feedback_answer.is_some()
-                || (input.origin == InputOrigin::Runtime
-                    && input.goal_binding.is_none()
-                    && input.cross_session.is_none()
-                    && input.channel_source.is_none())
-            {
-                for queued in state.inputs.values_mut().filter(|candidate| {
-                    candidate.session_id == input.session_id
-                        && candidate.state == StoredInputState::Queued
-                }) {
-                    queued.queue_order = queued.queue_order.saturating_add(1);
-                }
-                0
-            } else {
-                state.next_queue_order += 1;
-                state.next_queue_order
-            };
-            let stored = StoredInput {
-                agent_shell_target: input.agent_shell_target,
-                queue_order,
-                input_id: input.input_id.clone(),
-                session_id: input.session_id.clone(),
-                idempotency_key: input.idempotency_key,
-                agent_variant: input.agent_variant,
-                origin: input.origin,
-                goal_binding: input.goal_binding,
-                cross_session: input.cross_session,
-                channel_source: input.channel_source,
-                skill_activation: input.skill_activation.clone(),
-                user_message_id: input.message.id.clone(),
-                state: StoredInputState::Queued,
-                queued_message: Some(input.message),
-                accepted_at_ms: input.accepted_at_ms,
-            };
-            let session = state
-                .sessions
-                .get_mut(&stored.session_id)
-                .ok_or_else(|| conflict("input session does not exist"))?;
-            if session.lifecycle != StoredSessionLifecycle::Active {
-                return Err(conflict("input session is archived"));
+            None => {}
+        }
+        let queue_order = if input.feedback_answer.is_some()
+            || (input.origin == InputOrigin::Runtime
+                && input.goal_binding.is_none()
+                && input.cross_session.is_none()
+                && input.channel_source.is_none())
+        {
+            for queued in state.inputs.values_mut().filter(|candidate| {
+                candidate.session_id == input.session_id
+                    && candidate.state == StoredInputState::Queued
+            }) {
+                queued.queue_order = queued.queue_order.saturating_add(1);
             }
-            session.current_variant = stored.agent_variant;
-            if session.title_origin == SessionTitleOrigin::Generated
-                && let Some(title) = input.generated_title
-            {
-                session.title = title;
-            }
-            if let Some(goal) = input.new_goal {
-                state.goals.insert(goal.session_id.clone(), goal);
-            }
-            if let Some(goal) = input.resumed_goal {
-                state.goals.insert(goal.session_id.clone(), goal);
-            }
-            if let Some(request) = &input.feedback_answer {
-                state.record_feedback_request(request.clone());
-            }
+            0
+        } else {
+            state.next_queue_order += 1;
+            state.next_queue_order
+        };
+        let stored = StoredInput {
+            agent_shell_target: input.agent_shell_target,
+            queue_order,
+            input_id: input.input_id.clone(),
+            session_id: input.session_id.clone(),
+            idempotency_key: input.idempotency_key,
+            agent_variant: input.agent_variant,
+            origin: input.origin,
+            goal_binding: input.goal_binding,
+            cross_session: input.cross_session,
+            channel_source: input.channel_source,
+            skill_activation: input.skill_activation.clone(),
+            user_message_id: input.message.id.clone(),
+            state: StoredInputState::Queued,
+            queued_message: Some(input.message),
+            accepted_at_ms: input.accepted_at_ms,
+        };
+        let session = state
+            .sessions
+            .get_mut(&stored.session_id)
+            .ok_or_else(|| conflict("input session does not exist"))?;
+        if session.lifecycle != StoredSessionLifecycle::Active {
+            return Err(conflict("input session is archived"));
+        }
+        session.current_variant = stored.agent_variant;
+        if session.title_origin == SessionTitleOrigin::Generated
+            && let Some(title) = input.generated_title
+        {
+            session.title = title;
+        }
+        if let Some(goal) = input.new_goal {
+            state.goals.insert(goal.session_id.clone(), goal);
+        }
+        if let Some(goal) = input.resumed_goal {
+            state.goals.insert(goal.session_id.clone(), goal);
+        }
+        if let Some(request) = &input.feedback_answer {
+            state.record_feedback_request(request.clone());
+        }
+        state
+            .input_identities
+            .insert(stored.input_id.clone(), InputIdentity::from_input(&stored));
+        state.bind_chat_input(&stored);
+        state.inputs.insert(input.input_id, stored.clone());
+        if let Some(activation) = input.skill_activation {
+            let previous = state
+                .skill_activations
+                .insert(activation.activation_id.clone(), activation);
+            debug_assert!(previous.is_none(), "activation was prevalidated");
+        }
+        if let Some(selection) = input.mcp_selection {
             state
-                .input_identities
-                .insert(stored.input_id.clone(), InputIdentity::from_input(&stored));
-            state.inputs.insert(input.input_id, stored.clone());
-            if let Some(activation) = input.skill_activation {
-                let previous = state
-                    .skill_activations
-                    .insert(activation.activation_id.clone(), activation);
-                debug_assert!(previous.is_none(), "activation was prevalidated");
-            }
-            if let Some(selection) = input.mcp_selection {
-                state
-                    .mcp_input_selections
-                    .insert(selection.selection_id.clone(), selection);
-            }
-            if let Some((execution_id, delivery)) = schedule_delivery {
-                state
-                    .schedule_executions
-                    .get_mut(&execution_id)
-                    .expect("eligible schedule execution")
-                    .record
-                    .delivery = Some(delivery);
-            }
-            Ok(AcceptedInput::Control {
-                input: Box::new(stored),
-                run: None,
-                is_duplicate: false,
-            })
+                .mcp_input_selections
+                .insert(selection.selection_id.clone(), selection);
+        }
+        if let Some((execution_id, delivery)) = schedule_delivery {
+            state
+                .schedule_executions
+                .get_mut(&execution_id)
+                .expect("eligible schedule execution")
+                .record
+                .delivery = Some(delivery);
+        }
+        Ok(AcceptedInput::Control {
+            input: Box::new(stored),
+            run: None,
+            is_duplicate: false,
         })
     }
 
@@ -545,7 +598,8 @@ impl VolatileRuntimeStore {
                         && input.state == StoredInputState::Queued
                         && (input.origin == InputOrigin::User
                             || input.origin == InputOrigin::Runtime
-                                && input.cross_session.is_none()
+                                && (input.cross_session.is_none() || input.cross_session.as_ref().is_some_and(|e|
+                                     matches!(&e.binding, CrossSessionInputBinding::ControllerDelivery {controller_session_id,..} if state.sessions.get(controller_session_id).and_then(|s|s.assistant_id.as_ref()).is_some_and(|owner|state.sessions.get(&change.session_id).and_then(|s|s.assistant_id.as_ref()) == Some(owner)))))
                                 && input.channel_source.is_none())
                         && input.goal_binding.is_none()
                         && !state

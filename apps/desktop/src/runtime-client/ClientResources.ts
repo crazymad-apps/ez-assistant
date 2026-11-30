@@ -421,7 +421,7 @@ export function toolPath(
       : "";
   return `/sessions/${encodeURIComponent(owner.session_id)}${child}/messages/${encodeURIComponent(message)}/resources/${encodeURIComponent(resource)}`;
 }
-async function previewBlob(blob: Blob): Promise<native.AttachmentPreview> {
+export async function previewBlob(blob: Blob): Promise<native.AttachmentPreview> {
   const mime = blob.type.split(";")[0];
   const image = ["image/png", "image/jpeg", "image/gif", "image/webp"].includes(
     mime,

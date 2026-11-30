@@ -94,6 +94,14 @@ impl HostRunToolFactory {
 }
 
 impl RunToolFactory for HostRunToolFactory {
+    fn attachment_read_source(
+        &self,
+        attachment: &assistant_runtime::StoredAttachment,
+    ) -> Option<AbsolutePath> {
+        let relative = crate::storage::attachment_blob_path(attachment)?;
+        AbsolutePath::new(self.resources.paths.user_root.join("data").join(relative)).ok()
+    }
+
     fn background_shell(
         &self,
         shell: Option<&assistant_runtime::FrozenShellEnvironment>,
@@ -223,7 +231,8 @@ impl LocalToolResources {
         }
         register(
             &mut registry,
-            FsReadTool::new(self.filesystem.clone(), resolver.clone(), self.read_config),
+            FsReadTool::new(self.filesystem.clone(), resolver.clone(), self.read_config)
+                .with_read_source(request.attachment_read_source.clone()),
         )?;
         if request.read_image_enabled {
             register(
@@ -233,7 +242,8 @@ impl LocalToolResources {
                         Path::new(&request.environment.session_tool_image_directory).to_path_buf(),
                     )),
                     resolver.clone(),
-                ),
+                )
+                .with_read_source(request.attachment_read_source.clone()),
             )?;
         }
         register(
@@ -314,7 +324,8 @@ impl LocalToolResources {
         if let Some(inspector) = request.image_inspector {
             register(
                 &mut registry,
-                InspectImagesTool::new(inspector, resolver.clone()),
+                InspectImagesTool::new(inspector, resolver.clone())
+                    .with_read_source(request.attachment_read_source),
             )?;
         }
         // 校验当前 Session 冻结资源目录的类型边界。Authorizer 持有 Runtime Home
@@ -688,6 +699,7 @@ mod tests {
                 conversation_recall: conversation_recall.clone(),
                 conversation_recall_reader: conversation_recall,
                 image_inspector: None,
+                attachment_read_source: None,
                 read_image_enabled,
             })
             .expect("tool bundle")
@@ -724,6 +736,7 @@ mod tests {
                 conversation_recall: recall.clone(),
                 conversation_recall_reader: recall.clone(),
                 image_inspector: None,
+                attachment_read_source: None,
                 read_image_enabled: false,
             });
             assert_eq!(result.is_ok(), operating_system == std::env::consts::OS);

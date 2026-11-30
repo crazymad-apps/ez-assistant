@@ -6,14 +6,15 @@ use agent_types::{
 };
 use assistant_protocol::{
     ConversationInputSourceSnapshot, InputId, MessageId, ScheduleExecution, ScheduleExecutionId,
-    ScheduleExecutionStatus, ScheduleExecutionTarget, ScheduleId,
+    ScheduleExecutionStatus, ScheduleExecutionTarget, ScheduleId, ScheduleReportTarget, SessionId,
 };
 use tokio::time;
 
+use super::super::assistant::lookup_assistant;
 use crate::{
-    AssistantRuntime, CrossSessionInputBinding, CrossSessionInputEnvelope, InputOrigin,
-    NewStoredInput, ResolvedScheduleFile, RuntimeError, RuntimeResult, ScheduleMaintenance,
-    ScheduleReportCommit,
+    AssistantLookup, AssistantRuntime, CrossSessionInputBinding, CrossSessionInputEnvelope,
+    InputOrigin, NewStoredInput, ResolvedScheduleFile, RuntimeError, RuntimeResult,
+    ScheduleMaintenance, ScheduleReportCommit,
 };
 
 const REPORT_KIND: &str = "schedule_report";
@@ -142,10 +143,20 @@ impl AssistantRuntime {
         {
             return Ok(());
         }
-        if execution.settings.report_to_controller
+        if execution.settings.report_target != assistant_protocol::ScheduleReportTarget::None
             && execution.summary.status != ScheduleExecutionStatus::Skipped
         {
-            self.deliver_schedule_report(&execution).await?;
+            match self.report_session(&execution).await? {
+                Some(target) => self.deliver_schedule_report(&execution, target).await?,
+                // 目标已删除、归档或不再合格：不投递，改写为不汇报并标记失效，随后照常收尾。
+                None => self
+                    .store
+                    .drop_schedule_report_target(id.clone())
+                    .await
+                    .map_err(|error| {
+                        RuntimeError::from_store("drop schedule report target", error)
+                    })?,
+            }
         }
         self.store
             .finish_schedule_result(id)
@@ -154,14 +165,49 @@ impl AssistantRuntime {
         Ok(())
     }
 
-    /// 结果入队和回执共用 Store 事务。旧回执只用于恢复已有队列，不补跑旧通知。
-    async fn deliver_schedule_report(&self, execution: &ScheduleExecution) -> RuntimeResult<()> {
-        let controller = if let Some(delivery) = &execution.delivery {
-            self.prepared_session(&delivery.session_id).await?
-        } else {
-            let owner = self.ensure_controller_session(true).await?;
-            self.prepared_session(owner.id()).await?
-        };
+    /// 解析冻结目标对应的会话：已有投递回执时沿用原会话，用于恢复未投影的输入；
+    /// 协作会话须仍是活动的协作会话，助理须存在且未在删除，取其主控。
+    /// 目标已失效返回 `None`；读取类故障原样返回，由维护游标稍后重试。
+    async fn report_session(
+        &self,
+        execution: &ScheduleExecution,
+    ) -> RuntimeResult<Option<SessionId>> {
+        if let Some(delivery) = &execution.delivery {
+            return Ok(Some(delivery.session_id.clone()));
+        }
+        match &execution.settings.report_target {
+            ScheduleReportTarget::None => Ok(None),
+            ScheduleReportTarget::Session { session_id } => {
+                match self
+                    .validate_report_target(&execution.settings.report_target)
+                    .await
+                {
+                    Ok(()) => Ok(Some(session_id.clone())),
+                    Err(RuntimeError::InvalidRequest { .. }) => Ok(None),
+                    Err(other) => Err(other),
+                }
+            }
+            ScheduleReportTarget::Assistant { assistant_id } => match lookup_assistant(
+                self.store.as_ref(),
+                AssistantLookup::Id(assistant_id.clone()),
+            )
+            .await
+            {
+                Ok(Some(row)) => Ok(Some(row.controller_session_id)),
+                Ok(None) | Err(RuntimeError::AssistantDeleting) => Ok(None),
+                Err(other) => Err(other),
+            },
+        }
+    }
+
+    /// 结果入队和回执共用 Store 事务，Store 在同一事务中复核目标仍然合格。
+    /// 旧回执只用于恢复已有队列，不补跑旧通知。只持有目标会话的 gate，提交后释放再投影。
+    async fn deliver_schedule_report(
+        &self,
+        execution: &ScheduleExecution,
+        target: SessionId,
+    ) -> RuntimeResult<()> {
+        let controller = self.prepared_session(&target).await?;
         let mutation = controller.mutation().await;
         controller.ensure_healthy()?;
         let variant = controller.lock_state()?.current_variant;
@@ -181,6 +227,7 @@ impl AssistantRuntime {
                     origin: InputOrigin::Runtime,
                     goal_binding: None,
                     cross_session: Some(CrossSessionInputEnvelope {
+                        chain_id: None,
                         binding: CrossSessionInputBinding::ScheduleReport {
                             execution_id: id.clone(),
                         },
@@ -221,7 +268,10 @@ impl AssistantRuntime {
             .map_err(|error| RuntimeError::from_store("finish schedule deletion", error))
     }
 
-    pub(super) async fn wait_for_schedule_deletion(&self, id: &ScheduleId) -> RuntimeResult<()> {
+    pub(in crate::runtime) async fn wait_for_schedule_deletion(
+        &self,
+        id: &ScheduleId,
+    ) -> RuntimeResult<()> {
         time::timeout(self.config.shutdown_timeout, async {
             loop {
                 let _operation = self.operation_gate.read().await;

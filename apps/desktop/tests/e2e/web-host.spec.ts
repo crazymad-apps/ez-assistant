@@ -166,7 +166,8 @@ async function runtimeCommand<T>(type: string, payload: object): Promise<T> {
   return (await response.json() as { result: { payload: { payload: T } } }).result.payload.payload;
 }
 
-test("主控与普通会话都能 refresh，Skill 新目录即时更新且不创建 Run", async ({ page }, info) => {
+// v0.34.0 旧主控已退役，助理主控会话不对客户端公开，这里只验证普通会话的刷新。
+test("普通会话 refresh 后 Skill 新目录即时更新且不创建 Run", async ({ page }, info) => {
   const before = await runtimeCommand<ListSessionsResult>("list_sessions", { limit: 10000 });
   const prompts = new Map<string, string[]>();
   const existing_runs = new Map<string, string[]>();
@@ -185,42 +186,40 @@ test("主控与普通会话都能 refresh，Skill 新目录即时更新且不创
   await page.getByRole("button", { name: "进入项目" }).click();
   await expect(page.locator("[data-workspace-transition]")).toHaveAttribute("data-workspace-transition", "complete");
   const input = page.getByRole("textbox", { name: "输入消息" });
-  for (const controller of [true, false]) {
-    if (controller) await page.getByRole("button", { name: "助理会话" }).click();
-    else await page.getByText("M2 临时会话", { exact: true }).first().click();
-    // 文件在会话创建后新增：无需 refresh 就能从两个角色的选择器读取。
-    await input.fill("/skill");
-    await input.press("Enter");
-    await expect(page.getByRole("option", { name: /refresh-check/ })).toBeVisible();
-    await page.getByRole("combobox", { name: "搜索技能" }).press("Escape");
-    const description = controller ? "Changed before controller refresh" : "Changed before session refresh";
-    await writeFile(join(directory, "SKILL.md"), `---
+  await expect(page.getByRole("button", { name: "助理会话", exact:true })).toHaveCount(0);
+  await page.getByText("M2 临时会话", { exact: true }).first().click();
+  // 文件在会话创建后新增：无需 refresh 就能从会话选择器读取。
+  await input.fill("/skill");
+  await input.press("Enter");
+  await expect(page.getByRole("option", { name: /refresh-check/ })).toBeVisible();
+  await page.getByRole("combobox", { name: "搜索技能" }).press("Escape");
+  const description = "Changed before session refresh";
+  await writeFile(join(directory, "SKILL.md"), `---
 name: refresh-check
 description: ${description}
 ---
 Current fixture instructions.
 `);
-    await input.fill("/skill");
-    await input.press("Enter");
-    await expect(page.getByRole("option", { name: /refresh-check/ })).toContainText(description);
-    await page.getByRole("combobox", { name: "搜索技能" }).press("Escape");
-    const skills = page.getByRole("button", { name: "技能", exact: true });
-    await skills.click();
-    await skills.click();
-    await expect(page.getByText("refresh-check", { exact: true })).toBeVisible();
-    await input.fill("/skill refresh");
-    await input.press("Enter");
-    const skill_snapshot = await runtimeCommand<{ snapshot: { skills: unknown[] } }>("list_skills", { include_plugins: true });
-    await expect(page.getByRole("article", { name: "技能刷新完成", exact: true })).toContainText(`${skill_snapshot.snapshot.skills.length} 个技能`);
-    await input.fill("/skill");
-    await input.press("Enter");
-    await expect(page.getByRole("option", { name: /refresh-check/ })).toBeVisible();
-    await page.getByRole("combobox", { name: "搜索技能" }).press("Escape");
-    await input.fill("/mcp refresh");
-    await input.press("Enter");
-    await expect(page.getByRole("article", { name: "MCP 刷新完成", exact: true })).toBeVisible();
-    await page.screenshot({ path: info.outputPath(controller ? "controller-refresh.png" : "session-refresh.png") });
-  }
+  await input.fill("/skill");
+  await input.press("Enter");
+  await expect(page.getByRole("option", { name: /refresh-check/ })).toContainText(description);
+  await page.getByRole("combobox", { name: "搜索技能" }).press("Escape");
+  const skills = page.getByRole("button", { name: "技能", exact: true });
+  await skills.click();
+  await skills.click();
+  await expect(page.getByText("refresh-check", { exact: true })).toBeVisible();
+  await input.fill("/skill refresh");
+  await input.press("Enter");
+  const skill_snapshot = await runtimeCommand<{ snapshot: { skills: unknown[] } }>("list_skills", { include_plugins: true });
+  await expect(page.getByRole("article", { name: "技能刷新完成", exact: true })).toContainText(`${skill_snapshot.snapshot.skills.length} 个技能`);
+  await input.fill("/skill");
+  await input.press("Enter");
+  await expect(page.getByRole("option", { name: /refresh-check/ })).toBeVisible();
+  await page.getByRole("combobox", { name: "搜索技能" }).press("Escape");
+  await input.fill("/mcp refresh");
+  await input.press("Enter");
+  await expect(page.getByRole("article", { name: "MCP 刷新完成", exact: true })).toBeVisible();
+  await page.screenshot({path: info.outputPath("session-refresh.png")});
   const snapshot = await runtimeCommand<ListSessionsResult>("list_sessions", { limit: 10000 });
   for (const session of snapshot.sessions) {
     const result = await runtimeCommand<{ runs: RunSnapshot[] }>("list_runs", { session_id: session.session_id });
@@ -305,7 +304,7 @@ test("C03 Web 可创建个人智能体、选择并冻结到新会话", async ({ 
   await page.getByRole("textbox", { name: "说明" }).fill("隔离验收用个人智能体");
   await page.getByRole("textbox", { name: "完整提示词" }).fill("请简明回答。");
   await page.getByRole("button", { name: "保存智能体" }).click();
-  await expect(page.getByRole("button", { name: /Web C03 助手/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Web C03 助手 .*个人$/ })).toBeVisible();
   await page.getByRole("button", { name: "关闭设置" }).click();
   const before = await runtimeCommand<ListSessionsResult>("list_sessions", { limit: 10000 });
   await page.getByRole("button", { name: "新建会话" }).click();
@@ -338,7 +337,7 @@ test("C03 缺少插件候选时保留草稿并提供处理入口", async ({ page
   await page.getByRole("textbox", { name: "默认技能名称 1" }).fill("missing-skill");
   await page.getByRole("textbox", { name: "默认技能所属插件 1" }).fill("missing-plugin");
   await page.getByRole("button", { name: "保存智能体" }).click();
-  await expect(page.getByRole("button", { name: /缺包测试智能体/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^缺包测试智能体 .*个人$/ })).toBeVisible();
   await page.getByRole("button", { name: "关闭设置" }).click();
   await page.getByRole("button", { name: "新建会话" }).click();
   await page.getByRole("button", { name: "选择智能体" }).click();

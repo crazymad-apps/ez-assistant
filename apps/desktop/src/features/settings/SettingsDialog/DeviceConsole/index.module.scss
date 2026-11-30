@@ -488,8 +488,8 @@
 
 .ms_input {
   width: 82px;
-  height: 30px;
-  min-height: 30px;
+  height: var(--ez-control-height-default);
+  min-height: var(--ez-control-height-default);
   padding: 0 8px;
   border: 1px solid var(--ez-border-strong);
   border-radius: var(--ez-radius-small);

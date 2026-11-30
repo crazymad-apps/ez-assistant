@@ -17,10 +17,46 @@ impl VolatileRuntimeStore {
     ) -> StoreFuture<'_, StoredSession> {
         Box::pin(async move {
             let mut state = self.lock()?;
+            if let Some(id) = &session.work_owner {
+                if session.role != SessionRole::Standard
+                    || session.assistant.is_some()
+                    || !state.assistants.get(id).is_some_and(|(a, _)| !a.deleting)
+                {
+                    return Err(conflict("work session owner unavailable"));
+                }
+                if let Some(existing) = state.sessions.get(&session.session_id)
+                    && existing.assistant_id.as_ref() == Some(id)
+                    && existing.role == SessionRole::Standard
+                {
+                    return Ok(existing.clone());
+                }
+                if state
+                    .sessions
+                    .values()
+                    .filter(|s| {
+                        s.assistant_id.as_ref() == Some(id)
+                            && s.role == SessionRole::Standard
+                            && s.lifecycle == StoredSessionLifecycle::Active
+                    })
+                    .count()
+                    >= crate::MAX_ASSISTANT_WORK_SESSIONS
+                {
+                    return Err(conflict("archive a work session before creating another"));
+                }
+            }
             if state.sessions.contains_key(&session.session_id) {
                 return Err(conflict("session already exists in runtime storage"));
             }
+            let assistant_id = session
+                .assistant
+                .as_ref()
+                .map(|a| a.snapshot.assistant_id.clone())
+                .or(session.work_owner);
+            if let Some(a) = session.assistant {
+                state.insert_assistant(a, session.session_id.clone())?;
+            }
             let stored = StoredSession {
+                assistant_id,
                 context_management_mode: None,
                 server_history_key: None,
                 custom_agent: session.custom_agent,
@@ -617,6 +653,7 @@ impl VolatileRuntimeStore {
             let message_count = u64::try_from(conversation.messages.len())
                 .map_err(|_| conflict("fork conversation is too large"))?;
             let stored = StoredSession {
+                assistant_id: None,
                 context_management_mode: None,
                 server_history_key: None,
                 custom_agent: fork.session.custom_agent,
@@ -870,6 +907,9 @@ pub(super) fn purge_session(state: &mut State, id: &SessionId) {
     state
         .attachments
         .retain(|_, attachment| attachment.session_id != *id);
+    state
+        .file_imports
+        .retain(|_, attachment| state.attachments.contains_key(attachment));
     state
         .skill_activations
         .retain(|_, activation| activation.session_id != *id);

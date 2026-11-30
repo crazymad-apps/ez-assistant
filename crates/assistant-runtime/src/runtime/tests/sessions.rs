@@ -151,8 +151,10 @@ async fn plugin_skill_wins_over_same_named_independent_skill_in_catalog_and_mana
     );
 }
 
+/// F03：重载配置不再创建旧主控；启动时的删除步骤清除升级前遗留的旧主控。
+/// 主控角色对归档、删除和分叉的限制保持不变。
 #[tokio::test]
-async fn config_reload_ensures_one_controller_and_role_restricts_lifecycle_operations() {
+async fn config_reload_no_longer_creates_a_controller_and_retirement_removes_legacy_ones() {
     let source = Arc::new(MutableConfigSource::new(TEST_CONFIG.to_owned()));
     let runtime = AssistantRuntime::new(
         RuntimeConfig::new(NonZeroUsize::new(32).expect("capacity")),
@@ -162,42 +164,35 @@ async fn config_reload_ensures_one_controller_and_role_restricts_lifecycle_opera
         static_run_tool_factory(ToolSetSnapshot::default()),
         Arc::new(TestChildWorkspaceFactory::default()),
     );
-
-    runtime
-        .reload_config(assistant_protocol::ReloadConfigRequest::default())
-        .await
-        .expect("reload creates controller");
-    runtime
-        .reload_config(assistant_protocol::ReloadConfigRequest::default())
-        .await
-        .expect("second reload reuses controller");
+    for _ in 0..2 {
+        runtime
+            .reload_config(assistant_protocol::ReloadConfigRequest::default())
+            .await
+            .expect("reload");
+    }
+    assert!(runtime.controller_summaries().await.unwrap().is_empty());
     let application = runtime
         .get_application_snapshot(Default::default())
         .await
         .expect("application snapshot")
         .snapshot
         .value;
-    assert!(
-        application
-            .session_groups
-            .iter()
-            .all(|group| group.sessions.is_empty())
-    );
-    let controller = runtime.controller_summary().await.unwrap();
-    assert_eq!(controller.title, "主控会话");
-    assert_eq!(
-        controller.role,
-        assistant_protocol::SessionRoleSnapshot::Controller
-    );
-    assert_eq!(controller.proxy, None);
     assert_eq!(
         application.controller_availability,
-        assistant_protocol::ControllerAvailabilitySnapshot::Available {
-            session_id: controller.session_id.clone(),
-        }
+        assistant_protocol::ControllerAvailabilitySnapshot::default()
     );
     assert_eq!(application.additional_controller_count, 0);
 
+    // 模拟升级前遗留的旧主控。
+    let controller = runtime
+        .create_session_inner(
+            assistant_protocol::CreateSessionRequest::default(),
+            crate::SessionRole::Controller,
+            "主控会话",
+        )
+        .await
+        .expect("legacy controller fixture")
+        .session;
     let archive = runtime
         .archive_session(assistant_protocol::ArchiveSessionRequest {
             session_id: controller.session_id.clone(),
@@ -231,38 +226,15 @@ async fn config_reload_ensures_one_controller_and_role_restricts_lifecycle_opera
         assistant_protocol::RuntimeErrorCode::SessionRoleRestricted
     );
 
-    runtime
-        .create_session_inner(
-            assistant_protocol::CreateSessionRequest::default(),
-            crate::SessionRole::Controller,
-            "Secondary Controller",
-        )
-        .await
-        .expect("storage permits another controller");
-    let application = runtime
-        .get_application_snapshot(Default::default())
-        .await
-        .expect("multi-controller snapshot")
-        .snapshot
-        .value;
-    let mut controllers = runtime.controller_summaries().await.unwrap();
-    controllers.sort_by(|left, right| {
-        left.created_at_ms
-            .cmp(&right.created_at_ms)
-            .then_with(|| left.session_id.cmp(&right.session_id))
-    });
-    assert_eq!(controllers.len(), 2);
-    assert_eq!(application.additional_controller_count, 1);
-    assert_eq!(
-        application.controller_availability,
-        assistant_protocol::ControllerAvailabilitySnapshot::Available {
-            session_id: controllers[0].session_id.clone(),
-        }
-    );
+    assert_eq!(runtime.retire_legacy_controllers().await.unwrap(), 1);
+    assert!(runtime.controller_summaries().await.unwrap().is_empty());
+    assert!(runtime.session(&controller.session_id).await.is_err());
+    // 再次执行不产生变化。
+    assert_eq!(runtime.retire_legacy_controllers().await.unwrap(), 0);
 }
 
 #[tokio::test]
-async fn missing_configuration_allows_controller_setup_without_a_model() {
+async fn missing_configuration_does_not_create_a_controller() {
     let runtime = AssistantRuntime::new(
         RuntimeConfig::new(NonZeroUsize::new(32).expect("capacity")),
         Arc::new(MissingConfigSource),
@@ -289,13 +261,11 @@ async fn missing_configuration_allows_controller_setup_without_a_model() {
     );
     assert!(application.providers.is_empty());
     assert!(application.model_settings.default_model.is_none());
-    let controller = runtime.controller_summary().await.unwrap();
-    assert!(controller.model_selection.is_none());
+    // F03：缺少配置时也不再创建旧主控。
+    assert!(runtime.controller_summaries().await.unwrap().is_empty());
     assert_eq!(
         application.controller_availability,
-        assistant_protocol::ControllerAvailabilitySnapshot::Available {
-            session_id: controller.session_id.clone()
-        }
+        assistant_protocol::ControllerAvailabilitySnapshot::default()
     );
     assert_eq!(application.additional_controller_count, 0);
 }
@@ -489,7 +459,7 @@ async fn controller_session_can_be_cleared_without_changing_its_role() {
     );
     assert_eq!(
         runtime
-            .controller_sessions()
+            .controller_summaries()
             .await
             .expect("controllers")
             .len(),
@@ -1175,4 +1145,381 @@ async fn model_factory_failure_atomically_commits_the_user_message_and_input() {
             .queued_input_count,
         0
     );
+}
+
+#[tokio::test]
+async fn assistant_creation_is_atomic_idempotent_and_separate_from_legacy_controller() {
+    use assistant_protocol::{
+        CreateAssistantRequest, CustomAgentConfig, CustomAgentSelection, CustomAgentSource,
+        SavePersonalAgentRequest, UpdateAssistantRequest,
+    };
+    let runtime = runtime(empty_model());
+    runtime
+        .save_personal_agent(SavePersonalAgentRequest {
+            expected_revision: None,
+            config: CustomAgentConfig {
+                name: "review".into(),
+                description: String::new(),
+                prompt: "Review".into(),
+                skills: vec![],
+                mcp: vec![],
+            },
+        })
+        .await
+        .unwrap();
+    let expert = CustomAgentSelection {
+        name: "review".into(),
+        source: CustomAgentSource::Personal,
+    };
+    let create = CreateAssistantRequest {
+        name: "  助理  ".into(),
+        model_selection: None,
+        specialist_agents: vec![expert.clone()],
+        capabilities: Default::default(),
+        idempotency_key: assistant_protocol::IdempotencyKey::new("same").unwrap(),
+    };
+    let (first, retried) = tokio::join!(
+        runtime.create_assistant(create.clone()),
+        runtime.create_assistant(create)
+    );
+    let a = first.unwrap();
+    assert_eq!(a, retried.unwrap());
+    assert_eq!(a.specialist_agents, [expert]);
+    // 协作侧列表只含不属于助理的会话；这里用一个普通会话代替已删除的旧主控做对照。
+    let regular = runtime
+        .create_session(CreateSessionRequest::default())
+        .await
+        .unwrap()
+        .session;
+    assert_eq!(runtime.list_assistants().await.unwrap().assistants.len(), 1);
+    let rows = runtime
+        .list_sessions(Default::default())
+        .await
+        .unwrap()
+        .sessions;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].session_id, regular.session_id);
+    let patch = |value| serde_json::from_value::<UpdateAssistantRequest>(value).unwrap();
+    let update = runtime
+        .update_assistant(patch(
+            serde_json::json!({"assistant_id":a.assistant_id,"name":"独立","specialist_agents":[]}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(update.name, "独立");
+    assert!(update.specialist_agents.is_empty());
+    let bad = runtime
+        .update_assistant(patch(serde_json::json!({
+            "assistant_id": a.assistant_id, "name": "覆盖",
+            "specialist_agents": [{"name": "missing", "source": {"type": "personal"}}],
+        })))
+        .await;
+    assert!(matches!(bad, Err(RuntimeError::InvalidRequest { .. })));
+    assert_eq!(
+        runtime.list_assistants().await.unwrap().assistants[0].assistant,
+        update
+    );
+}
+
+#[tokio::test]
+async fn assistant_inbox_retries_and_failed_runs_keep_one_durable_message() {
+    use assistant_protocol::{
+        AssistantOwnerStatus, CreateAssistantRequest, GetAssistantChatRequest,
+        SendAssistantMessageRequest,
+    };
+    let runtime = Arc::new(runtime(empty_model()));
+    runtime.start_assistant_chat().await.unwrap();
+    let assistant = runtime
+        .create_assistant(
+            serde_json::from_value::<CreateAssistantRequest>(
+                serde_json::json!({"name":"test","idempotency_key":"create"}),
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap()
+        .assistant_id;
+    let request: SendAssistantMessageRequest = serde_json::from_value(serde_json::json!({
+        "assistant_id": assistant, "idempotency_key": "retry", "parts": [{"type":"text","text":"保存原文"}]
+    }))
+    .unwrap();
+    let mut events = runtime.subscribe_events();
+    let (first, retry) = tokio::join!(
+        runtime.send_assistant_message(request.clone()),
+        runtime.send_assistant_message(request)
+    );
+    let original = first.unwrap();
+    assert_eq!(original.message_id, retry.unwrap().message_id);
+    let page = GetAssistantChatRequest {
+        assistant_id: assistant.clone(),
+        before_sequence: None,
+        limit: None,
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let event = events.recv().await.unwrap();
+            if let assistant_protocol::RuntimeEvent::AssistantChatChanged { assistant_id, .. } =
+                event
+                && assistant_id == assistant
+            {
+                let messages = runtime
+                    .get_assistant_chat(page.clone())
+                    .await
+                    .unwrap()
+                    .messages;
+                assert_eq!(messages.len(), 1);
+                assert_eq!(messages[0].parts, original.parts);
+                if messages[0].owner_status == Some(AssistantOwnerStatus::Failed) {
+                    break;
+                }
+            }
+        }
+    })
+    .await
+    .expect("IM reflects processing failure");
+    runtime.shutdown(ShutdownRuntimeRequest {}).await.unwrap();
+}
+
+#[tokio::test]
+async fn assistant_confirmation_expires_and_marked_owner_is_recovered_without_replaying_input() {
+    use assistant_protocol::{DeleteAssistantRequest, PrepareDeleteAssistantRequest};
+    let store = Arc::new(crate::storage::VolatileRuntimeStore::default());
+    let config = || RuntimeConfig::new(NonZeroUsize::new(32).unwrap());
+    let runtime = Arc::new(runtime_with_store(empty_model(), store.clone(), config()).await);
+    let create = |key: &str| {
+        serde_json::from_value(serde_json::json!({"name":key,"idempotency_key":key})).unwrap()
+    };
+    let owner = runtime
+        .create_assistant(create("owner"))
+        .await
+        .unwrap()
+        .assistant_id;
+    let other = runtime
+        .create_assistant(create("other"))
+        .await
+        .unwrap()
+        .assistant_id;
+    let prepare = PrepareDeleteAssistantRequest {
+        assistant_id: owner.clone(),
+    };
+    let token = runtime
+        .prepare_delete_assistant(prepare.clone())
+        .await
+        .unwrap()
+        .confirmation_token;
+    runtime
+        .delete_confirmations
+        .lock()
+        .unwrap()
+        .get_mut(&token)
+        .unwrap()
+        .expires_at_ms = 0;
+    assert!(
+        runtime
+            .delete_assistant(DeleteAssistantRequest {
+                assistant_id: owner.clone(),
+                confirmation_token: token
+            })
+            .await
+            .is_err()
+    );
+    assert_eq!(runtime.list_assistants().await.unwrap().assistants.len(), 2);
+    let mut events = runtime.subscribe_events();
+    let token = runtime
+        .prepare_delete_assistant(prepare)
+        .await
+        .unwrap()
+        .confirmation_token;
+    runtime
+        .delete_assistant(DeleteAssistantRequest {
+            assistant_id: owner.clone(),
+            confirmation_token: token,
+        })
+        .await
+        .unwrap();
+    assert!(
+        matches!(events.recv().await.unwrap(),RuntimeEvent::AssistantDeleted{assistant_id} if assistant_id==owner)
+    );
+    let session = store
+        .assistant_deletion_scope(other.clone())
+        .await
+        .unwrap()
+        .unwrap()
+        .sessions
+        .remove(0);
+    store.mark_assistant_deleting(other, 1).await.unwrap();
+    drop(runtime);
+    let recovered = runtime_with_store(empty_model(), store, config()).await;
+    assert!(
+        recovered
+            .list_assistants()
+            .await
+            .unwrap()
+            .assistants
+            .is_empty()
+    );
+    assert!(recovered.session(&session).await.is_err());
+}
+
+#[tokio::test]
+async fn assistant_deletion_returns_while_a_session_stays_busy_and_finishes_later() {
+    use assistant_protocol::{DeleteAssistantRequest, PrepareDeleteAssistantRequest};
+    let store = Arc::new(crate::storage::VolatileRuntimeStore::default());
+    let config = RuntimeConfig::new(NonZeroUsize::new(32).unwrap());
+    let runtime = Arc::new(runtime_with_store(empty_model(), store.clone(), config).await);
+    let assistant = runtime
+        .create_assistant(
+            serde_json::from_value(serde_json::json!({"name":"busy","idempotency_key":"busy"}))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+        .assistant_id;
+    let controller = store
+        .assistant_deletion_scope(assistant.clone())
+        .await
+        .unwrap()
+        .unwrap()
+        .sessions
+        .remove(0);
+    let session = runtime.session(&controller).await.unwrap();
+    // 模拟不响应取消的执行：删除请求不能无限等待它停下。
+    session.lock_state().unwrap().is_queue_driver_running = true;
+    let token = runtime
+        .prepare_delete_assistant(PrepareDeleteAssistantRequest {
+            assistant_id: assistant.clone(),
+        })
+        .await
+        .unwrap()
+        .confirmation_token;
+    let removed = runtime
+        .delete_assistant(DeleteAssistantRequest {
+            assistant_id: assistant.clone(),
+            confirmation_token: token,
+        })
+        .await
+        .unwrap();
+    assert_eq!(removed, vec![controller.clone()]);
+    assert!(
+        runtime
+            .list_assistants()
+            .await
+            .unwrap()
+            .assistants
+            .is_empty()
+    );
+    assert!(runtime.session(&controller).await.is_ok());
+
+    session.lock_state().unwrap().is_queue_driver_running = false;
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while runtime.session(&controller).await.is_ok() {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("background deletion finishes once the session is idle");
+    assert!(
+        store
+            .assistant_deletion_scope(assistant)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn assistant_deletion_deadline_covers_admission_and_post_commit_locks() {
+    use assistant_protocol::{DeleteAssistantRequest, PrepareDeleteAssistantRequest};
+    let store = Arc::new(crate::storage::VolatileRuntimeStore::default());
+    let runtime = Arc::new(
+        runtime_with_store(
+            empty_model(),
+            store.clone(),
+            RuntimeConfig::new(NonZeroUsize::new(32).unwrap()),
+        )
+        .await,
+    );
+    let assistant = runtime
+        .create_assistant(
+            serde_json::from_value(serde_json::json!({"name":"queued","idempotency_key":"queued"}))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+        .assistant_id;
+    let controller = store
+        .assistant_deletion_scope(assistant.clone())
+        .await
+        .unwrap()
+        .unwrap()
+        .sessions
+        .remove(0);
+    let session = runtime.session(&controller).await.unwrap();
+    let token = runtime
+        .prepare_delete_assistant(PrepareDeleteAssistantRequest {
+            assistant_id: assistant.clone(),
+        })
+        .await
+        .unwrap()
+        .confirmation_token;
+    let request = DeleteAssistantRequest {
+        assistant_id: assistant,
+        confirmation_token: token,
+    };
+    let guard = runtime.operation_gate.read().await;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        runtime.delete_assistant_with_notification(
+            request.clone(),
+            tokio::time::Instant::now() + std::time::Duration::from_millis(80),
+            move |_| {
+                let _ = tx.send(());
+            },
+        ),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        result,
+        Err(RuntimeError::AssistantDeletionTimeout)
+    ));
+    drop(guard);
+    assert!(rx.await.is_err());
+    assert_eq!(runtime.list_assistants().await.unwrap().assistants.len(), 1);
+
+    // 同一 token 可安全重试。持久标记已成功，即使 Session mutation 仍被占用也返回已受理。
+    let mutation = session.mutation().await;
+    let (marked_tx, marked_rx) = tokio::sync::oneshot::channel();
+    let ids = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        runtime.delete_assistant_with_notification(
+            request,
+            tokio::time::Instant::now() + std::time::Duration::from_millis(100),
+            move |sessions| {
+                let _ = marked_tx.send(sessions);
+            },
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(ids, vec![controller.clone()]);
+    assert_eq!(marked_rx.await.unwrap(), ids);
+    assert!(
+        runtime
+            .list_assistants()
+            .await
+            .unwrap()
+            .assistants
+            .is_empty()
+    );
+    drop(mutation);
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while runtime.session(&controller).await.is_ok() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
 }

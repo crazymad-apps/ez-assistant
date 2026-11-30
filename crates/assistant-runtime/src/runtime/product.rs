@@ -1644,15 +1644,15 @@ impl AssistantRuntime {
             let source_by_message = state
                 .inputs
                 .values()
-                .map(|input| {
-                    (
+                .filter_map(|input| {
+                    Some((
                         input.stored.user_message_id.as_str().to_owned(),
                         project_input_source(
                             input.stored.cross_session.as_ref(),
                             input.stored.channel_source.as_ref(),
                             &device_names,
-                        ),
-                    )
+                        )?,
+                    ))
                 })
                 .collect();
             let skill_by_message = state
@@ -2163,7 +2163,7 @@ pub(super) fn queue_snapshot(
                         input.stored.cross_session.as_ref(),
                         input.stored.channel_source.as_ref(),
                         device_names,
-                    ),
+                    )?,
                     held_by_goal,
                     skill: input
                         .stored
@@ -2394,14 +2394,15 @@ pub(super) fn project_conversation_with_history(
             input.user_message_id.as_str().to_owned(),
             input.input_id.clone(),
         );
-        projection.source_by_message.insert(
-            input.user_message_id.as_str().to_owned(),
-            project_input_source(
-                input.cross_session.as_ref(),
-                input.channel_source.as_ref(),
-                &context.device_names,
-            ),
-        );
+        if let Some(source) = project_input_source(
+            input.cross_session.as_ref(),
+            input.channel_source.as_ref(),
+            &context.device_names,
+        ) {
+            projection
+                .source_by_message
+                .insert(input.user_message_id.as_str().to_owned(), source);
+        }
     }
     let runs: HashMap<_, _> = history.runs.iter().map(|run| (&run.run_id, run)).collect();
     for origin in &history.message_origins {
@@ -3387,8 +3388,8 @@ fn project_input_source(
     cross_session: Option<&crate::CrossSessionInputEnvelope>,
     channel_source: Option<&InputChannelSource>,
     device_names: &HashMap<assistant_protocol::DeviceId, String>,
-) -> ConversationInputSourceSnapshot {
-    match cross_session {
+) -> Option<ConversationInputSourceSnapshot> {
+    Some(match cross_session {
         None => match channel_source {
             Some(InputChannelSource::Desktop(source)) => ConversationInputSourceSnapshot::Desktop {
                 modality: project_input_modality(source.modality),
@@ -3406,6 +3407,10 @@ fn project_input_source(
             None => ConversationInputSourceSnapshot::User,
         },
         Some(envelope) => match &envelope.binding {
+            CrossSessionInputBinding::AssistantPeerDeleted { .. }
+            | CrossSessionInputBinding::AssistantMessage { .. }
+            | CrossSessionInputBinding::AssistantHostRestart
+            | CrossSessionInputBinding::WorkSessionQuestion { .. } => return None,
             CrossSessionInputBinding::ControllerDelivery {
                 controller_session_id,
                 controller_run_id,
@@ -3432,7 +3437,7 @@ fn project_input_source(
                 source_run_status: *source_run_status,
             },
         },
-    }
+    })
 }
 
 fn project_input_modality(value: InputModality) -> assistant_protocol::InputModalitySnapshot {

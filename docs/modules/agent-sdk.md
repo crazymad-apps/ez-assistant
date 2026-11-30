@@ -20,12 +20,18 @@
 
 ## 依赖与职责
 
-- 只直接依赖自身公共入口实际使用的抽象 crate：`agent-core`、`agent-context`、
+- 默认构建只依赖自身公共入口实际使用的抽象 crate：`agent-core`、`agent-context`、
   `agent-model`、`agent-tools` 和必要的 `agent-types`。
-- 不依赖具体 Provider、`agent-tools-local`、Tauri、Axum、正式 Runtime、应用协议或任一 Demo。
+- 可选的 `providers` feature 使用 `agent-openai-compatible` 实现统一的模型工厂，按显式协议和 Provider 选择方言。SDK 不依赖`agent-tools-local`、Tauri、Axum、正式 Runtime、应用协议或任一 Demo。
 - `agent-testkit` 只能作为 dev-dependency，用于离线测试和 examples。
 - SDK 可以定义 Builder 校验和无持久化的临时 Recorder，但不复制 Agent Loop、事件、终态、
   Tool Dispatcher、Context 算法或 Provider Codec。
+
+## C 与 Go 绑定
+
+[`bindings/c`](../../bindings/c/ez_agent.h) 导出版本化的进程内 C ABI，Rust 执行仍由 Agent Core 驱动。
+[`bindings/go`](../../bindings/go/README.md) 是独立 Go module，负责句柄生命周期、协议映射、调用 ID 配对和整批结果结算。
+Rust 模型工厂负责模型传输和方言映射。宿主也可注入自定义模型。会话存储、工具选择和交付策略由调用方提供。
 
 ## Agent 生命周期
 
@@ -54,7 +60,7 @@
 ## 公共 API 边界
 
 - 顶层只重导普通构建和执行路径直接需要的类型，不提供 wildcard prelude。
-- SDK 自有公共面只有 `AgentBuilder`、`Agent` 与 `AgentBuildError`；其余顶层类型均为普通
+- 可选模型入口为 `model::ModelConfig`、`model::ModelConnection` 和 `ModelProtocol`。默认执行入口包括 `AgentBuilder`、`Agent` 与 `AgentBuildError`；其余顶层类型均为普通
   启动路径所需的精选重导，不在 SDK 内创建镜像类型。
 - Provider Transport/Codec、文件/Shell 请求、Memory 领域类型、Dispatcher、策略 Adapter 和
   testkit 从所属 crate 导入，不经 SDK 镜像或批量重导。

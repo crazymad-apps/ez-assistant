@@ -278,7 +278,7 @@ async fn provider_response(Json(body): Json<Value>) -> impl IntoResponse {
     ([("content-type", "text/event-stream")], response)
 }
 
-fn chat_text_response(response_id: &str, text: &str) -> String {
+pub fn chat_text_response(response_id: &str, text: &str) -> String {
     format!(
         "data: {{\"id\":{response_id:?},\"model\":\"offline-model\",\"choices\":[{{\"index\":0,\"delta\":{{\"role\":\"assistant\",\"content\":{text:?}}},\"finish_reason\":null}}]}}\n\ndata: {{\"id\":{response_id:?},\"model\":\"offline-model\",\"choices\":[{{\"index\":0,\"delta\":{{}},\"finish_reason\":\"stop\"}}],\"usage\":{{\"prompt_tokens\":20,\"completion_tokens\":4,\"total_tokens\":24}}}}\n\ndata: [DONE]\n\n"
     )
@@ -359,7 +359,7 @@ fn goal_block_response(body: &Value) -> String {
     }
 }
 
-fn named_tool_response(
+pub fn named_tool_response(
     response_id: &str,
     call_id: &str,
     tool_name: &str,
@@ -1322,31 +1322,7 @@ impl HostProcess {
                 serde_json::from_slice(&fs::read(&fixture_path).unwrap()).unwrap();
             let mut client = host.connect();
             for fixture in providers {
-                let provider = client.runtime("create_provider", json!({"connection":fixture["connection"],"credential":{"mode":"replace","value":fixture["api_key"]}}));
-                client.runtime(
-                    "refresh_provider_models",
-                    json!({"provider_instance_id":provider["provider_instance_id"]}),
-                );
-                for model in fixture["models"].as_array().unwrap() {
-                    let selection = json!({"provider_instance_id":provider["provider_instance_id"],"model_id":model["model_id"]});
-                    client.runtime(
-                        "save_model_fixed_config",
-                        json!({"selection":selection,"parameters":model["parameters"]}),
-                    );
-                    match model["purpose"].as_str() {
-                        Some("default") => {
-                            client.runtime("set_default_model", json!({"selection":selection}));
-                        }
-                        Some("vision") => {
-                            client.runtime(
-                                "set_auxiliary_vision_model",
-                                json!({"selection":selection}),
-                            );
-                        }
-                        None => {}
-                        _ => panic!("unknown fixture model purpose"),
-                    }
-                }
+                client.install_provider_fixture(&fixture);
             }
             fs::remove_file(fixture_path).unwrap();
         }
@@ -1397,7 +1373,7 @@ pub struct Client {
 }
 
 impl Client {
-    fn connect(base_url: String, access_token: String) -> Self {
+    pub fn connect(base_url: String, access_token: String) -> Self {
         Self {
             // 夹具只访问 loopback，不能受本机系统代理影响。
             http: HttpClient::builder()
@@ -1411,6 +1387,32 @@ impl Client {
             access_token,
             next_request: 1,
         }
+    }
+
+    pub fn install_provider_fixture(&mut self, fixture: &Value) -> Value {
+        let provider = self.runtime("create_provider", json!({"connection":fixture["connection"],"credential":{"mode":"replace","value":fixture["api_key"]}}));
+        self.runtime(
+            "refresh_provider_models",
+            json!({"provider_instance_id":provider["provider_instance_id"]}),
+        );
+        for model in fixture["models"].as_array().unwrap() {
+            let selection = json!({"provider_instance_id":provider["provider_instance_id"],"model_id":model["model_id"]});
+            self.runtime(
+                "save_model_fixed_config",
+                json!({"selection":selection,"parameters":model["parameters"]}),
+            );
+            match model["purpose"].as_str() {
+                Some("default") => {
+                    self.runtime("set_default_model", json!({"selection":selection}));
+                }
+                Some("vision") => {
+                    self.runtime("set_auxiliary_vision_model", json!({"selection":selection}));
+                }
+                None => {}
+                _ => panic!("unknown fixture model purpose"),
+            }
+        }
+        provider["provider_instance_id"].clone()
     }
 
     /// 执行用例显式等待实际领取；队列协议用例必须直接使用 runtime("submit_input", …)。
@@ -1561,7 +1563,7 @@ impl Client {
         }
     }
 
-    fn try_request(&mut self, command: Value) -> Result<Value, (reqwest::StatusCode, Value)> {
+    pub fn try_request(&mut self, command: Value) -> Result<Value, (reqwest::StatusCode, Value)> {
         let request_id = format!("request-{}", self.next_request);
         self.next_request += 1;
         let response = self
