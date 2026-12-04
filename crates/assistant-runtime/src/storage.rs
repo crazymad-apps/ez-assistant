@@ -5,11 +5,12 @@
 
 mod assistant;
 pub use assistant::{
-    AssistantDeletionScope, AssistantLookup, ChatBrowse, ChatBrowseResult, ChatFileLink,
-    ChatFileSource, ChatHandoff, ChatPartLayout, ChatRead, ChatReceipt, ChatSearchRow,
-    ImportSessionFiles, MAX_ASSISTANT_AVATAR_BYTES, NewAssistant, NewChatFile, NewChatMessage,
-    PeerAdmission, PeerSend, StagedBlobUpload, StoredAssistant, StoredAssistantAvatar,
-    StoredChatFile,
+    AssistantDeletionScope, AssistantLookup, ChatBrowse, ChatBrowseResult, ChatChannel,
+    ChatDeliveryState, ChatDeliveryUpdate, ChatFileLink, ChatFileSource, ChatHandoff,
+    ChatPartLayout, ChatRead, ChatReceipt, ChatSearchRow, ImportSessionFiles,
+    MAX_ASSISTANT_AVATAR_BYTES, NewAssistant, NewChatFile, NewChatMessage, PeerAdmission, PeerSend,
+    StagedBlobUpload, StoredAssistant, StoredAssistantAvatar, StoredChatDelivery, StoredChatFile,
+    summarize_deliveries,
 };
 mod card;
 mod child_task;
@@ -52,10 +53,10 @@ pub use conversation::{
     conversation_preview_text, execution_context_from_product_history,
     merge_context_replacement_with_product_history, normalize_context_usage_adjustments,
 };
-pub(crate) fn valid_assistant_mcp_allowlist(
-    refs: &[assistant_protocol::AgentCapabilityReference],
+pub(crate) fn valid_assistant_capabilities(
+    capabilities: &assistant_protocol::AssistantCapabilities,
 ) -> bool {
-    custom_agent::valid_references(refs, true)
+    custom_agent::valid_assistant_allowlists(capabilities)
 }
 pub use custom_agent::{
     CustomAgentMutation, StoredCustomAgent, custom_agent_revision, valid_custom_agent_config,

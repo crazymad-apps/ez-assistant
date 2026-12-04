@@ -83,6 +83,15 @@ export class AssistantStore {
   }
   navigation_revision = 0;
   positions: Record<string, ReadingPosition> = {};
+  /** 外部渠道连接的变化计数；连接列表由右侧栏按此重读，不在 Store 保存 Runtime 投影副本。 */
+  channel_revisions: Record<string, number> = {};
+  /**
+   * 联系人接待的变化计数（联系人列表与联系人私聊）；只读视图按此重读。联系人往来不进入主人私聊、
+   * 不刷新助理列表、不显示“正在输入”。
+   */
+  contact_revisions: Record<string, number> = {};
+  /** 待确认委托与交付的变化计数；私聊上方的待确认区按此重读，不在前端保存权威副本。 */
+  confirmation_revisions: Record<string, number> = {};
   /** 右侧栏请求聊天区定位到某条消息；聊天区处理后清除。 */
   jump_request: { assistant_id: string; message_id: string; revision: number } | null = null;
   #transfers = new Map<string, AbortController>();
@@ -314,6 +323,7 @@ export class AssistantStore {
     this.chats.delete(id);
     this.#typing_events.delete(id);
     delete this.positions[id];
+    delete this.confirmation_revisions[id];
     if (this.dialog && 'id' in this.dialog && this.dialog.id === id) this.dialog = null;
     if (this.navigation.selected_assistant_id === id) {
       if (external) this.deleted = id;
@@ -322,10 +332,28 @@ export class AssistantStore {
     this.save();
   }
   observe(event: RuntimeEvent) {
+    if (
+      (event.type === 'assistant_typing' || event.type === 'assistant_chat_changed') &&
+      event.contact_id
+    ) {
+      if (event.type === 'assistant_chat_changed') this.bumpContacts(event.assistant_id);
+      return;
+    }
+    if (event.type === 'assistant_contacts_changed') {
+      this.bumpContacts(event.assistant_id);
+      return;
+    }
+    if (event.type === 'assistant_confirmations_changed') {
+      this.confirmation_revisions[event.assistant_id] =
+        (this.confirmation_revisions[event.assistant_id] ?? 0) + 1;
+      return;
+    }
     if (event.type === 'assistant_typing') {
       this.#typing_events.set(event.assistant_id, (this.#typing_events.get(event.assistant_id) ?? 0) + 1);
       const chat = this.chats.get(event.assistant_id);
       if (chat) chat.typing = event.typing;
+    } else if (event.type === 'assistant_channels_changed') {
+      this.channel_revisions[event.assistant_id] = (this.channel_revisions[event.assistant_id] ?? 0) + 1;
     } else if (event.type === 'assistant_deleted') {
       this.remove(event.assistant_id, true);
       void this.list();
@@ -345,6 +373,9 @@ export class AssistantStore {
         }
       }
     }
+  }
+  private bumpContacts(id: string) {
+    this.contact_revisions[id] = (this.contact_revisions[id] ?? 0) + 1;
   }
   private async refreshMessage(id: string, sequence: number, chat: AssistantChat) {
     const client = this.client;

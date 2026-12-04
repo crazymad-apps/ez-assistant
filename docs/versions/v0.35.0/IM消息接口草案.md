@@ -1,6 +1,6 @@
 # 内置 IM、飞书与钉钉的单聊消息接口
 
-2026-11-26 讨论稿，供 v0.35.0 的 F01、F03 共用。内置 IM 的有序内容、原生图片、文件交付及历史读取已在 v0.34.0 F02 的 M5 实现并验证，待用户确认。下文以该接口为基础，设计飞书与钉钉的路由、格式转换和外部投递回执。[内置 IM 发布契约](../../versions/v0.34.0/features/F02-工作会话与助理协作/技术方案.md#54-内置-im-发布) · [版本方向与可见范围](总体设计.md#六发布目的地与可见范围)
+2026-11-26 讨论稿，供 v0.35.0 的 F01、F03 共用。内置 IM 的有序内容、原生图片、文件交付及历史读取已在 v0.34.0 F02 的 M5 实现并验证，待用户确认。下文以该接口为基础，设计飞书与钉钉的路由、格式转换和外部投递回执。[内置 IM 发布契约](../../versions/v0.34.0/features/F02-工作会话与助理协作/技术方案.md#54-内置-im-发布) · [版本方向与可见范围](总体设计.md#七发布目的地与可见范围)
 
 ## 一、助理如何发布
 
@@ -60,6 +60,8 @@ Runtime 持有逻辑消息、可见范围与投递结果。沿用现有渠道分
 | 引用 | 引用条关联本地 ID | 同一目标聊天有平台消息 ID 时调用原生回复 | 单聊原生引用能力待实测。同一外部聊天中双方已见的消息，可显示简短引用摘要；跨渠道或没有可见原文时仅投递新内容，回执注明引用未呈现 |
 
 钉钉文件模板列出的格式为 XLSX、PDF、ZIP、RAR、DOC、DOCX。要求“将 PNG 作为文件发到钉钉”时，应返回该文件片段不受支持。要求“展示 PNG”则走图片模板。钉钉文档给出了 Markdown 使用平台媒体 ID 的方式；单图模板的 `photoURL` 能否直接使用同一上传标识，须用企业机器人单聊验证。适配器只使用当前机器人有权发送、接收方可读取的平台资源，本机路径和 Host 私有下载地址留在本机。[钉钉发送模板](https://open.dingtalk.com/document/orgapp/types-of-messages-sent-by-robots) · [钉钉应用机器人能力](https://open-dingtalk.github.io/developerpedia/docs/learn/bot/overview/)
+
+> 2026-12-01 F01 M0 实测更正：钉钉文件模板实际不限扩展名，单图模板的 `photoURL` 可直接使用媒体上传返回的 `media_id`，单个文件上限约 20MB，发信没有原生引用。钉钉部分以 [F01 功能设计第二节](features/F01-钉钉接入与主人跨渠道私聊/功能设计.md#二钉钉平台事实已核对)为准。
 
 飞书来信用平台消息 ID 与资源 key 获取图片或文件。钉钉来信的独立图片类型为 `picture`，混合内容为 `richText`，媒体下载码只供适配器换取内容。两者均在导入时保留平台表达的图片或文件类型。[飞书消息与资源接口](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1) · [飞书发送消息内容](https://open.feishu.cn/document/server-docs/im-v1/message-content-description/create_json?lang=zh-CN) · [钉钉接收消息](https://open.dingtalk.com/document/orgapp/receive-message)
 

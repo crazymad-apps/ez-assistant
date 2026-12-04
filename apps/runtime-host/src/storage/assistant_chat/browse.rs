@@ -30,6 +30,7 @@ fn like_pattern(query: &str) -> String {
 fn sender(raw: &str) -> StorageResult<AssistantChatSender> {
     match raw {
         "owner" => Ok(AssistantChatSender::Owner),
+        "contact" => Ok(AssistantChatSender::Contact),
         "assistant" => Ok(AssistantChatSender::Assistant),
         _ => Err(invalid_data("invalid chat sender")),
     }
@@ -70,7 +71,7 @@ impl StorageEngine {
                  FROM assistant_chat_files f
                  JOIN assistant_chat_messages m ON m.message_id=f.message_id
                  JOIN attachment_blobs b ON b.blob_hash=f.blob_hash
-                 WHERE f.assistant_id=?1 AND m.assistant_id=?1
+                 WHERE f.assistant_id=?1 AND m.assistant_id=?1 AND m.contact_id IS NULL
                    AND EXISTS(SELECT 1 FROM assistants WHERE assistant_id=?1 AND deleting_at_ms IS NULL)
                    AND (?2 IS NULL OR m.sequence<?2 OR (m.sequence=?2 AND f.position>?3))
                    AND (?4=0 OR b.media_type LIKE 'image/%')
@@ -126,7 +127,7 @@ impl StorageEngine {
                         WHERE f.message_id=m.message_id AND f.original_name LIKE ?2 ESCAPE '\\'
                         ORDER BY f.position LIMIT 1) AS file_hit
                     FROM assistant_chat_messages m
-                    WHERE m.assistant_id=?1 AND (?3 IS NULL OR m.sequence<?3)
+                    WHERE m.assistant_id=?1 AND m.contact_id IS NULL AND (?3 IS NULL OR m.sequence<?3)
                       AND EXISTS(SELECT 1 FROM assistants WHERE assistant_id=?1 AND deleting_at_ms IS NULL)
                  ) h
                  LEFT JOIN assistant_chat_files f ON f.message_id=h.message_id AND f.position=h.file_hit

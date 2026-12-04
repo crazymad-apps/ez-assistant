@@ -351,7 +351,10 @@ impl ObservationState {
             AssistantChatChanged { .. }
             | AssistantTyping { .. }
             | AssistantDeleted { .. }
-            | AssistantChanged { .. } => (None, false),
+            | AssistantChanged { .. }
+            | AssistantChannelsChanged { .. }
+            | AssistantContactsChanged { .. }
+            | AssistantConfirmationsChanged { .. } => (None, false),
             SidebarOrderChanged => (None, true),
             WorkspaceChanged { workspace_id } => {
                 if let Some(scope) = self.workspaces.get_mut(workspace_id) {

@@ -240,6 +240,7 @@ pub(super) fn new_session(value: &str, sessions_directory: &Path) -> NewStoredSe
     NewStoredSession {
         assistant: None,
         work_owner: None,
+        contact_id: None,
         custom_agent: None,
         agent_shell_kind: None,
         agent_shell_environment: None,
@@ -360,6 +361,7 @@ fn agent_shell_binding_and_global_default_survive_reopen_independently() {
         engine
             .set_session_archive(ArchiveChange {
                 work_owner: None,
+                contact_id: None,
                 session_id: created.session_id.clone(),
                 archived,
                 changed_at_ms: 2_000,
@@ -4968,6 +4970,7 @@ fn known_unversioned_storage_migrates_without_losing_existing_business_data() {
     engine
         .set_session_archive(ArchiveChange {
             work_owner: None,
+            contact_id: None,
             session_id: source_id.clone(),
             archived: true,
             changed_at_ms: 2_103,
@@ -5195,6 +5198,10 @@ fn known_unversioned_storage_migrates_without_losing_existing_business_data() {
              DROP TABLE providers;
              DROP TABLE conversation_usage_snapshots;
              DROP TABLE message_cards;
+             DROP TABLE assistant_capability_backfill;
+             DROP TABLE assistant_chat_deliveries;
+             DROP TABLE assistant_contacts;
+             DROP TABLE assistant_channels;
              DROP TABLE assistant_file_imports;
              DROP TABLE assistant_collab_messages;
              DROP TABLE assistant_collab_chains;
@@ -5202,6 +5209,7 @@ fn known_unversioned_storage_migrates_without_losing_existing_business_data() {
              DROP TABLE assistant_chat_messages;
              DROP INDEX sessions_assistant_controller;
              DROP INDEX sessions_assistant;
+             ALTER TABLE sessions DROP COLUMN contact_id;
              ALTER TABLE sessions DROP COLUMN assistant_id;
              DROP TABLE assistants;
              DROP TABLE controller_permission_grants;
@@ -7140,6 +7148,9 @@ fn check_publish_recovery(
             files: vec![],
             reply_to: None,
             created_at_ms: *created_at_ms,
+            contact_id: None,
+            channel: None,
+            deliveries: Vec::new(),
         };
         let published = engine
             .append_chat_message(message(format!("im_published_{i}")))
@@ -9349,6 +9360,7 @@ fn archive_and_model_changes_are_persisted_and_recheck_idle_state() {
     engine
         .set_session_archive(ArchiveChange {
             work_owner: None,
+            contact_id: None,
             session_id: session.clone(),
             archived: true,
             changed_at_ms: 2_000,
@@ -9368,6 +9380,7 @@ fn archive_and_model_changes_are_persisted_and_recheck_idle_state() {
     engine
         .set_session_archive(ArchiveChange {
             work_owner: None,
+            contact_id: None,
             session_id: session.clone(),
             archived: false,
             changed_at_ms: 2_002,
@@ -9426,7 +9439,8 @@ fn archive_and_model_changes_are_persisted_and_recheck_idle_state() {
         .expect("approval mode change while run is active");
     assert!(matches!(
         engine.set_session_archive(ArchiveChange {
-                work_owner: None,
+            work_owner: None,
+            contact_id: None,
             session_id: session.clone(),
             archived: true,
             changed_at_ms: 2_007,
@@ -10147,6 +10161,7 @@ fn recall_index_applies_session_workspace_and_global_scopes_to_main_and_child_co
     engine
         .set_session_archive(ArchiveChange {
             work_owner: None,
+            contact_id: None,
             session_id: session_id("s-recall-one"),
             archived: true,
             changed_at_ms: 2_100,
@@ -11803,6 +11818,7 @@ fn session_summary_refresh_reads_one_large_prefix_without_loading_bodies() {
     fs::write(&body, b"invalid historical body\n").unwrap();
     let query = |offset, limit| assistant_runtime::SessionSummaryQuery {
         assistant_id: None,
+        contact_id: None,
         group: None,
         pinned_only: false,
         filter: assistant_protocol::SessionListFilter::Active,
@@ -11868,6 +11884,7 @@ fn lazy_startup_and_summary_pages_ignore_unrelated_corrupt_details() {
         let page = reopened
             .query_session_summaries(assistant_runtime::SessionSummaryQuery {
                 assistant_id: None,
+                contact_id: None,
                 group: None,
                 pinned_only: false,
                 filter: assistant_protocol::SessionListFilter::All,

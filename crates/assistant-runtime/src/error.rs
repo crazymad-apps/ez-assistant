@@ -30,6 +30,14 @@ pub enum RuntimeError {
     AssistantDeleting,
     #[error("invalid assistant avatar")]
     AssistantAvatarInvalid,
+    #[error("assistant channel conflicts with an existing connection")]
+    AssistantChannelConflict(crate::ChannelInsertConflict),
+    #[error("assistant channel was not found")]
+    AssistantChannelNotFound,
+    #[error("assistant confirmation was already resolved or expired")]
+    AssistantConfirmationAlreadyResolved,
+    #[error("assistant confirmation attachment changed or is unavailable")]
+    AssistantConfirmationAttachmentUnavailable,
     #[error("schedule was not found")]
     ScheduleNotFound,
     #[error("schedule execution was not found")]
@@ -345,6 +353,29 @@ impl RuntimeError {
             Self::AssistantDeleting => RuntimeErrorInfo::new(
                 RuntimeErrorCode::AssistantDeleting,
                 "assistant is being deleted",
+            ),
+            Self::AssistantChannelConflict(
+                crate::ChannelInsertConflict::PlatformAlreadyConnected,
+            ) => RuntimeErrorInfo::new(
+                RuntimeErrorCode::Conflict,
+                "this assistant already has a connection on this platform",
+            ),
+            Self::AssistantChannelConflict(crate::ChannelInsertConflict::AppInUse) => {
+                RuntimeErrorInfo::new(
+                    RuntimeErrorCode::Conflict,
+                    "this platform app is already connected to another assistant",
+                )
+            }
+            Self::AssistantChannelNotFound => RuntimeErrorInfo::new(
+                RuntimeErrorCode::InvalidRequest,
+                "assistant channel was not found",
+            ),
+            Self::AssistantConfirmationAlreadyResolved => {
+                RuntimeErrorInfo::new(RuntimeErrorCode::Conflict, "该待确认事项已处理或已失效。")
+            }
+            Self::AssistantConfirmationAttachmentUnavailable => RuntimeErrorInfo::new(
+                RuntimeErrorCode::AttachmentUnavailable,
+                "待确认附件已变更或不可用。",
             ),
             Self::ScheduleNotFound => {
                 RuntimeErrorInfo::new(RuntimeErrorCode::ScheduleNotFound, "schedule was not found")

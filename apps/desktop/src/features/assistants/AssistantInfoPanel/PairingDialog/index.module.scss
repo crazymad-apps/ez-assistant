@@ -1,0 +1,20 @@
+.code {
+  display: block;
+  padding: 12px 0;
+  font-size: var(--ez-font-large);
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+  letter-spacing: 0.3em;
+  text-align: center;
+
+  &[data-expired] {
+    color: var(--ez-text-muted);
+    text-decoration: line-through;
+  }
+}
+
+.hint {
+  margin: 0;
+  color: var(--ez-text-secondary);
+  text-align: center;
+}

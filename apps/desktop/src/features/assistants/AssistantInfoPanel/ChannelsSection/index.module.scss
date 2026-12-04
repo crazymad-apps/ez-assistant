@@ -1,0 +1,101 @@
+.connect {
+  display: flex;
+  gap: 12px;
+}
+
+// 渠道列表与定时计划的行结构一致：图标、正文、更多按钮；平台增加时逐行并列。
+.channels {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 -8px;
+  padding: 0;
+  list-style: none;
+}
+
+.channel {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+  padding: 8px;
+  border-radius: var(--ez-radius-medium);
+
+  &:hover {
+    background: var(--ez-surface-muted);
+  }
+}
+
+.channel_icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--ez-primary-soft);
+  color: var(--ez-primary-text);
+}
+
+.channel_body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.channel_title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 20px;
+
+  > span {
+    flex: none;
+    font-weight: 600;
+  }
+}
+
+.detail {
+  margin: 0;
+  overflow: hidden;
+  color: var(--ez-text-muted);
+  font-size: var(--ez-font-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ez-text-secondary);
+  font-size: var(--ez-font-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  i {
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--ez-text-muted);
+  }
+
+  &[data-tone="success"] i { background: var(--ez-success); }
+  &[data-tone="active"] i { background: var(--ez-primary); }
+  &[data-tone="danger"] {
+    color: var(--ez-danger);
+
+    i { background: var(--ez-danger); }
+  }
+}
+
+// 更多按钮常驻但低调，与行标题对齐。
+.channel .more {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--ez-radius-small);
+}

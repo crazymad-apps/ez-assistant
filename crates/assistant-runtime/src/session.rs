@@ -32,6 +32,8 @@ use crate::{
 /// 可靠事实必须先由 Store 提交，不能仅修改这里的状态。
 pub(crate) struct SessionController {
     pub(crate) assistant_id: Option<assistant_protocol::AssistantId>,
+    /// 接待会话及其工作会话所属的联系人；主人一侧为空。
+    pub(crate) contact_id: Option<assistant_protocol::AssistantContactId>,
     id: SessionId,
     pub(crate) scheduled: Option<Arc<crate::runtime::schedule::ScheduledSession>>,
     pub(crate) feedback_changed: tokio::sync::Notify,
@@ -232,6 +234,7 @@ impl SessionController {
         let approval_mode = effective_approval_mode(&stored);
         Self {
             assistant_id: stored.assistant_id,
+            contact_id: stored.contact_id,
             id: stored.session_id,
             scheduled: None,
             feedback_changed: tokio::sync::Notify::new(),
@@ -407,6 +410,7 @@ impl SessionController {
         let approval_mode = effective_approval_mode(&stored);
         Self {
             assistant_id: stored.assistant_id,
+            contact_id: stored.contact_id,
             id: stored.session_id,
             scheduled: None,
             feedback_changed: tokio::sync::Notify::new(),

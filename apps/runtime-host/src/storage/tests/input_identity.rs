@@ -651,6 +651,10 @@ fn v1_request_keys_transfer_only_at_publish_and_survive_restart_and_retry() {
          ALTER TABLE session_resources DROP COLUMN sort_order;
          ALTER TABLE sessions DROP COLUMN pin_order;
          CREATE INDEX session_resources_workspace ON session_resources(workspace_id,session_id);
+         DROP TABLE assistant_capability_backfill;
+         DROP TABLE assistant_chat_deliveries;
+         DROP TABLE assistant_contacts;
+         DROP TABLE assistant_channels;
          DROP TABLE assistant_file_imports;
          DROP TABLE assistant_collab_messages;
          DROP TABLE assistant_collab_chains;
@@ -658,6 +662,7 @@ fn v1_request_keys_transfer_only_at_publish_and_survive_restart_and_retry() {
          DROP TABLE assistant_chat_messages;
          DROP INDEX sessions_assistant_controller;
          DROP INDEX sessions_assistant;
+         ALTER TABLE sessions DROP COLUMN contact_id;
          ALTER TABLE sessions DROP COLUMN assistant_id;
          DROP TABLE assistants;
          DROP TABLE controller_permission_grants;
@@ -665,7 +670,7 @@ fn v1_request_keys_transfer_only_at_publish_and_survive_restart_and_retry() {
          DROP TABLE schedule_deliveries;
          DROP TABLE schedule_executions;
          DROP TABLE schedules;
-         DELETE FROM schema_migrations WHERE version IN ('0.33.1','0.33.2','0.34.0');
+         DELETE FROM schema_migrations WHERE version IN ('0.33.1','0.33.2','0.34.0','0.35.0');
          UPDATE database_compatibility SET min_compatible_host_version='0.33.0';
          CREATE TRIGGER fail_v2_publish BEFORE INSERT ON schema_migrations
          WHEN NEW.version='0.33.1' BEGIN SELECT RAISE(ABORT,'injected v2 publish failure'); END;",

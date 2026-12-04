@@ -550,6 +550,7 @@ super::agent_shell::encode_environment(fork.session.agent_shell_environment.as_r
         let stored = StoredSessionFork {
             session: StoredSession {
                 assistant_id: None,
+                contact_id: None,
                 context_management_mode: None,
                 server_history_key: None,
                 custom_agent: fork.session.custom_agent,

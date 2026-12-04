@@ -1,6 +1,7 @@
 //! 私聊历史由 IM Store 持有。队列只接收渲染后的主人输入，模型回复必须显式发布。
 mod browse;
 mod delivery;
+pub(crate) mod outbound;
 pub(crate) mod publish;
 
 use super::{AssistantRuntime, assistant::lookup_assistant, now_ms};
@@ -40,6 +41,38 @@ fn file_id() -> RuntimeResult<AssistantFileId> {
 }
 
 impl AssistantRuntime {
+    /// 某位联系人的接待会话（带联系人的主控）；先查内存，未加载时回查 Store（支持重启后按需恢复）。
+    pub(super) async fn reception_session_id(
+        &self,
+        assistant: &AssistantId,
+        contact: &assistant_protocol::AssistantContactId,
+    ) -> RuntimeResult<Option<assistant_protocol::SessionId>> {
+        {
+            let sessions =
+                self.sessions
+                    .read()
+                    .map_err(|_| RuntimeError::InternalStateUnavailable {
+                        component: "sessions",
+                    })?;
+            for session in sessions.values() {
+                if session.assistant_id.as_ref() == Some(assistant)
+                    && session.contact_id.as_ref() == Some(contact)
+                    && session.role()? == crate::SessionRole::Controller
+                {
+                    return Ok(Some(session.id().clone()));
+                }
+            }
+        }
+        Ok(self
+            .store
+            .assistant_contacts(assistant.clone())
+            .await
+            .map_err(store_error)?
+            .into_iter()
+            .find(|c| &c.contact_id == contact)
+            .and_then(|c| c.reception_session_id))
+    }
+
     async fn chat_assistant(&self, id: &AssistantId) -> RuntimeResult<StoredAssistant> {
         self.ensure_running()?;
         lookup_assistant(self.store.as_ref(), AssistantLookup::Id(id.clone()))
@@ -59,6 +92,7 @@ impl AssistantRuntime {
         self.store
             .save_chat_file(NewChatFile {
                 assistant_id: id,
+                source_session: None,
                 file_id: file_id()?,
                 source: ChatFileSource::Upload(upload),
                 created_at_ms: now_ms()?,
@@ -92,10 +126,11 @@ impl AssistantRuntime {
         let mut messages = self
             .store
             .chat_messages(
-                request.assistant_id,
+                request.assistant_id.clone(),
                 ChatRead::Page {
                     before: request.before_sequence,
                     limit: limit + 1,
+                    contact: request.contact_id.clone(),
                 },
             )
             .await
@@ -103,16 +138,26 @@ impl AssistantRuntime {
         let more = messages.len() > limit as usize;
         messages.truncate(limit as usize);
         let next_cursor = messages.last().filter(|_| more).map(|m| m.sequence);
-        let typing = self
-            .sessions
-            .read()
-            .map_err(|_| RuntimeError::InternalStateUnavailable {
-                component: "sessions",
-            })?
-            .get(&assistant.controller_session_id)
-            .map(|s| s.lock_state().map(|s| s.active_run.is_some()))
-            .transpose()?
-            .unwrap_or(false);
+        let session = match &request.contact_id {
+            None => Some(assistant.controller_session_id.clone()),
+            Some(contact) => {
+                self.reception_session_id(&request.assistant_id, contact)
+                    .await?
+            }
+        };
+        let typing = match session {
+            Some(session) => self
+                .sessions
+                .read()
+                .map_err(|_| RuntimeError::InternalStateUnavailable {
+                    component: "sessions",
+                })?
+                .get(&session)
+                .map(|s| s.lock_state().map(|s| s.active_run.is_some()))
+                .transpose()?
+                .unwrap_or(false),
+            None => false,
+        };
         Ok(AssistantChatPage {
             messages,
             next_cursor,
@@ -145,40 +190,46 @@ impl AssistantRuntime {
     ) -> RuntimeResult<AssistantChatMessage> {
         let _op = self.operation_gate.read().await;
         self.chat_assistant(&request.assistant_id).await?;
-        let id = request.assistant_id;
-        let mut parts = Vec::new();
-        let mut files = Vec::new();
-        for part in request.parts {
-            parts.push(match part {
-                AssistantChatInputPart::Text { text } if !text.trim().is_empty() => {
-                    ChatPartLayout::Text { text }
-                }
-                AssistantChatInputPart::Text { .. } => continue,
-                AssistantChatInputPart::Image { file_id } => {
-                    files.push(file_id);
-                    ChatPartLayout::Image
-                }
-                AssistantChatInputPart::File { file_id } => {
-                    files.push(file_id);
-                    ChatPartLayout::File
-                }
-            });
-        }
-        if parts.is_empty() || files.iter().collect::<BTreeSet<_>>().len() != files.len() {
-            return Err(RuntimeError::InvalidRequest {
-                reason: "send text or distinct chat files",
-            });
-        }
+        let (parts, files) = chat_layout(request.parts)?;
+        self.append_owner_message(
+            request.assistant_id,
+            None,
+            ChatReceipt::Owner(request.idempotency_key),
+            parts,
+            files,
+            request.reply_to_message_id,
+            None,
+        )
+        .await
+    }
+
+    /// 可靠保存一条人类一侧来信并唤醒该助理的转交者：`contact` 为空是主人私聊，否则是该联系人的
+    /// 接待记录。内置 IM 与外部渠道共用；调用方已持有 `operation_gate` 读锁并确认助理有效。
+    /// 相同回执重复提交返回首次保存的消息，不重复唤醒转交。
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn append_owner_message(
+        self: &Arc<Self>,
+        id: AssistantId,
+        contact: Option<assistant_protocol::AssistantContactId>,
+        receipt: ChatReceipt,
+        parts: Vec<ChatPartLayout>,
+        files: Vec<AssistantFileId>,
+        reply_to: Option<AssistantMessageId>,
+        channel: Option<crate::ChatChannel>,
+    ) -> RuntimeResult<AssistantChatMessage> {
         let message = self
             .store
             .append_chat_message(NewChatMessage {
                 assistant_id: id.clone(),
                 message_id: message_id()?,
-                receipt: ChatReceipt::Owner(request.idempotency_key),
+                receipt,
                 parts,
                 files,
-                reply_to: request.reply_to_message_id,
+                reply_to,
                 created_at_ms: now_ms()?,
+                contact_id: contact,
+                channel,
+                deliveries: Vec::new(),
             })
             .await
             .map_err(|error| match error.kind() {
@@ -199,8 +250,44 @@ impl AssistantRuntime {
         self.publish(RuntimeEvent::AssistantChatChanged {
             assistant_id: id.clone(),
             sequence: message.sequence,
+            contact_id: message.contact_id.clone(),
         });
+        if message.contact_id.is_some() {
+            self.publish(RuntimeEvent::AssistantContactsChanged {
+                assistant_id: id.clone(),
+            });
+        }
         self.wake_chat_delivery(id, false);
         Ok(message)
     }
+}
+
+/// 把客户端或渠道提交的有序内容拆成版面与文件绑定；空白文字被忽略，同一文件不能出现两次。
+pub(super) fn chat_layout(
+    input: Vec<AssistantChatInputPart>,
+) -> RuntimeResult<(Vec<ChatPartLayout>, Vec<AssistantFileId>)> {
+    let mut parts = Vec::new();
+    let mut files = Vec::new();
+    for part in input {
+        parts.push(match part {
+            AssistantChatInputPart::Text { text } if !text.trim().is_empty() => {
+                ChatPartLayout::Text { text }
+            }
+            AssistantChatInputPart::Text { .. } => continue,
+            AssistantChatInputPart::Image { file_id } => {
+                files.push(file_id);
+                ChatPartLayout::Image
+            }
+            AssistantChatInputPart::File { file_id } => {
+                files.push(file_id);
+                ChatPartLayout::File
+            }
+        });
+    }
+    if parts.is_empty() || files.iter().collect::<BTreeSet<_>>().len() != files.len() {
+        return Err(RuntimeError::InvalidRequest {
+            reason: "send text or distinct chat files",
+        });
+    }
+    Ok((parts, files))
 }

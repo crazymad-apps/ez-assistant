@@ -14,6 +14,10 @@ pub enum RuntimeErrorCode {
     AssistantNotFound,
     AssistantAvatarInvalid,
     AssistantDeleting,
+    /// 外部渠道平台拒绝了应用凭据。
+    AssistantChannelCredentialsInvalid,
+    /// 外部渠道平台暂时无法连接。
+    AssistantChannelUnreachable,
     ScheduleNotFound,
     ScheduleExecutionNotFound,
     ScheduleBusy,

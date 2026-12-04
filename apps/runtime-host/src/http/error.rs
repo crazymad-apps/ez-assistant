@@ -96,6 +96,7 @@ pub(super) fn runtime_status(code: RuntimeErrorCode) -> StatusCode {
         RuntimeErrorCode::InvalidRequest
         | RuntimeErrorCode::AssistantAvatarInvalid
         | RuntimeErrorCode::AssistantChatReferenceInvalid
+        | RuntimeErrorCode::AssistantChannelCredentialsInvalid
         | RuntimeErrorCode::SkillNameInvalid
         | RuntimeErrorCode::McpConfigInvalid => StatusCode::BAD_REQUEST,
         RuntimeErrorCode::ScheduleExecutionNotFound
@@ -164,6 +165,7 @@ pub(super) fn runtime_status(code: RuntimeErrorCode) -> StatusCode {
         RuntimeErrorCode::BackgroundOutputUnavailable
         | RuntimeErrorCode::BackgroundCleanupUnconfirmed => StatusCode::SERVICE_UNAVAILABLE,
         RuntimeErrorCode::PluginPackageUnavailable => StatusCode::SERVICE_UNAVAILABLE,
+        RuntimeErrorCode::AssistantChannelUnreachable => StatusCode::BAD_GATEWAY,
         RuntimeErrorCode::PermissionFileInvalid | RuntimeErrorCode::ResourceNotPreviewable => {
             StatusCode::UNPROCESSABLE_ENTITY
         }

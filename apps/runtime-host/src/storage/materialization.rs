@@ -747,6 +747,7 @@ fn accepted_input(input: assistant_runtime::NewStoredInput) -> AcceptedInput {
 fn stored_session(session: NewStoredSession) -> StoredSession {
     StoredSession {
         assistant_id: session.work_owner.clone(),
+        contact_id: session.contact_id.clone(),
         context_management_mode: None,
         server_history_key: None,
         custom_agent: session.custom_agent,

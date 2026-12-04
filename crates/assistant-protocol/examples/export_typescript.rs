@@ -97,6 +97,8 @@ fn export_all(output_directory: PathBuf) -> Result<PathBuf, Box<dyn Error>> {
         DeviceGatewayCommand,
         DeviceGatewayCommandResult,
         DeviceGatewayEvent,
+        assistant_protocol::AssistantChannelCommand,
+        assistant_protocol::AssistantChannelCommandResult,
         RuntimeEventEnvelope,
         GetApplicationSnapshotRequest,
         GetApplicationSnapshotResult,

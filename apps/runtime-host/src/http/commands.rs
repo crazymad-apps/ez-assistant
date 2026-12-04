@@ -1,9 +1,9 @@
 //! 有界 JSON Command ingress 与 Runtime 薄 dispatch。
 
 use assistant_protocol::{
-    DeviceGatewayCommand, DeviceGatewayCommandResult, DeviceGatewayMutationResult,
-    HostAccessCommand, HostAccessStatus, RuntimeCommand, RuntimeCommandResult, RuntimeErrorInfo,
-    UpdateSpeechConfigurationResult,
+    AssistantChannelCommand, AssistantChannelCommandResult, DeviceGatewayCommand,
+    DeviceGatewayCommandResult, DeviceGatewayMutationResult, HostAccessCommand, HostAccessStatus,
+    RuntimeCommand, RuntimeCommandResult, RuntimeErrorInfo, UpdateSpeechConfigurationResult,
 };
 use assistant_runtime::RuntimeError;
 use axum::{
@@ -35,6 +35,8 @@ pub(crate) enum HostCommand {
     Runtime(RuntimeCommand),
     DeviceGateway(DeviceGatewayCommand),
     HostAccess(HostAccessCommand),
+    /// 助理外部渠道连接：平台连通与连接状态在 Host，持久事实经 Runtime 落账。
+    AssistantChannel(AssistantChannelCommand),
 }
 
 /// Host Command 成功后的关联响应。
@@ -51,6 +53,7 @@ pub(crate) enum HostCommandResult {
     Runtime(Box<RuntimeCommandResult>),
     DeviceGateway(Box<DeviceGatewayCommandResult>),
     HostAccess(HostAccessStatus),
+    AssistantChannel(AssistantChannelCommandResult),
 }
 
 /// Command 失败时返回的脱敏响应体。
@@ -219,6 +222,11 @@ async fn dispatch(
                 .map_err(|error| error.to_protocol_info())
         }
         HostCommand::DeviceGateway(command) => dispatch_device_gateway(services, command).await,
+        HostCommand::AssistantChannel(command) => services
+            .channels
+            .command(command)
+            .await
+            .map(|result| (HostCommandResult::AssistantChannel(result), false)),
         HostCommand::HostAccess(command) => state
             .access
             .command(Some(command), permit)
@@ -496,6 +504,27 @@ async fn dispatch_runtime(
         ),
         RuntimeCommand::ListAssistants {} => (
             RuntimeCommandResult::ListAssistants(runtime.list_assistants().await?),
+            false,
+        ),
+        RuntimeCommand::ListAssistantContacts(request) => (
+            RuntimeCommandResult::ListAssistantContacts(
+                runtime.list_assistant_contacts(request).await?,
+            ),
+            false,
+        ),
+        RuntimeCommand::ListAssistantConfirmations(request) => (
+            RuntimeCommandResult::ListAssistantConfirmations(
+                runtime.list_assistant_confirmations(request).await?,
+            ),
+            false,
+        ),
+        RuntimeCommand::ResolveAssistantConfirmation(request) => (
+            RuntimeCommandResult::ResolveAssistantConfirmation(
+                services
+                    .runtime
+                    .resolve_assistant_confirmation(request)
+                    .await?,
+            ),
             false,
         ),
         RuntimeCommand::CreateAssistant(request) => (

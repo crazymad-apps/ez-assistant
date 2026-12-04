@@ -226,6 +226,7 @@ pub(crate) struct SharedResources {
     pub(crate) host_boot: Option<(String, i64)>,
     pub(crate) protected_files: Arc<std::sync::RwLock<Vec<std::path::PathBuf>>>,
     speech_slots: crate::speech::SpeechSlots,
+    channel_apps: crate::channels::AppRegistry,
 }
 
 pub(crate) struct UserDomainService {
@@ -457,6 +458,7 @@ async fn run_domain(
             shared.protected_files,
         )),
         shared.speech_slots,
+        shared.channel_apps,
         shared.host_boot,
     );
     if let Some(key) = &key {
@@ -486,7 +488,7 @@ async fn run_domain(
         model,
     )
     .await;
-    let (services, gateway, speech) = match initialized {
+    let (services, gateway, speech, channels) = match initialized {
         Ok(ready) => ready,
         Err(error) => {
             startup.fail(error);
@@ -539,6 +541,11 @@ async fn run_domain(
     supervisor.spawn_subsystem("device_gateway", FailurePolicy::Degrade, move |cancel| {
         gateway.run_until(cancel)
     });
+    supervisor.spawn_subsystem(
+        "assistant_channels",
+        FailurePolicy::Degrade,
+        move |cancel| channels.run_until(cancel),
+    );
     let runtime = services.runtime.clone();
     supervisor.spawn_subsystem("mcp_startup", FailurePolicy::Degrade, move |cancel| {
         crate::mcp_startup::run(runtime, cancel)
@@ -588,7 +595,9 @@ async fn monitor(
     let mut work = services.runtime.subscribe_work_changes();
     let mut gateway = services.device_gateway.subscribe_events();
     loop {
+        // 外部渠道连接需要用户域保持加载，否则企业用户登出客户端后平台来信无人接收。
         let active = services.runtime.has_background_work()
+            || services.channels.has_channels()
             || services
                 .device_gateway
                 .snapshot()

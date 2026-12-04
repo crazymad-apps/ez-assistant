@@ -120,7 +120,7 @@ fn assistants_keep_private_controllers_and_apply_saved_models_at_run_boundaries(
         "update_assistant",
         json!({"assistant_id":a["assistant_id"],"model_selection":null}),
     );
-    let settings = json!({"deny_shell":true,"deny_file_access":true,"mcp_allowlist":[{"name":"files","plugin":"p"}]});
+    let settings = json!({"deny_shell":true,"deny_file_access":true,"mcp_allowlist":[],"skill_allowlist":[],"plugin_allowlist":["p"]});
     let updated = client.runtime(
         "update_assistant",
         json!({

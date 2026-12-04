@@ -28,6 +28,8 @@ pub(super) struct NewWorkSession {
     pub(super) session_id: SessionId,
     pub(super) owner: AssistantId,
     pub(super) specialist: Option<CustomAgentSnapshot>,
+    /// 接待会话及其工作会话所属的联系人；主人一侧为空。
+    pub(super) contact_id: Option<assistant_protocol::AssistantContactId>,
 }
 
 #[derive(Clone)]
@@ -77,13 +79,35 @@ impl WorkController {
         {
             return Err(RuntimeError::ControllerUnavailable);
         }
-        lookup_assistant(
+        if self.session.assistant_id.as_ref() != Some(&self.owner)
+            || self.session.role()? != SessionRole::Controller
+        {
+            return Err(RuntimeError::ControllerUnavailable);
+        }
+        let assistant = lookup_assistant(
             runtime.store.as_ref(),
             AssistantLookup::Id(self.owner.clone()),
         )
         .await?
-        .filter(|a| a.controller_session_id == *self.session.id())
-        .ok_or(RuntimeError::ControllerUnavailable)
+        .ok_or(RuntimeError::ControllerUnavailable)?;
+        if let Some(contact_id) = &self.session.contact_id {
+            let valid_reception = runtime
+                .store
+                .assistant_contacts(self.owner.clone())
+                .await
+                .map_err(|e| RuntimeError::from_store("verify reception controller", e))?
+                .into_iter()
+                .any(|contact| {
+                    &contact.contact_id == contact_id
+                        && contact.reception_session_id.as_ref() == Some(self.session.id())
+                });
+            if !valid_reception {
+                return Err(RuntimeError::ControllerUnavailable);
+            }
+        } else if assistant.controller_session_id != *self.session.id() {
+            return Err(RuntimeError::ControllerUnavailable);
+        }
+        Ok(assistant)
     }
 
     fn key(&self, call: &ToolCallId) -> RuntimeResult<IdempotencyKey> {
@@ -97,6 +121,12 @@ impl WorkController {
         specialist: Option<CustomAgentSelection>,
         key: &IdempotencyKey,
     ) -> RuntimeResult<SessionId> {
+        // 接待会话及其工作会话只使用私有会话目录，忽略主人的工作区参数。
+        let workspace_id = if self.session.contact_id.is_some() {
+            None
+        } else {
+            workspace_id
+        };
         let runtime = self.runtime()?;
         let _operation = runtime.operation_gate.read().await;
         runtime.ensure_running()?;
@@ -110,6 +140,7 @@ impl WorkController {
             })?;
         let query = SessionSummaryQuery {
             assistant_id: Some(self.owner.clone()),
+            contact_id: self.session.contact_id.clone(),
             session_id: Some(session_id.clone()),
             filter: assistant_protocol::SessionListFilter::All,
             role: Some(assistant_protocol::SessionRoleSnapshot::Standard),
@@ -172,6 +203,8 @@ impl WorkController {
                     owner: self.owner.clone(),
                     session_id: session_id.clone(),
                     specialist,
+                    // 工作会话归属创建它的主控：接待会话创建的属于该联系人。
+                    contact_id: self.session.contact_id.clone(),
                 }),
             )
             .await?;
@@ -188,6 +221,7 @@ impl WorkController {
             .store
             .query_session_summaries(SessionSummaryQuery {
                 assistant_id: Some(self.owner.clone()),
+                contact_id: self.session.contact_id.clone(),
                 role: Some(assistant_protocol::SessionRoleSnapshot::Standard),
                 filter: assistant_protocol::SessionListFilter::Active,
                 limit: 2 * crate::MAX_ASSISTANT_WORK_SESSIONS as u32,
@@ -282,6 +316,7 @@ impl WorkController {
         }
         let query = SessionSummaryQuery {
             assistant_id: Some(self.owner.clone()),
+            contact_id: self.session.contact_id.clone(),
             session_id: Some(id.clone()),
             filter: assistant_protocol::SessionListFilter::All,
             role: Some(assistant_protocol::SessionRoleSnapshot::Standard),
@@ -325,6 +360,7 @@ impl WorkController {
             .store
             .set_session_archive(crate::ArchiveChange {
                 work_owner: Some(self.owner.clone()),
+                contact_id: self.session.contact_id.clone(),
                 session_id: id.clone(),
                 archived: true,
                 changed_at_ms: now,

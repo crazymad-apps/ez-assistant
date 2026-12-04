@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { observer } from 'mobx-react-lite';
-import type { AssistantListItem } from '@ez-assistant/protocol';
+import type { AssistantContactSnapshot, AssistantListItem } from '@ez-assistant/protocol';
 import { Checkbox } from '../../../components/Checkbox';
 import { Icon } from '../../../components/Icon';
 import { useRootStore } from '../../../stores/RootStoreContext';
@@ -8,10 +8,12 @@ import { Avatar } from '../AssistantList';
 import { failureMessage } from '../AssistantStore';
 import { FilesOverview, FilesView } from './FilesView';
 import { SchedulesSection } from './SchedulesSection';
+import { ChannelsSection } from './ChannelsSection';
+import { ContactChatView, ContactsSection } from './ContactsSection';
 import { SearchView } from './SearchView';
 import styles from './index.module.scss';
 
-type View = 'main' | 'files' | 'search';
+type View = 'main' | 'files' | 'search' | 'contact';
 type FilesTab = 'files' | 'images';
 export type PanelMode = 'inline' | 'overlay' | 'hidden';
 
@@ -37,6 +39,7 @@ export const AssistantInfoPanel = observer(function AssistantInfoPanel({
 }) {
   const { assistants: store } = useRootStore();
   const [view, setView] = useState<View>('main');
+  const [contact, setContact] = useState<AssistantContactSnapshot | null>(null);
   // 从搜索页进入文件列表时，返回回到搜索页。
   const [files_entry, setFilesEntry] = useState<{ tab: FilesTab; from: View }>({ tab: 'files', from: 'main' });
   const panel = useRef<HTMLElement>(null);
@@ -83,7 +86,9 @@ export const AssistantInfoPanel = observer(function AssistantInfoPanel({
     if (mode === 'overlay') close();
   };
   const content =
-    view === 'files' ? (
+    view === 'contact' && contact ? (
+      <ContactChatView item={item} contact={contact} back={() => setView('main')} />
+    ) : view === 'files' ? (
       <FilesView key={files_entry.tab + files_entry.from} item={item} initial_tab={files_entry.tab} back={() => setView(files_entry.from)} locate={locate} />
     ) : view === 'search' ? (
       <SearchView
@@ -99,7 +104,10 @@ export const AssistantInfoPanel = observer(function AssistantInfoPanel({
       <MainView item={item} open_files={() => {
           setFilesEntry({ tab: 'files', from: 'main' });
           setView('files');
-        }} open_search={() => setView('search')} locate={locate} />
+        }} open_search={() => setView('search')} open_contact={(next) => {
+          setContact(next);
+          setView('contact');
+        }} locate={locate} />
     );
   const aside = (
     <aside
@@ -131,11 +139,13 @@ const MainView = observer(function MainView({
   item,
   open_files,
   open_search,
+  open_contact,
   locate,
 }: {
   item: AssistantListItem;
   open_files(): void;
   open_search(): void;
+  open_contact(contact: AssistantContactSnapshot): void;
   locate(message_id: string): void;
 }) {
   const root = useRootStore();
@@ -202,6 +212,8 @@ const MainView = observer(function MainView({
       </section>
       <FilesOverview item={item} open_all={open_files} locate={locate} />
       <SchedulesSection item={item} />
+      <ChannelsSection item={item} />
+      <ContactsSection item={item} open={open_contact} />
       <section className={styles.section}>
         <button type="button" className={styles.row_button} disabled={!online} onClick={open_search}>
           <span>查找聊天内容</span>

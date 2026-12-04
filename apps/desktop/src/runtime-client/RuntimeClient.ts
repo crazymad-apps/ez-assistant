@@ -25,6 +25,8 @@ import type {
   PluginOperationSnapshot,
   PluginConfigFileSnapshot,
   PluginConfigFilesSnapshot,
+  AssistantChannelCommand,
+  AssistantChannelCommandResult,
 } from "@ez-assistant/protocol";
 import type { RuntimeBootstrap } from "../native-bridge/runtimeBootstrap";
 
@@ -41,6 +43,14 @@ type DeviceGatewayCommandResponse = {
   readonly result: {
     readonly scope: "device_gateway";
     readonly payload: DeviceGatewayCommandResult;
+  };
+};
+
+type AssistantChannelCommandResponse = {
+  readonly request_id: string;
+  readonly result: {
+    readonly scope: "assistant_channel";
+    readonly payload: AssistantChannelCommandResult;
   };
 };
 
@@ -391,6 +401,31 @@ export class RuntimeClient {
       || body.result.payload.type !== command.type
     ) {
       throw new RuntimeClientError("protocol_mismatch", "Host 返回了不匹配的设备命令结果。");
+    }
+    return body.result.payload;
+  }
+
+  // 外部渠道命令由 Host 处理；Desktop 与 Host Web 共用，不限本机。
+  async assistantChannelCommand(command: AssistantChannelCommand): Promise<AssistantChannelCommandResult> {
+    const request_id = createRequestId();
+    const response = await this.#fetch(`${this.#base_url}/commands`, {
+      method: "POST",
+      headers: this.#headers(true),
+      body: JSON.stringify({
+        request_id,
+        command: { scope: "assistant_channel", payload: command },
+      }),
+    });
+    if (!response.ok) {
+      throw await decodeCommandFailure(response);
+    }
+    const body = (await response.json()) as AssistantChannelCommandResponse;
+    if (
+      body.request_id !== request_id
+      || body.result.scope !== "assistant_channel"
+      || body.result.payload.type !== command.type
+    ) {
+      throw new RuntimeClientError("protocol_mismatch", "Host 返回了不匹配的渠道命令结果。");
     }
     return body.result.payload;
   }

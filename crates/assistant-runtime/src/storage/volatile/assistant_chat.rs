@@ -12,9 +12,21 @@ use std::collections::BTreeSet;
 
 pub(super) struct Message {
     pub(super) assistant: AssistantId,
-    message: AssistantChatMessage,
+    pub(super) message: AssistantChatMessage,
     receipt: ChatReceipt,
     input: Option<InputId>,
+    remote_message_id: Option<String>,
+}
+/// 易失 Store 中的一条外部投递分段。
+pub(super) struct Delivery {
+    pub(super) assistant: AssistantId,
+    message_id: assistant_protocol::AssistantMessageId,
+    sequence: i64,
+    index: usize,
+    fragment: crate::PlannedFragment,
+    state: crate::ChatDeliveryState,
+    attempts: u32,
+    error: Option<String>,
 }
 pub(super) struct File {
     pub(super) assistant: AssistantId,
@@ -30,6 +42,18 @@ fn invalid_ref() -> StoreError {
 }
 
 impl State {
+    /// 读取时由分段状态派生投递汇总，与 Host Store 的读取语义一致。
+    fn with_delivery(&self, mut message: AssistantChatMessage) -> AssistantChatMessage {
+        let fragments: Vec<_> = self
+            .chat_deliveries
+            .iter()
+            .filter(|d| d.message_id == message.message_id)
+            .map(|d| (d.fragment, d.state, d.error.clone()))
+            .collect();
+        message.delivery = crate::summarize_deliveries(&fragments);
+        message
+    }
+
     /// 与 Input 接纳共用一把 Store 锁；领取后临时控制行会释放请求键，IM 只保存稳定 Input ID。
     pub(super) fn bind_chat_input(&mut self, input: &StoredInput) {
         let Some(key) = &input.idempotency_key else {
@@ -84,11 +108,10 @@ impl VolatileRuntimeStore {
             .assistants
             .get(&assistant_id)
             .is_some_and(|(a, _)| !a.deleting);
-        let rows = state
-            .chat_messages
-            .iter()
-            .rev()
-            .filter(|r| active && r.assistant == assistant_id);
+        let rows =
+            state.chat_messages.iter().rev().filter(|r| {
+                active && r.assistant == assistant_id && r.message.contact_id.is_none()
+            });
         Ok(match browse {
             crate::ChatBrowse::Files {
                 images_only,
@@ -198,13 +221,29 @@ impl VolatileRuntimeStore {
             .iter()
             .filter(|r| r.assistant == assistant_id);
         let selected = match read {
-            ChatRead::Page { before, limit } => rows
+            ChatRead::Page {
+                before,
+                limit,
+                contact,
+            } => rows
                 .rev()
+                .filter(|r| r.message.contact_id == contact)
                 .filter(|r| before.is_none_or(|n| r.message.sequence < n))
                 .take(limit as usize)
                 .collect(),
             ChatRead::Message(id) => rows.filter(|r| r.message.message_id == id).collect(),
             ChatRead::Receipt(receipt) => rows.filter(|r| r.receipt == receipt).collect(),
+            ChatRead::ChannelMessage {
+                platform,
+                remote_message_id,
+                contact,
+            } => rows
+                .filter(|r| {
+                    r.message.contact_id == contact
+                        && r.message.channel == Some(platform)
+                        && r.remote_message_id.as_deref() == Some(remote_message_id.as_str())
+                })
+                .collect(),
             ChatRead::Pending { after, limit } => rows
                 .filter(|r| {
                     matches!(r.receipt, ChatReceipt::Owner(_))
@@ -214,7 +253,10 @@ impl VolatileRuntimeStore {
                 .take(limit as usize)
                 .collect::<Vec<_>>(),
         };
-        Ok(selected.into_iter().map(|r| r.message.clone()).collect())
+        Ok(selected
+            .into_iter()
+            .map(|r| state.with_delivery(r.message.clone()))
+            .collect())
     }
     pub(super) fn append_chat_message_inner(
         &self,
@@ -236,10 +278,11 @@ impl VolatileRuntimeStore {
             return Ok(existing.message.clone());
         }
         if new.reply_to.as_ref().is_some_and(|id| {
-            !state
-                .chat_messages
-                .iter()
-                .any(|r| r.assistant == new.assistant_id && &r.message.message_id == id)
+            !state.chat_messages.iter().any(|r| {
+                r.assistant == new.assistant_id
+                    && &r.message.message_id == id
+                    && r.message.contact_id == new.contact_id
+            })
         }) {
             return Err(invalid_ref());
         }
@@ -283,40 +326,65 @@ impl VolatileRuntimeStore {
                 ChatReceipt::Publish(_) => None,
             },
             sequence: state.chat_messages.len() as i64 + 1,
-            sender: if owner {
-                AssistantChatSender::Owner
-            } else {
-                AssistantChatSender::Assistant
+            sender: match (owner, &new.contact_id) {
+                (true, None) => AssistantChatSender::Owner,
+                (true, Some(_)) => AssistantChatSender::Contact,
+                (false, _) => AssistantChatSender::Assistant,
             },
+            contact_id: new.contact_id.clone(),
             parts,
             reply_to_message_id: new.reply_to,
             created_at_ms: new.created_at_ms,
             owner_status: owner.then_some(AssistantOwnerStatus::Delivered),
+            channel: new.channel.as_ref().map(|channel| channel.platform),
+            delivery: None,
         };
-        state
-            .assistants
-            .get_mut(&new.assistant_id)
-            .expect("validated assistant")
-            .0
-            .item
-            .last_message = Some(assistant_protocol::AssistantMessagePreview {
-            sender: message.sender.clone(),
-            preview: match message.parts.first() {
-                Some(AssistantChatPart::Text { text }) => text.clone(),
-                Some(AssistantChatPart::Image { file }) => format!("[图片] {}", file.original_name),
-                Some(AssistantChatPart::File { file }) => format!("[文件] {}", file.original_name),
-                None => String::new(),
-            }
-            .chars()
-            .take(160)
-            .collect(),
-            created_at_ms: message.created_at_ms,
-        });
+        for (index, fragment) in new.deliveries.iter().enumerate() {
+            state.chat_deliveries.push(Delivery {
+                assistant: new.assistant_id.clone(),
+                message_id: message.message_id.clone(),
+                sequence: message.sequence,
+                index,
+                fragment: *fragment,
+                state: crate::ChatDeliveryState::Pending,
+                attempts: 0,
+                error: None,
+            });
+        }
+        let message = state.with_delivery(message);
+        let remote_message_id = new.channel.and_then(|channel| channel.remote_message_id);
+        // 助理列表只预览主人私聊；联系人往来不刷新列表。
+        if new.contact_id.is_none() {
+            state
+                .assistants
+                .get_mut(&new.assistant_id)
+                .expect("validated assistant")
+                .0
+                .item
+                .last_message = Some(assistant_protocol::AssistantMessagePreview {
+                sender: message.sender.clone(),
+                preview: match message.parts.first() {
+                    Some(AssistantChatPart::Text { text }) => text.clone(),
+                    Some(AssistantChatPart::Image { file }) => {
+                        format!("[图片] {}", file.original_name)
+                    }
+                    Some(AssistantChatPart::File { file }) => {
+                        format!("[文件] {}", file.original_name)
+                    }
+                    None => String::new(),
+                }
+                .chars()
+                .take(160)
+                .collect(),
+                created_at_ms: message.created_at_ms,
+            });
+        }
         state.chat_messages.push(Message {
             assistant: new.assistant_id,
             message: message.clone(),
             receipt: new.receipt,
             input: None,
+            remote_message_id,
         });
         Ok(message)
     }
@@ -353,13 +421,24 @@ impl VolatileRuntimeStore {
         new: NewChatFile,
     ) -> Result<AssistantChatFile, StoreError> {
         let mut state = self.lock()?;
-        let controller = &state
+        let owner_controller = state
             .assistants
             .get(&new.assistant_id)
             .filter(|(a, _)| !a.deleting)
             .ok_or_else(invalid_ref)?
             .0
-            .controller_session_id;
+            .controller_session_id
+            .clone();
+        // 来源会话必须属于该助理；未指定时为主人的主控。
+        let controller = &match &new.source_session {
+            None => owner_controller,
+            Some(session) => state
+                .sessions
+                .get(session)
+                .filter(|s| s.assistant_id.as_ref() == Some(&new.assistant_id))
+                .map(|s| s.session_id.clone())
+                .ok_or_else(invalid_ref)?,
+        };
         let (name, size, media, hash, path) = match new.source {
             ChatFileSource::ImportReceiptOnly => return Err(invalid_ref()),
             ChatFileSource::Upload(u) => (
@@ -465,5 +544,71 @@ impl VolatileRuntimeStore {
             .chat_files
             .retain(|_, f| f.bound || f.created_at > cutoff);
         Ok(())
+    }
+}
+
+impl VolatileRuntimeStore {
+    pub(super) fn pending_chat_deliveries_inner(
+        &self,
+        assistant_id: &AssistantId,
+    ) -> Result<Vec<crate::StoredChatDelivery>, StoreError> {
+        let state = self.lock()?;
+        let mut pending: Vec<_> = state
+            .chat_deliveries
+            .iter()
+            .filter(|d| {
+                &d.assistant == assistant_id && d.state == crate::ChatDeliveryState::Pending
+            })
+            .map(|d| crate::StoredChatDelivery {
+                assistant_id: d.assistant.clone(),
+                contact_id: state
+                    .chat_messages
+                    .iter()
+                    .find(|m| m.message.message_id == d.message_id)
+                    .and_then(|m| m.message.contact_id.clone()),
+                message_id: d.message_id.clone(),
+                sequence: d.sequence,
+                fragment_index: d.index,
+                fragment: d.fragment,
+                state: d.state,
+                attempts: d.attempts,
+                error_code: d.error.clone(),
+                // 内存 Store 不承载平台回执，引用以摘要呈现。
+                quoted_remote_id: None,
+            })
+            .collect();
+        pending.sort_by_key(|d| (d.sequence, d.fragment_index));
+        Ok(pending)
+    }
+
+    pub(super) fn update_chat_delivery_inner(
+        &self,
+        update: crate::ChatDeliveryUpdate,
+    ) -> Result<(), StoreError> {
+        let mut state = self.lock()?;
+        if let Some(delivery) = state
+            .chat_deliveries
+            .iter_mut()
+            .find(|d| d.message_id == update.message_id && d.index == update.fragment_index)
+        {
+            delivery.state = update.state;
+            delivery.attempts = update.attempts;
+            delivery.error = update.error_code;
+        }
+        Ok(())
+    }
+
+    pub(super) fn recover_chat_deliveries_inner(&self) -> Result<Vec<AssistantId>, StoreError> {
+        let mut state = self.lock()?;
+        let mut assistants = BTreeSet::new();
+        for delivery in &mut state.chat_deliveries {
+            if delivery.state == crate::ChatDeliveryState::Attempting {
+                delivery.state = crate::ChatDeliveryState::Unknown;
+            }
+            if delivery.state == crate::ChatDeliveryState::Pending {
+                assistants.insert(delivery.assistant.clone());
+            }
+        }
+        Ok(assistants.into_iter().collect())
     }
 }

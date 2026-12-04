@@ -121,3 +121,25 @@ describe('私聊故障隔离', () => {
     await vi.waitFor(() => expect(store.chat('A').pending).toHaveLength(0));
   });
 });
+
+describe('联系人往来不进入主人私聊', () => {
+  it('带联系人的事件只推进接待计数，不刷新私聊、列表或正在输入', async () => {
+    const reads: string[] = [];
+    const store = storeWith(async cmd => {
+      reads.push(cmd.type);
+      if (cmd.type === 'list_assistants') return contacts;
+      if (cmd.type === 'get_assistant_chat') return page([message(1)]);
+      throw new Error(cmd.type);
+    });
+    const chat = store.chat('A');
+    await store.refresh('A');
+    reads.length = 0;
+    store.observe({ type: 'assistant_typing', assistant_id: 'A', typing: true, contact_id: 'contact-1' });
+    store.observe({ type: 'assistant_chat_changed', assistant_id: 'A', sequence: 9, contact_id: 'contact-1' });
+    store.observe({ type: 'assistant_contacts_changed', assistant_id: 'A' });
+    await Promise.resolve();
+    expect(chat.typing).toBe(false);
+    expect(reads).toEqual([]);
+    expect(store.contact_revisions.A).toBe(2);
+  });
+});

@@ -559,6 +559,7 @@ async fn settle_run_inner(
             // 旧主控的代理关系已随旧主控删除（v0.34.0 F03），只剩工作会话向所属主控汇报。
             work_target.map(|controller_id| ProxyReportDraft {
                 owner: session.assistant_id.clone(),
+                contact_id: session.contact_id.clone(),
                 chain: source_input.and_then(|i| i.stored.cross_session.as_ref()?.chain_id.clone()),
                 files: Vec::new(),
                 file_errors: Vec::new(),

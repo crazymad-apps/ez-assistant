@@ -231,6 +231,70 @@ fn current_skill_body(discovery: &SkillDiscovery, name: &SkillName) -> Option<St
     Some(winner.body.clone())
 }
 
+/// 助理当前可用的 Skill 目录通知；扫描未完成时不通知，避免把暂时失败当作清空。
+pub(super) fn directory_notice(
+    catalog: &crate::SkillCatalog,
+) -> RuntimeResult<Option<agent_types::UserMessage>> {
+    if !matches!(
+        catalog.status,
+        crate::SkillCatalogStatus::Ready | crate::SkillCatalogStatus::Empty
+    ) {
+        return Ok(None);
+    }
+    let part = catalog.render_system_prompt_part();
+    let listing = crate::SkillCatalog::listing_in(&part).unwrap_or_default();
+    crate::internal_boundary::InternalBoundaryCoordinator::hidden_message(
+        crate::internal_boundary::InternalBoundaryRequest {
+            source: crate::internal_boundary::InternalBoundarySource::SkillRefreshResult,
+            text: notice_text(listing),
+        },
+    )
+    .map(|(message, _)| Some(message))
+}
+
+const NOTICE_PREFIX: &str = "{RUNTIME_CONTROL_RESULT_V1} skill_directory: only these skills are available now. This replaces every earlier skill list, including the one in the system prompt.\n";
+
+fn notice_text(listing: &str) -> String {
+    format!("{NOTICE_PREFIX}<available-skills>{listing}\n</available-skills>")
+}
+
+/// 会话已知目录是否与通知一致：优先看最近一次通知，没有时看冻结的系统提示。
+pub(super) fn directory_is_known(
+    conversation: &agent_types::ConversationSnapshot,
+    system_prompt: &agent_model::SystemPromptSnapshot,
+    notice: &agent_types::UserMessage,
+) -> bool {
+    let notices = |message: &agent_types::UserMessage| {
+        message.parts.iter().rev().find_map(|part| match part {
+            agent_types::UserPart::InternalContext(part)
+                if part.text.starts_with(NOTICE_PREFIX) =>
+            {
+                Some(part.text.clone())
+            }
+            _ => None,
+        })
+    };
+    let Some(current) = notices(notice) else {
+        return true;
+    };
+    let latest = conversation
+        .messages
+        .iter()
+        .rev()
+        .find_map(|message| match message {
+            agent_types::ConversationMessage::User(user) => notices(user),
+            _ => None,
+        });
+    match latest {
+        Some(latest) => latest == current,
+        None => system_prompt
+            .parts()
+            .iter()
+            .find_map(|part| crate::SkillCatalog::listing_in(part))
+            .is_some_and(|listing| current == notice_text(listing)),
+    }
+}
+
 /// 创建与显式刷新共用有界发现流程；扫描失败不返回部分目录。
 pub(super) async fn prepare_catalog(
     store: &dyn crate::RuntimeStore,

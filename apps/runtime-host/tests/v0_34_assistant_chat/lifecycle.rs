@@ -205,7 +205,16 @@ fn confirmed_delete_cancels_busy_controller_and_keeps_shared_files() {
     let confirmation = c.runtime("prepare_delete_assistant", json!({"assistant_id":a}));
     assert_eq!(
         confirmation["impact"],
-        json!({"message_count":1,"file_count":2,"has_active_work":true,"schedule_count":0,"reporting_schedule_count":0})
+        json!({
+            "message_count": 1,
+            "file_count": 2,
+            "has_active_work": true,
+            "schedule_count": 0,
+            "reporting_schedule_count": 0,
+            "channels": [],
+            "contact_count": 0,
+            "confirmation_count": 0
+        })
     );
     assert_eq!(
         command_response(

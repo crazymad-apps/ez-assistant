@@ -224,6 +224,8 @@ fn media_routes() -> Router<HttpState> {
         .route("/assistants/{assistant_id}/avatar",get(attachments::get_assistant_avatar))
         .route("/assistants/{assistant_id}/chat/files/{file_id}/preview",get(resources::preview_assistant_chat_file))
         .route("/assistants/{assistant_id}/chat/files/{file_id}/download",get(resources::download_assistant_chat_file))
+        .route("/assistants/{assistant_id}/confirmations/{confirmation_id}/files/{file_index}/preview",get(resources::preview_assistant_confirmation_file))
+        .route("/assistants/{assistant_id}/confirmations/{confirmation_id}/files/{file_index}/download",get(resources::download_assistant_confirmation_file))
         .route("/sessions/{session_id}/attachments/{attachment_id}/download", get(resources::download_attachment))
         .route("/sessions/{session_id}/messages/{message_id}/resources/{resource_ref_id}/download", get(resources::download_tool_file))
         .route("/sessions/{session_id}/child-tasks/{child_task_id}/messages/{message_id}/resources/{resource_ref_id}/download", get(resources::download_child_tool_file))

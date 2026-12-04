@@ -1,0 +1,220 @@
+// 联系人与渠道、计划的行结构一致：图标、正文、进入箭头。
+.contacts {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 -8px;
+  padding: 0;
+  list-style: none;
+}
+
+.contact {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  // 两行联系人按内容撑高，覆盖全局单行按钮的固定高度。
+  height: auto;
+  min-height: 0;
+  padding: 8px;
+  border: 0;
+  border-radius: var(--ez-radius-medium);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 1.35;
+  text-align: start;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--ez-surface-muted);
+
+    .contact_icon {
+      background: var(--ez-surface);
+    }
+  }
+
+  > svg {
+    color: var(--ez-text-muted);
+  }
+}
+
+.contact_icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--ez-surface-muted);
+  color: var(--ez-text-muted);
+}
+
+.contact_body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+
+  small {
+    overflow: hidden;
+    color: var(--ez-text-muted);
+    font-size: var(--ez-font-small);
+    line-height: 1.35;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+.contact_name {
+  overflow: hidden;
+  font-weight: 600;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.records_header {
+  h2 {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+.readonly_badge {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--ez-surface-muted);
+  color: var(--ez-text-muted);
+  font-size: var(--ez-font-small);
+  line-height: 18px;
+}
+
+.records_scroll {
+  overflow-anchor: none;
+}
+
+.records_loading {
+  padding: 16px;
+}
+
+.records_content {
+  padding: 16px 16px 20px;
+}
+
+.records_status,
+.records_older_error {
+  margin: 0 0 12px;
+  font-size: var(--ez-font-small);
+  line-height: 1.4;
+  text-align: center;
+}
+
+.records_status {
+  color: var(--ez-text-muted);
+}
+
+.records_older_error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--ez-danger);
+}
+
+.records {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.record {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-width: 100%;
+
+  &[data-sender='contact'] {
+    align-items: flex-start;
+  }
+
+  &[data-sender='assistant'] {
+    align-items: flex-end;
+  }
+
+  &[data-sender='contact'] + &[data-sender='assistant'],
+  &[data-sender='assistant'] + &[data-sender='contact'] {
+    margin-top: 6px;
+  }
+}
+
+.record_meta {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  max-width: 100%;
+  padding: 0 2px;
+  color: var(--ez-text-muted);
+  font-size: var(--ez-font-small);
+  line-height: 1.35;
+}
+
+.record_sender {
+  overflow: hidden;
+  color: var(--ez-text-secondary);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.record[data-sender='assistant'] .record_sender {
+  color: var(--ez-primary-text);
+}
+
+.record_time {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.record_bubble {
+  width: fit-content;
+  max-width: 88%;
+  padding: 9px 13px;
+  border: 1px solid var(--ez-border);
+  border-radius: 4px var(--ez-radius-medium) var(--ez-radius-medium) var(--ez-radius-medium);
+  background: var(--ez-surface-muted);
+  color: var(--ez-text);
+  font-size: var(--ez-font-base);
+  line-height: 1.6;
+  text-align: start;
+
+  p {
+    margin: 0;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+}
+
+.record[data-sender='assistant'] .record_bubble {
+  border-color: color-mix(in srgb, var(--ez-primary) 24%, var(--ez-border));
+  border-radius: var(--ez-radius-medium) 4px var(--ez-radius-medium) var(--ez-radius-medium);
+  background: color-mix(in srgb, var(--ez-primary) 11%, var(--ez-surface));
+}
+
+.records_footer {
+  margin: 18px 0 0;
+  padding: 12px 4px 0;
+  border-top: 1px solid var(--ez-border);
+  color: var(--ez-text-muted);
+  font-size: var(--ez-font-small);
+  line-height: 1.5;
+  text-align: center;
+}

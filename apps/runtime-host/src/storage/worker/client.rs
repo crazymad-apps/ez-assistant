@@ -548,6 +548,112 @@ impl RuntimeStore for LocalRuntimeStore {
                 .await
         })
     }
+    fn pending_chat_deliveries(
+        &self,
+        assistant_id: assistant_protocol::AssistantId,
+    ) -> StoreFuture<'_, Vec<assistant_runtime::StoredChatDelivery>> {
+        Box::pin(async move {
+            self.request(|reply| Command::PendingChatDeliveries {
+                assistant_id,
+                reply,
+            })
+            .await
+        })
+    }
+    fn update_chat_delivery(
+        &self,
+        update: assistant_runtime::ChatDeliveryUpdate,
+    ) -> StoreFuture<'_, ()> {
+        Box::pin(async move {
+            self.request(|reply| Command::UpdateChatDelivery { update, reply })
+                .await
+        })
+    }
+    fn recover_chat_deliveries(&self) -> StoreFuture<'_, Vec<assistant_protocol::AssistantId>> {
+        Box::pin(async move {
+            self.request(|reply| Command::RecoverChatDeliveries { reply })
+                .await
+        })
+    }
+    fn assistant_channels(
+        &self,
+    ) -> StoreFuture<'_, Vec<assistant_runtime::StoredAssistantChannel>> {
+        Box::pin(async move {
+            self.request(|reply| Command::AssistantChannels { reply })
+                .await
+        })
+    }
+    fn insert_assistant_channel(
+        &self,
+        channel: assistant_runtime::NewAssistantChannel,
+    ) -> StoreFuture<'_, assistant_runtime::StoredAssistantChannel> {
+        Box::pin(async move {
+            self.request(|reply| Command::InsertAssistantChannel { channel, reply })
+                .await
+        })
+    }
+    fn set_channel_owner(
+        &self,
+        channel_id: assistant_protocol::AssistantChannelId,
+        owner: Option<assistant_runtime::ChannelOwnerBinding>,
+        updated_at_ms: i64,
+    ) -> StoreFuture<'_, Option<assistant_runtime::StoredAssistantChannel>> {
+        Box::pin(async move {
+            self.request(|reply| Command::SetChannelOwner {
+                channel_id,
+                owner,
+                updated_at_ms,
+                reply,
+            })
+            .await
+        })
+    }
+    fn set_channel_reception(
+        &self,
+        channel_id: assistant_protocol::AssistantChannelId,
+        reception: assistant_protocol::AssistantChannelReception,
+        updated_at_ms: i64,
+    ) -> StoreFuture<'_, Option<assistant_runtime::StoredAssistantChannel>> {
+        Box::pin(async move {
+            self.request(|reply| Command::SetChannelReception {
+                channel_id,
+                reception,
+                updated_at_ms,
+                reply,
+            })
+            .await
+        })
+    }
+    fn upsert_assistant_contact(
+        &self,
+        contact: assistant_runtime::NewAssistantContact,
+    ) -> StoreFuture<'_, assistant_runtime::StoredAssistantContact> {
+        Box::pin(async move {
+            self.request(|reply| Command::UpsertAssistantContact { contact, reply })
+                .await
+        })
+    }
+    fn assistant_contacts(
+        &self,
+        assistant_id: assistant_protocol::AssistantId,
+    ) -> StoreFuture<'_, Vec<assistant_runtime::StoredAssistantContact>> {
+        Box::pin(async move {
+            self.request(|reply| Command::AssistantContacts {
+                assistant_id,
+                reply,
+            })
+            .await
+        })
+    }
+    fn set_assistant_channel_activation(
+        &self,
+        activation: assistant_runtime::ChannelActivation,
+    ) -> StoreFuture<'_, Option<assistant_runtime::StoredAssistantChannel>> {
+        Box::pin(async move {
+            self.request(|reply| Command::SetAssistantChannelActivation { activation, reply })
+                .await
+        })
+    }
     fn record_chat_handoff(&self, handoff: assistant_runtime::ChatHandoff) -> StoreFuture<'_, ()> {
         Box::pin(async move {
             self.request(|reply| Command::RecordChatHandoff { handoff, reply })
@@ -670,6 +776,28 @@ impl RuntimeStore for LocalRuntimeStore {
         Box::pin(async move {
             self.request(|reply| Command::UpdateAssistant { snapshot, reply })
                 .await
+        })
+    }
+    fn pending_capability_backfills(
+        &self,
+    ) -> StoreFuture<'_, Vec<assistant_protocol::AssistantId>> {
+        Box::pin(async move {
+            self.request(|reply| Command::PendingCapabilityBackfills { reply })
+                .await
+        })
+    }
+    fn finish_capability_backfill(
+        &self,
+        id: assistant_protocol::AssistantId,
+        capabilities: Option<assistant_protocol::AssistantCapabilities>,
+    ) -> StoreFuture<'_, ()> {
+        Box::pin(async move {
+            self.request(|reply| Command::FinishCapabilityBackfill {
+                id,
+                capabilities,
+                reply,
+            })
+            .await
         })
     }
 
@@ -1466,6 +1594,16 @@ impl RuntimeStore for LocalRuntimeStore {
                 reply,
             })
             .await
+        })
+    }
+
+    fn accept_input_batch(
+        &self,
+        inputs: Vec<NewStoredInput>,
+    ) -> StoreFuture<'_, Vec<AcceptedInput>> {
+        Box::pin(async move {
+            self.request(|reply| Command::AcceptInputBatch { inputs, reply })
+                .await
         })
     }
 

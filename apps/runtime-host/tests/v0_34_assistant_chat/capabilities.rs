@@ -407,7 +407,7 @@ fn mcp_gateways_intersect_server_and_plugin_on_each_run() {
         "create_assistant",
         json!({
             "name": "Scoped MCP", "idempotency_key": "mcp-scope",
-            "capabilities": {"mcp_allowlist": [{"name":"permitted"}]}
+            "capabilities": {"mcp_allowlist": ["permitted"]}
         }),
     )["assistant_id"]
         .clone();
@@ -415,7 +415,7 @@ fn mcp_gateways_intersect_server_and_plugin_on_each_run() {
         "create_assistant",
         json!({
             "name":"Independent MCP","idempotency_key":"independent",
-            "capabilities":{"deny_shell":true,"mcp_allowlist":[{"name":"excluded"}]}
+            "capabilities":{"deny_shell":true,"mcp_allowlist":["excluded"]}
         }),
     )["assistant_id"]
         .clone();
@@ -427,7 +427,7 @@ fn mcp_gateways_intersect_server_and_plugin_on_each_run() {
         "update_assistant",
         json!({
             "assistant_id": a,
-            "capabilities": {"mcp_allowlist": [{"name":"permitted","plugin":"another-source"}]}
+            "capabilities": {"mcp_allowlist": [], "plugin_allowlist": ["another-source"]}
         }),
     );
     let msg = send(&mut c, &a, "second", "check directory", vec![], None);

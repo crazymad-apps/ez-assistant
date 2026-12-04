@@ -97,7 +97,7 @@ impl McpRunDisclosure {
         permission_scopes: &[PermissionFileScope],
         variant: AgentVariant,
         selection: Option<&StoredMcpSelection>,
-        allowlist: Option<&[assistant_protocol::AgentCapabilityReference]>,
+        allowlist: Option<&assistant_protocol::AssistantCapabilities>,
     ) -> RuntimeResult<Self> {
         let mut disclosure = match selection {
             Some(selection) => compile_selected_disclosure(
@@ -204,7 +204,7 @@ pub(crate) fn refresh_directory(
     permission_coordinator: &PermissionCoordinator,
     permission_scopes: &[PermissionFileScope],
     variant: AgentVariant,
-    allowlist: Option<&[assistant_protocol::AgentCapabilityReference]>,
+    allowlist: Option<&assistant_protocol::AssistantCapabilities>,
 ) -> RuntimeResult<UserMessage> {
     let disclosure = compile_default_disclosure(
         registry,
@@ -593,7 +593,7 @@ fn compile_default_disclosure(
     permission_coordinator: &PermissionCoordinator,
     permission_scopes: &[PermissionFileScope],
     variant: AgentVariant,
-    allowlist: Option<&[assistant_protocol::AgentCapabilityReference]>,
+    allowlist: Option<&assistant_protocol::AssistantCapabilities>,
 ) -> McpRunDisclosure {
     let servers = match registry.catalog_snapshot() {
         Ok(servers) => servers,
@@ -654,15 +654,8 @@ fn compile_selected_disclosure(
     permission_scopes: &[PermissionFileScope],
     variant: AgentVariant,
     selection: &StoredMcpSelection,
-    allowlist: Option<&[assistant_protocol::AgentCapabilityReference]>,
+    allowlist: Option<&assistant_protocol::AssistantCapabilities>,
 ) -> RuntimeResult<McpRunDisclosure> {
-    if allowlist.is_some_and(|entries| {
-        !entries
-            .iter()
-            .any(|entry| entry.name == selection.server_key.as_str())
-    }) {
-        return Ok(empty_disclosure());
-    }
     let server = registry
         .catalog_server(&selection.server_key)?
         .ok_or(RuntimeError::McpServerUnavailable)?;

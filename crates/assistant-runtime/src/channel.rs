@@ -214,6 +214,116 @@ pub struct OutputCycleState {
     pub pending_assistant_text: Option<String>,
 }
 
+/// IM 外部投递分段的发送形态，由 Host 按平台能力决定。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ChatFragmentKind {
+    Text,
+    Image,
+    /// 图文穿插或多图。
+    Markdown,
+    File,
+}
+
+impl ChatFragmentKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Text => "text",
+            Self::Image => "image",
+            Self::Markdown => "markdown",
+            Self::File => "file",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "text" => Some(Self::Text),
+            "image" => Some(Self::Image),
+            "markdown" => Some(Self::Markdown),
+            "file" => Some(Self::File),
+            _ => None,
+        }
+    }
+}
+
+/// 一条 IM 消息的一个投递分段：覆盖 `parts` 的半开区间，发布事务中冻结后不再改变。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PlannedFragment {
+    pub part_start: usize,
+    pub part_end: usize,
+    pub kind: ChatFragmentKind,
+}
+
+/// 分段规划只看内容种类，不读取内容本身。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ChatPartKind {
+    Text,
+    Image,
+    File,
+}
+
+/// 交给 Host 发送的一项内容；文件以 Store 中冻结的 Blob 路径提供。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum OutboundPart {
+    Text(String),
+    Image {
+        path: String,
+        name: String,
+    },
+    File {
+        path: String,
+        name: String,
+        size_bytes: u64,
+    },
+}
+
+/// 发送一个已冻结分段的请求。`recipient` 是平台上主人的账号。
+#[derive(Clone, Debug)]
+pub struct ChannelSendRequest {
+    pub channel: crate::StoredAssistantChannel,
+    pub recipient: String,
+    pub kind: ChatFragmentKind,
+    pub content: Vec<OutboundPart>,
+    /// 引用；只随首个分段发送。
+    pub quote: Option<OutboundQuote>,
+}
+
+/// 被引用的消息：平台支持原生引用时使用平台消息 ID，否则以摘要文字呈现。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OutboundQuote {
+    pub summary: String,
+    pub remote_message_id: Option<String>,
+}
+
+/// 一次分段发送的结果。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ChannelSendOutcome {
+    Accepted {
+        receipt: Option<String>,
+    },
+    /// 平台明确拒绝或请求未发出；`retryable` 为真时可以安全重试。
+    Rejected {
+        code: String,
+        retryable: bool,
+    },
+    /// 请求可能已被平台接纳但没有拿到结果；不得自动重发。
+    Unknown,
+}
+
+pub type ChannelSendFuture = Pin<Box<dyn Future<Output = ChannelSendOutcome> + Send>>;
+
+/// Runtime 向 Host 请求外部 IM 投递的端口：分段规划是纯函数，发送一次只处理一个分段。
+///
+/// 实现方持有平台连接、令牌与上传；Runtime 只持有冻结的分段与投递结果。
+pub trait ChatChannelPort: Send + Sync {
+    fn plan(
+        &self,
+        platform: assistant_protocol::AssistantChannelPlatform,
+        parts: &[ChatPartKind],
+    ) -> Vec<PlannedFragment>;
+
+    fn send(&self, request: ChannelSendRequest) -> ChannelSendFuture;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

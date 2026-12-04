@@ -132,7 +132,7 @@ impl SessionLoader {
             && loaded.state.sessions.iter().any(|s| {
                 &s.session_id == id
                     && s.assistant_id.is_some()
-                    && s.role == crate::SessionRole::Standard
+                    && (s.role == crate::SessionRole::Standard || s.contact_id.is_some())
             })
         {
             return Err(RuntimeError::SessionNotFound {
@@ -346,10 +346,11 @@ fn completed_history_runs(
         .collect()
 }
 
+/// 工作会话与接待会话只经助理内部用例访问；通用会话命令按不存在处理。
 fn check_visible(session: &SessionController, allow_work: bool) -> RuntimeResult<()> {
     if !allow_work
         && session.assistant_id.is_some()
-        && session.role()? == crate::SessionRole::Standard
+        && (session.role()? == crate::SessionRole::Standard || session.contact_id.is_some())
     {
         return Err(RuntimeError::SessionNotFound {
             session_id: session.id().clone(),

@@ -33,7 +33,7 @@ tauri-plugin-updater = { path = "vendor/tauri-plugin-updater", version = "=2.12.
 [workspace.package]
 edition = "2024"
 license = "MIT"
-version = "0.34.0"
+version = "0.35.0"
 
 [workspace.metadata.ez-assistant]
 min_compatible_version = "0.34.0"

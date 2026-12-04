@@ -18,7 +18,10 @@ impl VolatileRuntimeStore {
         Box::pin(async move {
             let mut state = self.lock()?;
             if let Some(id) = &session.work_owner {
-                if session.role != SessionRole::Standard
+                // 接待会话是带联系人的主控；其余归属助理的会话都是工作会话。
+                let reception = session.role == SessionRole::Controller;
+                if (reception && session.contact_id.is_none())
+                    || (!reception && session.role != SessionRole::Standard)
                     || session.assistant.is_some()
                     || !state.assistants.get(id).is_some_and(|(a, _)| !a.deleting)
                 {
@@ -26,20 +29,34 @@ impl VolatileRuntimeStore {
                 }
                 if let Some(existing) = state.sessions.get(&session.session_id)
                     && existing.assistant_id.as_ref() == Some(id)
-                    && existing.role == SessionRole::Standard
+                    && existing.role == session.role
+                    && existing.contact_id == session.contact_id
                 {
                     return Ok(existing.clone());
                 }
-                if state
-                    .sessions
-                    .values()
-                    .filter(|s| {
+                if reception
+                    && state.sessions.values().any(|s| {
                         s.assistant_id.as_ref() == Some(id)
-                            && s.role == SessionRole::Standard
-                            && s.lifecycle == StoredSessionLifecycle::Active
+                            && s.role == SessionRole::Controller
+                            && s.contact_id == session.contact_id
                     })
-                    .count()
-                    >= crate::MAX_ASSISTANT_WORK_SESSIONS
+                {
+                    return Err(conflict("contact already has a reception session"));
+                }
+                if !reception
+                    && crate::runtime::is_work_session(&session.session_id)
+                    && state
+                        .sessions
+                        .values()
+                        .filter(|s| {
+                            s.assistant_id.as_ref() == Some(id)
+                                && s.contact_id == session.contact_id
+                                && s.role == SessionRole::Standard
+                                && s.lifecycle == StoredSessionLifecycle::Active
+                                && crate::runtime::is_work_session(&s.session_id)
+                        })
+                        .count()
+                        >= crate::MAX_ASSISTANT_WORK_SESSIONS
                 {
                     return Err(conflict("archive a work session before creating another"));
                 }
@@ -57,6 +74,7 @@ impl VolatileRuntimeStore {
             }
             let stored = StoredSession {
                 assistant_id,
+                contact_id: session.contact_id.clone(),
                 context_management_mode: None,
                 server_history_key: None,
                 custom_agent: session.custom_agent,
@@ -654,6 +672,7 @@ impl VolatileRuntimeStore {
                 .map_err(|_| conflict("fork conversation is too large"))?;
             let stored = StoredSession {
                 assistant_id: None,
+                contact_id: None,
                 context_management_mode: None,
                 server_history_key: None,
                 custom_agent: fork.session.custom_agent,

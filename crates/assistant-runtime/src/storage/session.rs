@@ -50,8 +50,10 @@ pub enum StoredConversationState {
 pub struct NewStoredSession {
     /// 与主控在同一存储事务内创建。普通创建、分支和物化均为空。
     pub assistant: Option<crate::NewAssistant>,
-    /// 给已有助理创建工作会话，与新建主控互斥。
+    /// 给已有助理创建工作会话，与新建主控互斥。带 `contact_id` 时为该联系人的接待会话（主控）。
     pub work_owner: Option<assistant_protocol::AssistantId>,
+    /// 接待会话及其工作会话所属的联系人；主人的主控与工作会话为空。
+    pub contact_id: Option<assistant_protocol::AssistantContactId>,
     pub custom_agent: Option<assistant_protocol::CustomAgentSnapshot>,
     /// 最近一次初始化或显式刷新确认的环境；普通输入直接复用。
     pub agent_shell_environment: Option<crate::FrozenShellEnvironment>,
@@ -192,6 +194,8 @@ pub struct SessionHistoryCompactionFinish {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StoredSession {
     pub assistant_id: Option<assistant_protocol::AssistantId>,
+    /// 接待会话及其工作会话所属的联系人。
+    pub contact_id: Option<assistant_protocol::AssistantContactId>,
     /// NULL 只表示尚未绑定；已迁移的历史会话固定本地机制。
     pub context_management_mode: Option<agent_model::ContextManagementMode>,
     /// 模型切换后替换的续接身份；None 为旧会话/初始周期，owner 仍按 Session 唯一。
@@ -249,8 +253,9 @@ pub struct StoredSessionUsage {
 /// 原子切换 Session 归档状态。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ArchiveChange {
-    /// 主控可以归档自己名下仍有排队输入的工作会话。
+    /// 主控可以归档自己名下仍有排队输入的工作会话；接待会话按联系人再隔离。
     pub work_owner: Option<assistant_protocol::AssistantId>,
+    pub contact_id: Option<assistant_protocol::AssistantContactId>,
     pub session_id: SessionId,
     pub archived: bool,
     pub changed_at_ms: i64,

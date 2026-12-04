@@ -111,6 +111,21 @@ define_identifier!(AssistantId, "assistant_id");
 define_identifier!(AssistantMessageId, "assistant_message_id");
 define_identifier!(AssistantFileId, "assistant_file_id");
 define_identifier!(
+    /// 助理在一个外部平台上的机器人连接。
+    AssistantChannelId,
+    "assistant_channel_id"
+);
+define_identifier!(
+    /// 助理在某个渠道连接上接待的一位联系人（本组织成员）。
+    AssistantContactId,
+    "assistant_contact_id"
+);
+define_identifier!(
+    /// 联系人接待关卡中一项待主人确认的委托或交付标识；只在运行中的 Runtime 内存有效。
+    AssistantConfirmationId,
+    "assistant_confirmation_id"
+);
+define_identifier!(
     /// 用户 Runtime 内一条定时计划的不透明标识。
     ScheduleId,
     "schedule_id"

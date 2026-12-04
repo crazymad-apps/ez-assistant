@@ -35,6 +35,8 @@ pub use mcp::{
 };
 pub use ui::*;
 mod assistant;
+mod assistant_channel;
+pub use assistant_channel::*;
 mod memory;
 mod model_management;
 mod permission;
@@ -42,7 +44,10 @@ mod plugin;
 mod product;
 mod resource;
 pub use assistant::*;
-pub use id::{AssistantFileId, AssistantId, AssistantMessageId};
+pub use id::{
+    AssistantChannelId, AssistantConfirmationId, AssistantContactId, AssistantFileId, AssistantId,
+    AssistantMessageId,
+};
 mod sidebar;
 mod skill;
 pub use sidebar::{

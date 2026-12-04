@@ -53,14 +53,15 @@
   color: var(--ez-text-muted);
   font-size: var(--ez-font-small);
 }
+// 左右边距由侧栏滚动区统一提供，行内边距与上方快捷入口一致，保证左栏两侧对齐。
 .list {
-  padding: 10px 7px;
+  padding: 10px 0;
 }
 .list h2,
 .list > p {
   font-size: var(--ez-font-small);
   color: var(--ez-text-muted);
-  padding-inline: 8px;
+  padding-inline: 7px;
 }
 .row_main {
   display: flex;
@@ -68,7 +69,7 @@
   gap: 9px;
   width: 100%;
   min-width: 0;
-  padding: 9px 8px;
+  padding: 9px 7px;
   text-align: left;
   border-radius: var(--ez-radius-small);
 }
@@ -105,7 +106,7 @@
 }
 .skeleton {
   height: 38px;
-  margin: 6px;
+  margin: 6px 0;
   border-radius: var(--ez-radius-small);
   background: var(--ez-surface-muted);
 }
@@ -643,6 +644,10 @@
   cursor: pointer;
   overflow-wrap: anywhere;
 }
+.choices label[data-disabled='true'] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
 .capability:hover, .mcp_options summary:hover { background: var(--ez-surface-subtle); }
 .choices label small { margin-inline-start: auto; text-align: end; }
 .choices label small:empty { display: none; }
@@ -804,6 +809,10 @@
 }
 .message_body > small {
   padding-top: 3px;
+}
+// 外部投递部分未送达、失败或结果未知时提示主人；原因在 Tooltip 中。
+.message_body small[data-tone="danger"] {
+  color: var(--ez-danger);
 }
 
 .inline_image { max-width: 100%; }

@@ -19,13 +19,35 @@ impl AssistantRuntime {
         request: SubmitInputRequest,
         source: InputChannelSource,
     ) -> RuntimeResult<SubmitInputResult> {
+        self.submit_intervention_scoped(request, source, false)
+            .await
+    }
+
+    /// 私聊转交者以介入方式把来信交给主控或接待会话；接待会话对通用命令隐藏，只经此入口。
+    pub(in crate::runtime) async fn submit_chat_intervention(
+        &self,
+        request: SubmitInputRequest,
+        source: InputChannelSource,
+    ) -> RuntimeResult<SubmitInputResult> {
+        self.submit_intervention_scoped(request, source, true).await
+    }
+
+    async fn submit_intervention_scoped(
+        &self,
+        request: SubmitInputRequest,
+        source: InputChannelSource,
+        allow_hidden: bool,
+    ) -> RuntimeResult<SubmitInputResult> {
         let key = request
             .idempotency_key
             .clone()
             .ok_or(RuntimeError::InvalidRequest {
                 reason: "intervention requires an input idempotency key",
             })?;
-        let session = self.prepared_session(&request.session_id).await?;
+        let session = self
+            .session_loader
+            .prepare_scoped(&request.session_id, allow_hidden)
+            .await?;
         let _intervention = session.intervention_gate.lock().await;
         let mut events = self.subscribe_events();
         let input_id = {
@@ -145,19 +167,31 @@ impl AssistantRuntime {
         let selection = match super::super::assistant_capability::load(
             self.store.as_ref(),
             session.assistant_id.as_ref(),
+            session.contact_id.as_ref(),
         )
         .await?
         {
             Some(settings) => settings.model,
             None => session.model_selection()?,
         };
-        super::super::model::resolve_session_model(
+        // 介入就是提交一条普通输入，按正式执行的规则校验模型：先复用会话已接纳的参数，
+        // 否则与 Run 编译相同，使用固定配置或本地目录快照加内置模板（不联网）。
+        // 只认固定配置会让仅有模板的模型（例如助理新建后尚未执行过的主控）收不到任何来信。
+        if super::super::model::resolve_session_model(
             &self.config_registry,
             session,
             selection.as_ref(),
             self.store.as_ref(),
         )
-        .await?;
+        .await
+        .is_ok()
+        {
+            return Ok(());
+        }
+        let snapshot = self.config_registry.snapshot()?;
+        self.config_registry
+            .prepare_model(&snapshot, selection.as_ref(), self.store.as_ref())
+            .await?;
         Ok(())
     }
 

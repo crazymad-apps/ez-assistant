@@ -72,6 +72,24 @@ fn valid_plugin_name(name: &str) -> bool {
         })
 }
 
+/// 助理三项白名单：独立 MCP、独立 Skill 按名称，插件按插件名；各自不重复且有上限。
+pub(super) fn valid_assistant_allowlists(
+    capabilities: &assistant_protocol::AssistantCapabilities,
+) -> bool {
+    fn unique(names: &[String], valid: impl Fn(&str) -> bool) -> bool {
+        let mut seen = BTreeSet::new();
+        names.len() <= 256
+            && names
+                .iter()
+                .all(|name| name.len() <= 64 && valid(name) && seen.insert(name))
+    }
+    unique(&capabilities.mcp_allowlist, |name| {
+        McpServerKey::new(name.to_owned()).is_ok()
+    }) && unique(&capabilities.skill_allowlist, |name| {
+        SkillName::parse(name.to_owned()).is_ok()
+    }) && unique(&capabilities.plugin_allowlist, valid_plugin_name)
+}
+
 pub(super) fn valid_references(references: &[AgentCapabilityReference], mcp: bool) -> bool {
     if references.len() > 256 {
         return false;

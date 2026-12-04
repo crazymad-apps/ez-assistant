@@ -398,7 +398,7 @@ test('从智能体创建、切换模型、头像更新、附件重试和异端�
     const response = await route.fetch();
     const json = await response.json();
     json.result.payload.payload.servers.push({
-      server_key: 'fixture_docs', display_name: '文档', plugin_name: source, description: '', visible_tool_count: 1,
+      server_key: 'fixture_docs', display_name: source, plugin_name: null, description: '', visible_tool_count: 1,
     });
     await route.fulfill({ response, json });
   });
@@ -414,7 +414,7 @@ test('从智能体创建、切换模型、头像更新、附件重试和异端�
   await expect(specialist).toBeChecked();
   const row = specialist.locator('xpath=ancestor::label[1]');
   await expect(row).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-  await form.getByText('可用的 MCP 工具', { exact: true }).click();
+  await form.getByText('可用的 MCP 服务', { exact: true }).click();
   const metadata = form.getByText(source, { exact: true });
   const mcp = form.getByRole('checkbox', { name: new RegExp(source) });
   await mcp.check();

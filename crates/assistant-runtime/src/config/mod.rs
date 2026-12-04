@@ -44,22 +44,33 @@ pub struct RuntimeConfig {
     pub event_capacity: NonZeroUsize,
     /// 受控关闭等待 Runtime 所有 supervisor 优雅退出的最长时间。
     pub shutdown_timeout: Duration,
+    /// 联系人接待待确认事项的有效期；默认 24 小时，到期按拒绝处理并回执发送方。
+    pub contact_confirmation_ttl: Duration,
 }
 
 impl RuntimeConfig {
     const DEFAULT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
+    /// 待确认事项默认有效期（24 小时）。
+    pub const DEFAULT_CONTACT_CONFIRMATION_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
     /// 使用显式的有界事件容量创建配置。
     pub fn new(event_capacity: NonZeroUsize) -> Self {
         Self {
             event_capacity,
             shutdown_timeout: Self::DEFAULT_SHUTDOWN_TIMEOUT,
+            contact_confirmation_ttl: Self::DEFAULT_CONTACT_CONFIRMATION_TTL,
         }
     }
 
     /// 显式覆盖受控关闭上限；主要用于宿主策略和确定性测试。
     pub fn with_shutdown_timeout(mut self, timeout: Duration) -> Self {
         self.shutdown_timeout = timeout;
+        self
+    }
+
+    /// 显式覆盖联系人接待待确认事项有效期；主要用于确定性测试。
+    pub fn with_contact_confirmation_ttl(mut self, ttl: Duration) -> Self {
+        self.contact_confirmation_ttl = ttl;
         self
     }
 }

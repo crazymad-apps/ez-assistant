@@ -334,6 +334,10 @@ pub(super) fn parse_error_code(value: &str) -> StorageResult<RuntimeErrorCode> {
         "assistant_not_found" => Ok(RuntimeErrorCode::AssistantNotFound),
         "assistant_avatar_invalid" => Ok(RuntimeErrorCode::AssistantAvatarInvalid),
         "assistant_deleting" => Ok(RuntimeErrorCode::AssistantDeleting),
+        "assistant_channel_credentials_invalid" => {
+            Ok(RuntimeErrorCode::AssistantChannelCredentialsInvalid)
+        }
+        "assistant_channel_unreachable" => Ok(RuntimeErrorCode::AssistantChannelUnreachable),
         "schedule_not_found" => Ok(RuntimeErrorCode::ScheduleNotFound),
         "schedule_execution_not_found" => Ok(RuntimeErrorCode::ScheduleExecutionNotFound),
         "schedule_busy" => Ok(RuntimeErrorCode::ScheduleBusy),
@@ -425,6 +429,10 @@ pub(super) fn error_code_value(code: RuntimeErrorCode) -> &'static str {
         RuntimeErrorCode::AssistantNotFound => "assistant_not_found",
         RuntimeErrorCode::AssistantAvatarInvalid => "assistant_avatar_invalid",
         RuntimeErrorCode::AssistantDeleting => "assistant_deleting",
+        RuntimeErrorCode::AssistantChannelCredentialsInvalid => {
+            "assistant_channel_credentials_invalid"
+        }
+        RuntimeErrorCode::AssistantChannelUnreachable => "assistant_channel_unreachable",
         RuntimeErrorCode::ScheduleNotFound => "schedule_not_found",
         RuntimeErrorCode::ScheduleExecutionNotFound => "schedule_execution_not_found",
         RuntimeErrorCode::ScheduleBusy => "schedule_busy",

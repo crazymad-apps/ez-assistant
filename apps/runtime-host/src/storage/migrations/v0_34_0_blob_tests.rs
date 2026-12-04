@@ -81,7 +81,7 @@ fn old_attachments_survive_collection_and_unlink_failure_retries_at_startup() {
     };
     assert_eq!(counts(&db), (1, 1, 3));
     drop(db);
-    let backup = migrate(home.path(), "0.34.0", &entries)
+    let backup = migrate(home.path(), "0.35.0", &entries)
         .unwrap()
         .backup
         .unwrap()

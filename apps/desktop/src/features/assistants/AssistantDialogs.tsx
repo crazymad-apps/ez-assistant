@@ -8,6 +8,7 @@ import type {
   AssistantSnapshot,
   CustomAgentSelection,
   CustomAgentSnapshot,
+  InstalledPluginSnapshot,
   McpServerOptionSnapshot,
   ModelSelection,
   PrepareDeleteAssistantResult,
@@ -21,6 +22,7 @@ import { useRootStore } from '../../stores/RootStoreContext';
 import { AvatarEditor } from './AvatarEditor';
 import { AssistantModel } from './AssistantList';
 import { assistantPath, failureMessage } from './AssistantStore';
+import { platformName } from './AssistantInfoPanel/ChannelsSection/display';
 import styles from './assistant.module.scss';
 
 export const AssistantDialogs = observer(function AssistantDialogs() {
@@ -58,12 +60,19 @@ const Editor = observer(function Editor({ item, agent }: { item?: AssistantSnaps
   const [agents, setAgents] = useState<CustomAgentSnapshot[]>([]);
   const [mcps, setMcps] = useState<McpServerOptionSnapshot[]>([]);
   const [skills, setSkills] = useState<SkillSummarySnapshot[]>([]);
+  const [plugins, setPlugins] = useState<InstalledPluginSnapshot[]>([]);
   const [search, setSearch] = useState('');
   const [specialists, setSpecialists] = useState<CustomAgentSelection[]>(
     item?.specialist_agents ?? (agent ? [agent] : []),
   );
   const [capabilities, setCapabilities] = useState<AssistantCapabilities>(
-    item?.capabilities ?? { deny_shell: false, deny_file_access: false, mcp_allowlist: [] },
+    item?.capabilities ?? {
+      deny_shell: false,
+      deny_file_access: false,
+      mcp_allowlist: [],
+      skill_allowlist: [],
+      plugin_allowlist: [],
+    },
   );
   const [avatar, setAvatar] = useState<Blob | null>();
   const [busy, setBusy] = useState(false);
@@ -103,6 +112,9 @@ const Editor = observer(function Editor({ item, agent }: { item?: AssistantSnaps
       client.command({ type: 'list_skills', payload: { include_plugins: true } }, options).then((r) => {
         if (!ac.signal.aborted) setSkills(r.payload.snapshot.skills);
       }),
+      client.command({ type: 'list_plugins', payload: {} }, options).then((r) => {
+        if (!ac.signal.aborted) setPlugins(r.payload.plugins);
+      }),
     ];
     void Promise.allSettled(reads).then((results) => {
       if (ac.signal.aborted) return;
@@ -123,8 +135,38 @@ const Editor = observer(function Editor({ item, agent }: { item?: AssistantSnaps
       return [refKey(ref), { ref, label: m.display_name || ref.name, available: true }];
     }),
   );
-  for (const ref of capabilities.mcp_allowlist)
-    if (!services.has(refKey(ref))) services.set(refKey(ref), { ref, label: ref.name, available: false });
+  // 与协作模式一致：MCP 与 Skill 只列独立安装的；插件整体放行，其自带的 MCP、Skill 与卡片随之可用。
+  const allowlists: AllowlistGroupProps[] = [
+    {
+      title: '可用的 MCP 服务',
+      empty: loading_catalog ? '正在读取 MCP 服务…' : '暂无独立安装的 MCP 服务',
+      selected: capabilities.mcp_allowlist,
+      options: mcps
+        .filter((m) => !m.plugin_name)
+        .map((m) => ({ name: m.server_key, label: m.display_name || m.server_key })),
+      onChange: (mcp_allowlist) => setCapabilities({ ...capabilities, mcp_allowlist }),
+    },
+    {
+      title: '可用的 Skill',
+      empty: loading_catalog ? '正在读取 Skill…' : '暂无独立安装的 Skill',
+      selected: capabilities.skill_allowlist,
+      options: skills
+        .filter((s) => !s.plugin_name)
+        .map((s) => ({ name: s.name, label: s.name, note: s.enabled ? '' : '已停用' })),
+      onChange: (skill_allowlist) => setCapabilities({ ...capabilities, skill_allowlist }),
+    },
+    {
+      title: '可用的插件',
+      empty: loading_catalog ? '正在读取插件…' : '暂无已安装的插件',
+      selected: capabilities.plugin_allowlist,
+      options: plugins.map((p) => ({
+        name: p.name,
+        label: p.display_name || p.name,
+        note: p.enabled ? '' : '已停用',
+      })),
+      onChange: (plugin_allowlist) => setCapabilities({ ...capabilities, plugin_allowlist }),
+    },
+  ];
   function dependencyLabel(a: CustomAgentSelection) {
     const known = agents.find((entry) => agentKey(selection(entry)) === agentKey(a));
     if (!known) return '当前不可用';
@@ -316,41 +358,10 @@ const Editor = observer(function Editor({ item, agent }: { item?: AssistantSnaps
             {(capabilities.deny_file_access || capabilities.deny_shell) && (
               <p className={styles.restriction}>开启任一禁止项后，该助理只能答复其他助理发来的请求。</p>
             )}
-            <details className={styles.mcp_options}>
-              <summary>
-                <span>可用的 MCP 工具</span>
-                <small>已选 {capabilities.mcp_allowlist.length} 项</small>
-                <Icon name="chevron-down" size={15} />
-              </summary>
-              <div className={styles.choices}>
-                {[...services.values()].map(({ ref, label, available }) => {
-                  const checked = capabilities.mcp_allowlist.some((r) => refKey(r) === refKey(ref));
-                  return (
-                    <label key={refKey(ref)}>
-                      <Checkbox
-                        checked={checked}
-                        onChange={() =>
-                          setCapabilities({
-                            ...capabilities,
-                            mcp_allowlist: checked
-                              ? capabilities.mcp_allowlist.filter((r) => refKey(r) !== refKey(ref))
-                              : [...capabilities.mcp_allowlist, ref],
-                          })
-                        }
-                      />
-                      <span>{label}</span>
-                      <small>{[ref.plugin, !available && '当前不可用'].filter(Boolean).join(' · ')}</small>
-                    </label>
-                  );
-                })}
-                {!services.size && (
-                  <small className={styles.empty_choice}>
-                    {loading_catalog ? '正在读取 MCP 服务…' : '暂无可用 MCP 服务'}
-                  </small>
-                )}
-              </div>
-            </details>
-            {!capabilities.mcp_allowlist.length && <p>未选择时，助理不会使用任何 MCP 工具。</p>}
+            {allowlists.map((group) => (
+              <AllowlistGroup key={group.title} {...group} />
+            ))}
+            <p>未勾选的 MCP 服务、Skill 和插件，助理都不会使用。放行插件即可使用它自带的 MCP、Skill 与卡片。</p>
           </section>
           {catalog_error && (
             <p role="alert">
@@ -469,6 +480,17 @@ const DeleteDialog = observer(function DeleteDialog({ item }: { item: AssistantS
           {impact.impact.reporting_schedule_count > 0 && (
             <p>你在定时任务页建立的 {impact.impact.reporting_schedule_count} 个计划以该助理为汇报目标，将改为不汇报。</p>
           )}
+          {impact.impact.channels.map((platform) => (
+            <p key={platform}>
+              将断开{platformName[platform]}连接；{platformName[platform]}里已有的聊天记录不受影响。
+            </p>
+          ))}
+          {impact.impact.contact_count > 0 && (
+            <p>将删除 {impact.impact.contact_count} 位联系人的接待记录与相关会话。</p>
+          )}
+          {impact.impact.confirmation_count > 0 && (
+            <p>将清空 {impact.impact.confirmation_count} 项待确认事项。</p>
+          )}
           <p>共享的项目目录和文件不会被删除。</p>
         </div>
       ) : (
@@ -491,3 +513,65 @@ const DeleteDialog = observer(function DeleteDialog({ item }: { item: AssistantS
     </Dialog>
   );
 });
+
+export interface AllowlistGroupProps {
+  title: string;
+  empty: string;
+  selected: string[];
+  options: { name: string; label: string; note?: string; disabled?: boolean }[];
+  onChange: (next: string[]) => void;
+  /** 可选：限制允许开启的名称集合（如接待权限受助理白名单约束）；未在其中的项显示为不可开启。 */
+  permitted?: string[];
+  disallowed_note?: string;
+}
+
+/** 一组按名称勾选的白名单；已选但当前不存在的项保留显示为“当前不可用”，便于取消。 */
+export function AllowlistGroup({
+  title,
+  empty,
+  selected,
+  options,
+  onChange,
+  permitted,
+  disallowed_note = '助理未开启',
+}: AllowlistGroupProps) {
+  const rows: { name: string; label: string; note?: string; disabled?: boolean }[] = options.map((row) => {
+    const disallowed = permitted !== undefined && !permitted.includes(row.name);
+    const note = disallowed ? [row.note, disallowed_note].filter(Boolean).join(' · ') : row.note;
+    return { ...row, note, disabled: row.disabled || disallowed };
+  });
+  for (const name of selected) {
+    if (permitted !== undefined && !permitted.includes(name)) continue;
+    if (!rows.some((row) => row.name === name)) rows.push({ name, label: name, note: '当前不可用' });
+  }
+  const effective_selected = permitted !== undefined ? selected.filter((name) => permitted.includes(name)) : selected;
+  return (
+    <details className={styles.mcp_options}>
+      <summary>
+        <span>{title}</span>
+        <small>已选 {effective_selected.length} 项</small>
+        <Icon name="chevron-down" size={15} />
+      </summary>
+      <div className={styles.choices}>
+        {rows.map((row) => {
+          const checked = !row.disabled && selected.includes(row.name);
+          return (
+            <label key={row.name} data-disabled={row.disabled ? 'true' : undefined}>
+              <Checkbox
+                checked={checked}
+                disabled={row.disabled}
+                onChange={() => {
+                  if (row.disabled) return;
+                  onChange(checked ? selected.filter((name) => name !== row.name) : [...selected, row.name]);
+                }}
+              />
+              <span>{row.label}</span>
+              <small>{row.note ?? ''}</small>
+            </label>
+          );
+        })}
+        {!rows.length && <small className={styles.empty_choice}>{empty}</small>}
+      </div>
+    </details>
+  );
+}

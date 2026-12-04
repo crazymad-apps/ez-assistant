@@ -45,7 +45,7 @@ pakery-crypto = { version = "0.2.1", default-features = false, features = ["std"
 pakery-spake2 = { version = "0.2.1", features = ["os_rng"] }
 rand_core.workspace = true
 rcgen.workspace = true
-reqwest.workspace = true
+reqwest = { workspace = true, features = ["multipart"] }
 sse-stream = "0.2.5"
 rmcp = { workspace = true, features = ["server", "transport-io"] }
 httpdate = "1.0.3"
@@ -60,6 +60,8 @@ serde_json = { workspace = true, features = ["raw_value"] }
 serde-saphyr = { version = "1.1.0", default-features = false, features = ["deserialize"] }
 sha2.workspace = true
 crc32fast = "1.5.0"
+# 飞书长连接的二进制帧；只用派生宏，不需要 protoc。
+prost = "0.14.6"
 flate2 = { version = "1.1.2", default-features = false, features = ["zlib-rs"] }
 tar = { version = "0.4.46", default-features = false }
 unicode-normalization = "0.1.24"

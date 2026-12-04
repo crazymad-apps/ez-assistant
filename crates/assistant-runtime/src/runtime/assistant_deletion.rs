@@ -83,6 +83,15 @@ impl AssistantRuntime {
         let (schedule_count, reporting_schedule_count) = self
             .assistant_schedule_impact(&request.assistant_id)
             .await?;
+        let channels = self
+            .assistant_channels(Some(&request.assistant_id))
+            .await?
+            .into_iter()
+            .map(|channel| channel.platform)
+            .collect();
+        let confirmation_count = self
+            .contact_confirmations
+            .count_for_assistant(&request.assistant_id)?;
         let (token, expires_at_ms) =
             self.issue_delete_confirmation(DeleteTarget::Assistant(request.assistant_id))?;
         Ok(PrepareDeleteAssistantResult {
@@ -92,6 +101,9 @@ impl AssistantRuntime {
                 file_count: scope.file_count,
                 schedule_count,
                 reporting_schedule_count,
+                channels,
+                contact_count: scope.contact_count,
+                confirmation_count,
             },
             confirmation_token: token,
             expires_at_ms,
@@ -186,6 +198,11 @@ impl AssistantRuntime {
                 .mark_assistant_deleting(id.clone(), now_ms()?)
                 .await
                 .map_err(storage_error)?;
+            if self.contact_confirmations.clear_assistant(&id)? > 0 {
+                self.publish(RuntimeEvent::AssistantConfirmationsChanged {
+                    assistant_id: id.clone(),
+                });
+            }
             // 主人计划中以该助理为汇报目标的改为不汇报。
             self.invalidate_report_targets(assistant_protocol::ScheduleReportTarget::Assistant {
                 assistant_id: id.clone(),

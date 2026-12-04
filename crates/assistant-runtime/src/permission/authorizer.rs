@@ -525,6 +525,7 @@ impl RuntimeToolAuthorizer {
         effective_approval_mode: ApprovalMode,
     ) -> ToolAuthorization {
         if self.session_role == SessionRole::Controller
+            && self.session.contact_id.is_none()
             && let Some(grants) = &self.permission_grants
         {
             let Ok(timestamp_ms) = now_ms() else {
@@ -957,6 +958,7 @@ mod tests {
             },
             Arc::new(SessionController::new(crate::StoredSession {
                 assistant_id: None,
+                contact_id: None,
                 context_management_mode: None,
                 server_history_key: None,
                 custom_agent: None,

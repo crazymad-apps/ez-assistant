@@ -432,6 +432,7 @@ async fn run_queue(context: QueueDriverContext, session: Arc<SessionController>)
         let settings = match super::assistant_capability::load(
             context.store.as_ref(),
             session.assistant_id.as_ref(),
+            session.contact_id.as_ref(),
         )
         .await
         {
@@ -555,6 +556,9 @@ async fn run_queue(context: QueueDriverContext, session: Arc<SessionController>)
                 &context.config_registry,
                 RunCompilationResources {
                     capabilities: settings.as_ref().map(|settings| &settings.capabilities),
+                    reception_mode: settings
+                        .as_ref()
+                        .and_then(|settings| settings.reception_mode),
                     background: context.background.clone(),
                     plugin: context.plugin.clone(),
                     attachments: context.attachments.clone(),
@@ -668,6 +672,7 @@ async fn run_queue(context: QueueDriverContext, session: Arc<SessionController>)
             match super::assistant_capability::load(
                 context.store.as_ref(),
                 session.assistant_id.as_ref(),
+                session.contact_id.as_ref(),
             )
             .await
             {
@@ -701,6 +706,7 @@ async fn run_queue(context: QueueDriverContext, session: Arc<SessionController>)
                     report_files,
                     chat_reply,
                     disclosure_context,
+                    skill_directory,
                     resource_projection,
                 } = compiled.into_parts();
                 let context_management_mode = model_binding.model.context_management_mode();
@@ -778,6 +784,25 @@ async fn run_queue(context: QueueDriverContext, session: Arc<SessionController>)
                     };
                     if !current {
                         message.parts.extend(shell_context.parts.iter().cloned());
+                    }
+                }
+                // 助理的 Skill 名单变化时随输入追加一次新目录，不修改冻结的系统提示。
+                if let (Some(message), Some(directory)) = (&mut message, &skill_directory) {
+                    let known = match (session.lock_state(), session.current_system_prompt()) {
+                        (Ok(state), Ok(prompt)) => state.journal.as_ref().is_none_or(|journal| {
+                            super::skills::directory_is_known(
+                                &journal.snapshot(),
+                                &prompt,
+                                directory,
+                            )
+                        }),
+                        _ => {
+                            fault_driver(&session);
+                            return;
+                        }
+                    };
+                    if !known {
+                        message.parts.extend(directory.parts.iter().cloned());
                     }
                 }
                 if let Some(message) = &mut message {
@@ -1641,6 +1666,7 @@ async fn fail_before_start(
             .then(|| {
                 work_target.map(|controller_id| super::controller::ProxyReportDraft {
                     owner: session.assistant_id.clone(),
+                    contact_id: session.contact_id.clone(),
                     chain: source_input
                         .1
                         .stored

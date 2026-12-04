@@ -15,8 +15,11 @@ import { AssistantModel, Avatar } from './AssistantList';
 import { AssistantDraftAttachment } from './AssistantDraftAttachment';
 import { failureMessage, chatExcerpt } from './AssistantStore';
 import { ChatFile } from './ChatFile';
+import { ConfirmationsBar } from './ConfirmationsBar';
+import { DeliveryNote } from './DeliveryNote';
 import { MarkdownContent } from '../../components/MarkdownContent';
 import { useAppearance } from '../../stores/AppearanceContext';
+import { platformName } from './AssistantInfoPanel/ChannelsSection/display';
 import styles from './assistant.module.scss';
 
 export const AssistantView = observer(function AssistantView() {
@@ -367,6 +370,7 @@ const Chat = observer(function Chat({ item, change_model }: { item: AssistantLis
         add(e.dataTransfer.files);
       }}
     >
+      <ConfirmationsBar assistant_id={id} />
       <div className={styles.log} role="log" aria-label="私聊记录" ref={log} onScroll={setPosition}
         onLoad={(event) => {
           // 预览晚于消息到达，图片撑开后沿用当前的底部跟随意图。
@@ -398,6 +402,10 @@ const Chat = observer(function Chat({ item, change_model }: { item: AssistantLis
           const prev = chat.messages[i - 1];
           const copied = m.parts.some(p => p.type === 'text') ? chatExcerpt(m, '\n') : '';
           const owner = m.sender === 'owner';
+          const owner_note = [
+            owner && m.channel && '来自' + platformName[m.channel],
+            last_owner === m.message_id && !chat.pending.length && (m.owner_status === 'failed' ? '处理失败' : '已送达'),
+          ].filter(Boolean).join(' · ');
           const parts = mergeTextParts(m.parts);
           const content = parts.map((part, index) => part.type === 'text'
             ? <div key={index} className={styles.bubble}><ChatText text={part.text} markdown={!owner} /></div>
@@ -485,9 +493,8 @@ const Chat = observer(function Chat({ item, change_model }: { item: AssistantLis
                     </div>
                   </div>
                   {content.slice(m.reply_to_message_id && !quote_with_text ? 0 : 1)}
-                  {last_owner === m.message_id && !chat.pending.length && (
-                    <small>{m.owner_status === 'failed' ? '处理失败' : '已送达'}</small>
-                  )}
+                  {!owner && m.channel && <DeliveryNote message={m} />}
+                  {owner_note && <small>{owner_note}</small>}
                 </div>
               </article>
               {m.owner_status === 'failed' && (

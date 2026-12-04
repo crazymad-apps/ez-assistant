@@ -440,7 +440,12 @@ impl ParentDelegationController {
                 authorizer
                     .with_attachment_read_source(self.attachment_read_source.clone())
                     .with_default_rules(self.default_rules.clone())
-                    .with_permission_grants(Some(self.permission_grants.clone()))
+                    .with_permission_grants(
+                        self.session
+                            .contact_id
+                            .is_none()
+                            .then(|| self.permission_grants.clone()),
+                    )
                     .with_mcp_registry(self.mcp_registry.clone())
             })
             .and_then(|authorizer| authorizer.with_additional_private_root(workspace.path()))

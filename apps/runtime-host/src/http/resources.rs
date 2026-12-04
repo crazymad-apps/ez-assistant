@@ -4,7 +4,10 @@ pub(crate) mod artifacts;
 pub(crate) mod files;
 pub(super) use artifacts::stat_session_resource_file;
 mod assistant_files;
-pub(super) use assistant_files::{download_assistant_chat_file, preview_assistant_chat_file};
+pub(super) use assistant_files::{
+    download_assistant_chat_file, download_assistant_confirmation_file,
+    preview_assistant_chat_file, preview_assistant_confirmation_file,
+};
 mod host;
 pub(super) use host::{
     download_attachment, download_child_tool_file, download_host_file,

@@ -147,7 +147,11 @@ fn upgrade_detaches_only_unstarted_queue_controls_and_removes_successful_backup(
          ALTER TABLE session_resources DROP COLUMN sort_order;
          ALTER TABLE sessions DROP COLUMN pin_order;
          CREATE INDEX session_resources_workspace ON session_resources(workspace_id,session_id);
-         DELETE FROM schema_migrations WHERE migration_key='conversation_usage_snapshots_v1' OR version IN ('0.32.2','0.33.0','0.33.1','0.33.2','0.34.0');
+         DELETE FROM schema_migrations WHERE migration_key='conversation_usage_snapshots_v1' OR version IN ('0.32.2','0.33.0','0.33.1','0.33.2','0.34.0','0.35.0');
+        DROP TABLE assistant_capability_backfill;
+        DROP TABLE assistant_chat_deliveries;
+        DROP TABLE assistant_contacts;
+        DROP TABLE assistant_channels;
         DROP TABLE assistant_file_imports;
         DROP TABLE assistant_collab_messages;
         DROP TABLE assistant_collab_chains;
@@ -155,6 +159,7 @@ fn upgrade_detaches_only_unstarted_queue_controls_and_removes_successful_backup(
          DROP TABLE assistant_chat_messages;
          DROP INDEX sessions_assistant_controller;
          DROP INDEX sessions_assistant;
+         ALTER TABLE sessions DROP COLUMN contact_id;
          ALTER TABLE sessions DROP COLUMN assistant_id;
          DROP TABLE assistants;
          DROP TABLE schedule_deliveries;        DROP TABLE schedule_executions;
@@ -254,7 +259,11 @@ fn queue_upgrade_preserves_an_already_claimed_start_receipt_for_normal_recovery(
          ALTER TABLE session_resources DROP COLUMN sort_order;
          ALTER TABLE sessions DROP COLUMN pin_order;
          CREATE INDEX session_resources_workspace ON session_resources(workspace_id,session_id);
-         DELETE FROM schema_migrations WHERE migration_key='conversation_usage_snapshots_v1' OR version IN ('0.32.2','0.33.0','0.33.1','0.33.2','0.34.0');
+         DELETE FROM schema_migrations WHERE migration_key='conversation_usage_snapshots_v1' OR version IN ('0.32.2','0.33.0','0.33.1','0.33.2','0.34.0','0.35.0');
+        DROP TABLE assistant_capability_backfill;
+        DROP TABLE assistant_chat_deliveries;
+        DROP TABLE assistant_contacts;
+        DROP TABLE assistant_channels;
         DROP TABLE assistant_file_imports;
         DROP TABLE assistant_collab_messages;
         DROP TABLE assistant_collab_chains;
@@ -262,6 +271,7 @@ fn queue_upgrade_preserves_an_already_claimed_start_receipt_for_normal_recovery(
          DROP TABLE assistant_chat_messages;
          DROP INDEX sessions_assistant_controller;
          DROP INDEX sessions_assistant;
+         ALTER TABLE sessions DROP COLUMN contact_id;
          ALTER TABLE sessions DROP COLUMN assistant_id;
          DROP TABLE assistants;
          DROP TABLE schedule_deliveries;        DROP TABLE schedule_executions;

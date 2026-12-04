@@ -15,6 +15,7 @@ pub(crate) struct ReadyServices {
     pub(crate) models: Option<Arc<crate::resources::model::CenterModelLoader>>,
     pub(crate) device_gateway: DeviceGatewayHandle,
     pub(crate) speech: SpeechServiceHandle,
+    pub(crate) channels: crate::channels::ChannelHandle,
 }
 
 #[derive(Clone)]
@@ -91,15 +92,8 @@ impl StartupStateHandle {
             }
         });
     }
-    pub(crate) fn ready(
-        &self,
-        paths: Arc<crate::user_paths::UserPaths>,
-        cancellation: tokio_util::sync::CancellationToken,
-        runtime: Arc<AssistantRuntime>,
-        models: Option<Arc<crate::resources::model::CenterModelLoader>>,
-        device_gateway: DeviceGatewayHandle,
-        speech: SpeechServiceHandle,
-    ) {
+    pub(crate) fn ready(&self, services: ReadyServices) {
+        let services = Arc::new(services);
         self.0.send_if_modified(|state| {
             if let StartupState::Starting(current) = state {
                 let mut ready = current.clone();
@@ -107,17 +101,7 @@ impl StartupStateHandle {
                 ready.stage = None;
                 ready.progress = None;
                 ready.error = None;
-                *state = StartupState::Ready(
-                    Arc::new(ReadyServices {
-                        paths: paths.clone(),
-                        cancellation: cancellation.clone(),
-                        runtime: runtime.clone(),
-                        models: models.clone(),
-                        device_gateway: device_gateway.clone(),
-                        speech: speech.clone(),
-                    }),
-                    ready,
-                );
+                *state = StartupState::Ready(services.clone(), ready);
                 true
             } else {
                 false

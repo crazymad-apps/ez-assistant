@@ -837,6 +837,82 @@ impl RuntimeStore for FaultInjectingStore {
     ) -> StoreFuture<'_, ()> {
         self.inner.update_assistant(snapshot)
     }
+    fn pending_capability_backfills(
+        &self,
+    ) -> StoreFuture<'_, Vec<assistant_protocol::AssistantId>> {
+        self.inner.pending_capability_backfills()
+    }
+    fn finish_capability_backfill(
+        &self,
+        id: assistant_protocol::AssistantId,
+        capabilities: Option<assistant_protocol::AssistantCapabilities>,
+    ) -> StoreFuture<'_, ()> {
+        self.inner.finish_capability_backfill(id, capabilities)
+    }
+
+    fn assistant_channels(&self) -> StoreFuture<'_, Vec<crate::StoredAssistantChannel>> {
+        self.inner.assistant_channels()
+    }
+
+    fn insert_assistant_channel(
+        &self,
+        channel: crate::NewAssistantChannel,
+    ) -> StoreFuture<'_, crate::StoredAssistantChannel> {
+        self.inner.insert_assistant_channel(channel)
+    }
+
+    fn pending_chat_deliveries(
+        &self,
+        assistant_id: assistant_protocol::AssistantId,
+    ) -> StoreFuture<'_, Vec<crate::StoredChatDelivery>> {
+        self.inner.pending_chat_deliveries(assistant_id)
+    }
+
+    fn update_chat_delivery(&self, update: crate::ChatDeliveryUpdate) -> StoreFuture<'_, ()> {
+        self.inner.update_chat_delivery(update)
+    }
+
+    fn recover_chat_deliveries(&self) -> StoreFuture<'_, Vec<assistant_protocol::AssistantId>> {
+        self.inner.recover_chat_deliveries()
+    }
+
+    fn set_channel_owner(
+        &self,
+        channel_id: assistant_protocol::AssistantChannelId,
+        owner: Option<crate::ChannelOwnerBinding>,
+        updated_at_ms: i64,
+    ) -> StoreFuture<'_, Option<crate::StoredAssistantChannel>> {
+        self.inner
+            .set_channel_owner(channel_id, owner, updated_at_ms)
+    }
+
+    fn set_channel_reception(
+        &self,
+        channel_id: assistant_protocol::AssistantChannelId,
+        reception: assistant_protocol::AssistantChannelReception,
+        updated_at_ms: i64,
+    ) -> StoreFuture<'_, Option<crate::StoredAssistantChannel>> {
+        self.inner
+            .set_channel_reception(channel_id, reception, updated_at_ms)
+    }
+    fn upsert_assistant_contact(
+        &self,
+        contact: crate::NewAssistantContact,
+    ) -> StoreFuture<'_, crate::StoredAssistantContact> {
+        self.inner.upsert_assistant_contact(contact)
+    }
+    fn assistant_contacts(
+        &self,
+        assistant_id: assistant_protocol::AssistantId,
+    ) -> StoreFuture<'_, Vec<crate::StoredAssistantContact>> {
+        self.inner.assistant_contacts(assistant_id)
+    }
+    fn set_assistant_channel_activation(
+        &self,
+        activation: crate::ChannelActivation,
+    ) -> StoreFuture<'_, Option<crate::StoredAssistantChannel>> {
+        self.inner.set_assistant_channel_activation(activation)
+    }
 
     fn list_custom_agents(&self) -> StoreFuture<'_, Vec<crate::StoredCustomAgent>> {
         self.inner.list_custom_agents()
@@ -1181,6 +1257,13 @@ impl RuntimeStore for FaultInjectingStore {
             });
         }
         self.inner.accept_input(input)
+    }
+
+    fn accept_input_batch(
+        &self,
+        inputs: Vec<NewStoredInput>,
+    ) -> StoreFuture<'_, Vec<AcceptedInput>> {
+        self.inner.accept_input_batch(inputs)
     }
 
     fn accept_session_command(

@@ -16,12 +16,18 @@ impl StorageEngine {
         &mut self,
         request: NewChatFile,
     ) -> StorageResult<AssistantChatFile> {
+        // 来源会话必须属于该助理；未指定时为主人的主控。
         let controller: String = self
             .connection
             .query_row(
                 "SELECT s.session_id FROM assistants a JOIN sessions s USING(assistant_id)
-             WHERE a.assistant_id=?1 AND a.deleting_at_ms IS NULL AND s.role='controller'",
-                [request.assistant_id.as_str()],
+             WHERE a.assistant_id=?1 AND a.deleting_at_ms IS NULL
+               AND CASE WHEN ?2 IS NULL THEN s.role='controller' AND s.contact_id IS NULL
+                        ELSE s.session_id=?2 END",
+                params![
+                    request.assistant_id.as_str(),
+                    request.source_session.as_ref().map(|id| id.as_str())
+                ],
                 |row| row.get(0),
             )
             .optional()

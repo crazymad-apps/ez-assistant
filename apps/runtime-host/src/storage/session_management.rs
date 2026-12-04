@@ -215,13 +215,20 @@ impl StorageEngine {
             .execute(
                 "UPDATE sessions
                  SET lifecycle = ?1, archived_at_ms = ?2
-                 WHERE session_id = ?3 AND lifecycle = ?4 AND role = 'standard' AND assistant_id IS ?5
+                 WHERE session_id = ?3 AND lifecycle = ?4 AND role = 'standard' AND assistant_id IS ?5 AND contact_id IS ?6
                    AND (?5 IS NOT NULL OR ?1 = 'active' OR (
                      NOT EXISTS (SELECT 1 FROM inputs WHERE session_id = ?3 AND state = 'queued')
                      AND NOT EXISTS (SELECT 1 FROM runs WHERE session_id = ?3 AND status IN ('accepted', 'running', 'cancelling'))
                      AND NOT EXISTS (SELECT 1 FROM pending_tool_exchanges WHERE session_id = ?3)
                    ))",
-                params![to, archived_at, change.session_id.as_str(), from, change.work_owner.as_ref().map(|id| id.as_str())],
+                params![
+                    to,
+                    archived_at,
+                    change.session_id.as_str(),
+                    from,
+                    change.work_owner.as_ref().map(|id| id.as_str()),
+                    change.contact_id.as_ref().map(|id| id.as_str()),
+                ],
             )
             .map_err(|source| {
                 database_write_error("session archive state could not be changed", source)

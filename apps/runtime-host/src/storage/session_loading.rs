@@ -203,14 +203,16 @@ impl StorageEngine {
             }
         }
         let mut identities = Vec::new();
-        let owner = state
+        let (owner, contact_id) = state
             .sessions
             .iter()
             .find(|s| &s.session_id == id)
-            .and_then(|s| s.assistant_id.clone());
+            .map(|s| (s.assistant_id.clone(), s.contact_id.clone()))
+            .unwrap_or((None, None));
         for reference in ids {
             let rows = self.query_session_summaries(SessionSummaryQuery {
                 assistant_id: owner.clone(),
+                contact_id: contact_id.clone(),
                 group: None,
                 pinned_only: false,
                 filter: assistant_protocol::SessionListFilter::All,
@@ -304,6 +306,7 @@ impl StorageEngine {
              LEFT JOIN devices d ON d.device_id = s.pc_output_device_id
              WHERE (?1 IS NULL OR s.lifecycle = ?1) AND (?2 IS NULL OR s.session_id = ?2)
                AND s.assistant_id IS ?8
+               AND s.contact_id IS ?9
                AND NOT EXISTS(SELECT 1 FROM schedule_executions se WHERE se.session_id=s.session_id)
                AND (?3 IS NULL OR s.role = ?3) AND (?6 IS NULL OR instr(lower(s.title), lower(?6)) > 0)
              AND {scope}
@@ -321,7 +324,8 @@ impl StorageEngine {
                 query.offset,
                 query.query.as_deref(),
                 workspace,
-                query.assistant_id.as_ref().map(|id| id.as_str())
+                query.assistant_id.as_ref().map(|id| id.as_str()),
+                query.contact_id.as_ref().map(|id| id.as_str())
             ])
             .map_err(|e| internal_error("session summaries could not be read", e))?;
         let mut summaries = Vec::new();

@@ -120,6 +120,25 @@ pub enum CrossSessionInputBinding {
         from_assistant_id: assistant_protocol::AssistantId,
         in_reply_to: Option<assistant_protocol::AssistantMessageId>,
     },
+    /// 联系人接待会话委托给主人的主控办理的事项。
+    ContactDelegation {
+        contact_id: assistant_protocol::AssistantContactId,
+        source_session_id: SessionId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        confirmation_id: Option<assistant_protocol::AssistantConfirmationId>,
+    },
+    /// 主人的主控交付给联系人接待会话的结果或主动通知。
+    ContactDelivery {
+        contact_id: assistant_protocol::AssistantContactId,
+        source_session_id: SessionId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        confirmation_id: Option<assistant_protocol::AssistantConfirmationId>,
+    },
+    /// 经主人关卡处理（放行／拒绝／到期／附件变更）后送回发送方的回执。
+    ContactConfirmationReceipt {
+        confirmation_id: assistant_protocol::AssistantConfirmationId,
+        contact_id: assistant_protocol::AssistantContactId,
+    },
     /// 本用户域 Host 启动时送给助理主控的内部提醒。
     AssistantHostRestart,
     /// 工作会话将正在等待的提问送给所属助理主控。
@@ -409,6 +428,13 @@ pub fn validate_input_message_with_channel_source(
                     ("assistant_peer_deleted", Hidden)
                 }
                 CrossSessionInputBinding::AssistantMessage { .. } => ("assistant_message", Hidden),
+                CrossSessionInputBinding::ContactDelegation { .. } => {
+                    ("contact_delegation", Hidden)
+                }
+                CrossSessionInputBinding::ContactDelivery { .. } => ("contact_delivery", Hidden),
+                CrossSessionInputBinding::ContactConfirmationReceipt { .. } => {
+                    ("contact_confirmation_receipt", Hidden)
+                }
                 CrossSessionInputBinding::AssistantHostRestart => {
                     ("assistant_host_restart", Hidden)
                 }

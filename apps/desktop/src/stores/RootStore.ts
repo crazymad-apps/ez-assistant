@@ -190,12 +190,15 @@ export class RootStore {
         const source = this.#local_runtime.client;
         const scope = this.notificationScopeFor(source);
         const change = event.event;
-        if (source && scope && change.type === "assistant_chat_changed") {
+        // 联系人往来只在接待记录中查看，不弹系统通知。
+        if (source && scope && change.type === "assistant_chat_changed" && !change.contact_id) {
           const { assistant_id, sequence } = change;
           void this.notifications.publishScoped(JSON.stringify([scope,"assistant",assistant_id,sequence]), scope, async () => {
             const page = await source.command({type:"get_assistant_chat", payload:{assistant_id, before_sequence:sequence+1, limit:1}});
             const message = page.payload.messages[0];
             if (!message || message.sender !== "assistant" || message.sequence !== sequence) return null;
+            // 发往外部渠道的消息在内置 IM 只是静默留档，主人已在该渠道收到，不再弹系统通知。
+            if (message.channel) return null;
             const list = await source.command({type:"list_assistants", payload:{}});
             const item = list.payload.assistants.find(i => i.assistant_id === assistant_id);
             // 消息免打扰：只抑制系统通知，列表与私聊照常更新。

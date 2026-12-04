@@ -288,6 +288,7 @@ impl AssistantRuntime {
             assistant: None,
             // 助理计划的定时执行会话归属该助理，从而继承能力设置、无人值守并对协作侧隐藏。
             work_owner: scheduled.as_ref().and_then(|plan| plan.owner.clone()),
+            contact_id: None,
             custom_agent: selected_agent,
             agent_shell_kind,
             agent_shell_environment,
@@ -606,6 +607,7 @@ fn validate_manifest(
 fn stored_session_preview(session: &NewStoredSession) -> crate::StoredSession {
     crate::StoredSession {
         assistant_id: session.work_owner.clone(),
+        contact_id: session.contact_id.clone(),
         context_management_mode: None,
         server_history_key: None,
         custom_agent: session.custom_agent.clone(),

@@ -344,6 +344,53 @@ pub(super) fn run_worker(
             Command::RecordChatHandoff { handoff, reply } => {
                 let _ = reply.send(engine.record_chat_handoff(handoff));
             }
+            Command::PendingChatDeliveries {
+                assistant_id,
+                reply,
+            } => {
+                let _ = reply.send(engine.pending_chat_deliveries(assistant_id));
+            }
+            Command::UpdateChatDelivery { update, reply } => {
+                let _ = reply.send(engine.update_chat_delivery(update));
+            }
+            Command::RecoverChatDeliveries { reply } => {
+                let _ = reply.send(engine.recover_chat_deliveries());
+            }
+            Command::AssistantChannels { reply } => {
+                let _ = reply.send(engine.assistant_channels());
+            }
+            Command::InsertAssistantChannel { channel, reply } => {
+                let _ = reply.send(engine.insert_assistant_channel(channel));
+            }
+            Command::SetChannelOwner {
+                channel_id,
+                owner,
+                updated_at_ms,
+                reply,
+            } => {
+                let _ = reply.send(engine.set_channel_owner(channel_id, owner, updated_at_ms));
+            }
+            Command::SetChannelReception {
+                channel_id,
+                reception,
+                updated_at_ms,
+                reply,
+            } => {
+                let _ =
+                    reply.send(engine.set_channel_reception(channel_id, reception, updated_at_ms));
+            }
+            Command::UpsertAssistantContact { contact, reply } => {
+                let _ = reply.send(engine.upsert_assistant_contact(contact));
+            }
+            Command::AssistantContacts {
+                assistant_id,
+                reply,
+            } => {
+                let _ = reply.send(engine.assistant_contacts(assistant_id));
+            }
+            Command::SetAssistantChannelActivation { activation, reply } => {
+                let _ = reply.send(engine.set_assistant_channel_activation(activation));
+            }
             Command::SaveChatFile { request, reply } => {
                 let _ = reply.send(engine.save_chat_file(request));
             }
@@ -390,6 +437,16 @@ pub(super) fn run_worker(
             }
             Command::Assistants { lookup, reply } => {
                 let _ = reply.send(engine.assistants(lookup));
+            }
+            Command::PendingCapabilityBackfills { reply } => {
+                let _ = reply.send(engine.pending_capability_backfills());
+            }
+            Command::FinishCapabilityBackfill {
+                id,
+                capabilities,
+                reply,
+            } => {
+                let _ = reply.send(engine.finish_capability_backfill(&id, capabilities.as_ref()));
             }
             Command::UpdateAssistant { snapshot, reply } => {
                 let _ = reply.send(engine.update_assistant(snapshot));
@@ -494,6 +551,9 @@ pub(super) fn run_worker(
             }
             Command::AcceptInput { input, reply } => {
                 let _ = reply.send(engine.accept_input(*input));
+            }
+            Command::AcceptInputBatch { inputs, reply } => {
+                let _ = reply.send(engine.accept_input_batch(inputs));
             }
             Command::AcceptSessionControl { command, reply } => {
                 let _ = reply.send(engine.accept_session_command(*command));

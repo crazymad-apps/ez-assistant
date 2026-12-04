@@ -3,8 +3,10 @@
 mod approval;
 mod assistant;
 mod assistant_capability;
+mod assistant_channel;
 pub(crate) mod assistant_chat;
 mod assistant_deletion;
+mod assistant_reception;
 mod assistant_work;
 mod legacy_controller;
 pub(crate) use assistant_work::is_work_session;
@@ -53,6 +55,7 @@ pub(crate) mod tool_input_projection;
 mod work_plan;
 mod workspace;
 
+pub use assistant_reception::OpenedConfirmationAttachment;
 pub use schedule::{ScheduleScriptExecutor, ScheduleScriptFuture};
 
 pub use attachment::{StagedAttachmentUpload, StagedSessionAttachment};
@@ -138,6 +141,23 @@ pub struct AssistantRuntime {
     model_binding_gate: Arc<AsyncRwLock<()>>,
     assistant_mutation_gate: AsyncMutex<()>,
     chat_workers: Mutex<BTreeMap<assistant_protocol::AssistantId, bool>>,
+    /// 串行化接待会话的建立，避免同一联系人的并发来信各建一个。
+    reception_gate: tokio::sync::Mutex<()>,
+    /// 联系人委托与交付的内存待确认登记表；Host 重启即清空，不持久化。
+    contact_confirmations: Arc<assistant_reception::ContactConfirmationRegistry>,
+    /// 每个助理一个外部投递者；值为运行中被再次唤醒的 dirty 位。
+    /// 外部投递者，按（助理，收件人）各一个：联系人的慢投递不阻塞主人私聊，同一收件人保持顺序。
+    outbound_workers: Mutex<
+        BTreeMap<
+            (
+                assistant_protocol::AssistantId,
+                Option<assistant_protocol::AssistantContactId>,
+            ),
+            bool,
+        >,
+    >,
+    /// Host 装配后接入的外部渠道端口；未接入时外部发布退回内置 IM。
+    chat_channel_port: std::sync::OnceLock<Arc<dyn crate::ChatChannelPort>>,
     workspace_mutation_gate: AsyncMutex<()>,
     schedule_mutation_gate: AsyncMutex<()>,
     assistant_runtime: std::sync::OnceLock<std::sync::Weak<Self>>,
@@ -346,6 +366,10 @@ impl AssistantRuntime {
             model_binding_gate: Arc::new(AsyncRwLock::new(())),
             assistant_mutation_gate: AsyncMutex::new(()),
             chat_workers: Mutex::new(BTreeMap::new()),
+            reception_gate: tokio::sync::Mutex::new(()),
+            contact_confirmations: Arc::default(),
+            outbound_workers: Mutex::new(BTreeMap::new()),
+            chat_channel_port: std::sync::OnceLock::new(),
             workspace_mutation_gate: AsyncMutex::new(()),
             schedule_mutation_gate: AsyncMutex::new(()),
             assistant_runtime: Default::default(),
@@ -705,11 +729,15 @@ impl AssistantRuntime {
             .as_ref()
             .map(|workspace_id| self.workspace_for_new_session(workspace_id))
             .transpose()?;
-        let memory_context = self
-            .store
-            .load_memory_context()
-            .await
-            .map_err(|source| RuntimeError::from_store("load memory context", source))?;
+        // 接待会话及其工作会话面向联系人：不带主人的人设与置顶记忆，避免泄露给联系人。
+        let memory_context = if work.as_ref().is_some_and(|work| work.contact_id.is_some()) {
+            crate::MemoryContextSnapshot::default()
+        } else {
+            self.store
+                .load_memory_context()
+                .await
+                .map_err(|source| RuntimeError::from_store("load memory context", source))?
+        };
         let prepared = self
             .session_environment_factory
             .create_environment(SessionEnvironmentFactoryRequest {
@@ -726,9 +754,22 @@ impl AssistantRuntime {
                 memory_context: &memory_context,
             })
             .map_err(|source| RuntimeError::SessionEnvironmentBuildFailed { source })?;
-        let skill_catalog = self
+        let mut skill_catalog = self
             .prepare_session_skill_catalog(workspace.as_ref().map(workspace_directories))
             .await?;
+        // 助理的会话只冻结名单内的 Skill；之后的变化随输入通知。
+        if let Some(assistant) = &assistant {
+            skill_catalog.retain_allowed(&assistant.snapshot.capabilities);
+        } else if let Some(work) = &work
+            && let Some(settings) = assistant_capability::load(
+                self.store.as_ref(),
+                Some(&work.owner),
+                work.contact_id.as_ref(),
+            )
+            .await?
+        {
+            skill_catalog.retain_allowed(&settings.capabilities);
+        }
         let system_prompt = skill_catalog.augment_system_prompt(custom_agents::with_agent_prompt(
             prepared.system_prompt,
             work.as_ref().and_then(|work| work.specialist.as_ref()),
@@ -748,6 +789,7 @@ impl AssistantRuntime {
             .create_session(NewStoredSession {
                 assistant,
                 work_owner: work.as_ref().map(|work| work.owner.clone()),
+                contact_id: work.as_ref().and_then(|work| work.contact_id.clone()),
                 custom_agent: work.and_then(|work| work.specialist),
                 agent_shell_kind,
                 agent_shell_environment,
@@ -812,6 +854,7 @@ impl AssistantRuntime {
         let mut rows = self
             .query_session_summaries(crate::SessionSummaryQuery {
                 assistant_id: None,
+                contact_id: None,
                 group: None,
                 pinned_only: false,
                 filter: assistant_protocol::SessionListFilter::Active,
@@ -853,6 +896,7 @@ impl AssistantRuntime {
         let mut summaries = self
             .query_session_summaries(crate::SessionSummaryQuery {
                 assistant_id: None,
+                contact_id: None,
                 group: request.group,
                 pinned_only: false,
                 filter: request.filter,
@@ -892,6 +936,7 @@ impl AssistantRuntime {
         let session = self
             .query_session_summaries(crate::SessionSummaryQuery {
                 assistant_id: None,
+                contact_id: None,
                 group: None,
                 pinned_only: false,
                 filter: assistant_protocol::SessionListFilter::All,

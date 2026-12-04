@@ -40,10 +40,32 @@ impl ChatReceipt {
 
 #[derive(Clone, Debug)]
 pub enum ChatRead {
-    Page { before: Option<i64>, limit: u32 },
+    /// 一段私聊的分页：`contact` 为空是主人私聊，否则是该联系人的接待记录。
+    Page {
+        before: Option<i64>,
+        limit: u32,
+        contact: Option<assistant_protocol::AssistantContactId>,
+    },
     Message(AssistantMessageId),
     Receipt(ChatReceipt),
-    Pending { after: i64, limit: u32 },
+    /// 主人与联系人两侧尚未转交的来信；结果带各自的联系人归属。
+    Pending {
+        after: i64,
+        limit: u32,
+    },
+    /// 按外部平台消息 ID 在同一段私聊中找到来信，用于映射平台侧的引用；跨私聊按不存在处理。
+    ChannelMessage {
+        platform: assistant_protocol::AssistantChannelPlatform,
+        remote_message_id: String,
+        contact: Option<assistant_protocol::AssistantContactId>,
+    },
+}
+
+/// 一条 IM 消息与外部渠道的关系：主人来信为来源平台与平台消息 ID，助理发布为冻结的目标平台。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ChatChannel {
+    pub platform: assistant_protocol::AssistantChannelPlatform,
+    pub remote_message_id: Option<String>,
 }
 
 /// 按消息顺序保存文字与媒体位置，文件身份由同一事务中的有序文件绑定持有。
@@ -96,6 +118,74 @@ pub struct NewChatMessage {
     pub files: Vec<AssistantFileId>,
     pub reply_to: Option<AssistantMessageId>,
     pub created_at_ms: i64,
+    /// 联系人私聊所属的联系人；`Owner` 回执配联系人即发送方为联系人。主人私聊为空。
+    pub contact_id: Option<assistant_protocol::AssistantContactId>,
+    /// 缺省为内置 IM。
+    pub channel: Option<ChatChannel>,
+    /// 外部目标的投递分段，与消息在同一事务中保存；内置 IM 为空。
+    pub deliveries: Vec<crate::PlannedFragment>,
+}
+
+/// 投递分段的持久状态。`Attempting` 表示已开始调用平台；重启时残留即视为结果未知。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ChatDeliveryState {
+    Pending,
+    Attempting,
+    Accepted,
+    Failed,
+    Unknown,
+}
+
+impl ChatDeliveryState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Attempting => "attempting",
+            Self::Accepted => "accepted",
+            Self::Failed => "failed",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "pending" => Some(Self::Pending),
+            "attempting" => Some(Self::Attempting),
+            "accepted" => Some(Self::Accepted),
+            "failed" => Some(Self::Failed),
+            "unknown" => Some(Self::Unknown),
+            _ => None,
+        }
+    }
+}
+
+/// Store 中一条投递分段。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StoredChatDelivery {
+    pub assistant_id: AssistantId,
+    /// 收件人：联系人私聊为该联系人，主人私聊为空。投递按（助理，收件人）分队列。
+    pub contact_id: Option<assistant_protocol::AssistantContactId>,
+    pub message_id: AssistantMessageId,
+    pub sequence: i64,
+    pub fragment_index: usize,
+    pub fragment: crate::PlannedFragment,
+    pub state: ChatDeliveryState,
+    pub attempts: u32,
+    pub error_code: Option<String>,
+    /// 被引用消息在同一平台上的消息 ID：来信为平台消息 ID，助理发布为首个已送达分段的回执。
+    pub quoted_remote_id: Option<String>,
+}
+
+/// 单个分段的状态转换；只由所属助理的投递者串行写入。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ChatDeliveryUpdate {
+    pub message_id: AssistantMessageId,
+    pub fragment_index: usize,
+    pub state: ChatDeliveryState,
+    pub attempts: u32,
+    pub error_code: Option<String>,
+    pub remote_receipt: Option<String>,
+    pub updated_at_ms: i64,
 }
 
 pub struct ChatHandoff {
@@ -136,6 +226,9 @@ pub struct ImportSessionFiles {
 
 pub struct NewChatFile {
     pub assistant_id: AssistantId,
+    /// 解析会话附件与已打开文件的来源会话；为空时为主人的主控（客户端上传不读取会话文件）。
+    /// 接待会话发布文件时必须显式传入，不能按助理推断主控。
+    pub source_session: Option<SessionId>,
     pub file_id: AssistantFileId,
     pub source: ChatFileSource,
     pub created_at_ms: i64,
@@ -162,6 +255,7 @@ pub struct AssistantDeletionScope {
     pub sessions: Vec<SessionId>,
     pub message_count: u64,
     pub file_count: u64,
+    pub contact_count: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -305,4 +399,44 @@ pub struct ChatSearchRow {
 pub enum ChatBrowseResult {
     Files(Vec<assistant_protocol::AssistantChatFileEntry>),
     Search(Vec<ChatSearchRow>),
+}
+
+/// 由分段状态派生一条消息的投递汇总；两种 Store 共用，保证读取语义一致。
+///
+/// 仍有等待或发送中的分段为 `Pending`；否则有未知分段为 `Unknown`；全部接纳为 `Accepted`；
+/// 有接纳也有失败为 `Partial`；其余为 `Failed`。问题列表按分段覆盖的首个内容位置给出原因。
+pub fn summarize_deliveries(
+    fragments: &[(crate::PlannedFragment, ChatDeliveryState, Option<String>)],
+) -> Option<assistant_protocol::AssistantChatDelivery> {
+    use assistant_protocol::{AssistantChatDeliveryIssue, AssistantChatDeliveryState as State};
+    if fragments.is_empty() {
+        return None;
+    }
+    let has = |wanted: ChatDeliveryState| fragments.iter().any(|(_, state, _)| *state == wanted);
+    let state = if has(ChatDeliveryState::Pending) || has(ChatDeliveryState::Attempting) {
+        State::Pending
+    } else if has(ChatDeliveryState::Unknown) {
+        State::Unknown
+    } else if !has(ChatDeliveryState::Failed) {
+        State::Accepted
+    } else if has(ChatDeliveryState::Accepted) {
+        State::Partial
+    } else {
+        State::Failed
+    };
+    let issues = fragments
+        .iter()
+        .filter_map(|(fragment, state, code)| {
+            let code = match state {
+                ChatDeliveryState::Failed => code.clone().unwrap_or_else(|| "failed".to_owned()),
+                ChatDeliveryState::Unknown => "unknown".to_owned(),
+                _ => return None,
+            };
+            Some(AssistantChatDeliveryIssue {
+                part_index: u32::try_from(fragment.part_start).unwrap_or(u32::MAX),
+                code,
+            })
+        })
+        .collect();
+    Some(assistant_protocol::AssistantChatDelivery { state, issues })
 }

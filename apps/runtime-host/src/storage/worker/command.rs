@@ -398,6 +398,51 @@ pub(super) enum Command {
         handoff: assistant_runtime::ChatHandoff,
         reply: oneshot::Sender<Result<(), StoreError>>,
     },
+    PendingChatDeliveries {
+        assistant_id: assistant_protocol::AssistantId,
+        reply: oneshot::Sender<Result<Vec<assistant_runtime::StoredChatDelivery>, StoreError>>,
+    },
+    UpdateChatDelivery {
+        update: assistant_runtime::ChatDeliveryUpdate,
+        reply: oneshot::Sender<Result<(), StoreError>>,
+    },
+    RecoverChatDeliveries {
+        reply: oneshot::Sender<Result<Vec<assistant_protocol::AssistantId>, StoreError>>,
+    },
+    AssistantChannels {
+        reply: oneshot::Sender<Result<Vec<assistant_runtime::StoredAssistantChannel>, StoreError>>,
+    },
+    InsertAssistantChannel {
+        channel: assistant_runtime::NewAssistantChannel,
+        reply: oneshot::Sender<Result<assistant_runtime::StoredAssistantChannel, StoreError>>,
+    },
+    SetChannelOwner {
+        channel_id: assistant_protocol::AssistantChannelId,
+        owner: Option<assistant_runtime::ChannelOwnerBinding>,
+        updated_at_ms: i64,
+        reply:
+            oneshot::Sender<Result<Option<assistant_runtime::StoredAssistantChannel>, StoreError>>,
+    },
+    SetChannelReception {
+        channel_id: assistant_protocol::AssistantChannelId,
+        reception: assistant_protocol::AssistantChannelReception,
+        updated_at_ms: i64,
+        reply:
+            oneshot::Sender<Result<Option<assistant_runtime::StoredAssistantChannel>, StoreError>>,
+    },
+    UpsertAssistantContact {
+        contact: assistant_runtime::NewAssistantContact,
+        reply: oneshot::Sender<Result<assistant_runtime::StoredAssistantContact, StoreError>>,
+    },
+    AssistantContacts {
+        assistant_id: assistant_protocol::AssistantId,
+        reply: oneshot::Sender<Result<Vec<assistant_runtime::StoredAssistantContact>, StoreError>>,
+    },
+    SetAssistantChannelActivation {
+        activation: assistant_runtime::ChannelActivation,
+        reply:
+            oneshot::Sender<Result<Option<assistant_runtime::StoredAssistantChannel>, StoreError>>,
+    },
     SaveChatFile {
         request: assistant_runtime::NewChatFile,
         reply: oneshot::Sender<Result<assistant_protocol::AssistantChatFile, StoreError>>,
@@ -451,6 +496,14 @@ pub(super) enum Command {
     },
     UpdateAssistant {
         snapshot: assistant_protocol::AssistantSnapshot,
+        reply: oneshot::Sender<Result<(), StoreError>>,
+    },
+    PendingCapabilityBackfills {
+        reply: oneshot::Sender<Result<Vec<assistant_protocol::AssistantId>, StoreError>>,
+    },
+    FinishCapabilityBackfill {
+        id: assistant_protocol::AssistantId,
+        capabilities: Option<assistant_protocol::AssistantCapabilities>,
         reply: oneshot::Sender<Result<(), StoreError>>,
     },
     CreateSession {
@@ -556,6 +609,10 @@ pub(super) enum Command {
     AcceptInput {
         input: Box<NewStoredInput>,
         reply: oneshot::Sender<Result<AcceptedInput, StoreError>>,
+    },
+    AcceptInputBatch {
+        inputs: Vec<NewStoredInput>,
+        reply: oneshot::Sender<Result<Vec<AcceptedInput>, StoreError>>,
     },
     AcceptSessionControl {
         command: Box<NewStoredSessionCommand>,

@@ -60,10 +60,10 @@ fn route(
         "SELECT t.session_id,
                 json_extract(a.capabilities_json,'$.deny_file_access') OR json_extract(a.capabilities_json,'$.deny_shell')
          FROM assistants a
-         JOIN sessions s ON s.assistant_id=a.assistant_id AND s.role='controller'
+         JOIN sessions s ON s.assistant_id=a.assistant_id AND s.role='controller' AND s.contact_id IS NULL
          JOIN runs r ON r.session_id=s.session_id AND r.run_id=?3 AND r.status='running'
          JOIN assistants b ON b.assistant_id=?2
-         JOIN sessions t ON t.assistant_id=b.assistant_id AND t.role='controller'
+         JOIN sessions t ON t.assistant_id=b.assistant_id AND t.role='controller' AND t.contact_id IS NULL
          WHERE a.assistant_id=?1 AND a.assistant_id<>b.assistant_id
            AND a.deleting_at_ms IS NULL AND b.deleting_at_ms IS NULL
            AND s.lifecycle='active' AND t.lifecycle='active'",
@@ -177,7 +177,7 @@ pub(super) fn finish_deleted_peer(
         "SELECT s.session_id, s.current_variant, m.chain_id, m.message_id, m.summary
          FROM assistant_collab_messages m
          JOIN assistants a ON a.assistant_id=m.from_assistant_id AND a.deleting_at_ms IS NULL
-         JOIN sessions s ON s.assistant_id=a.assistant_id AND s.role='controller' AND s.lifecycle='active'
+         JOIN sessions s ON s.assistant_id=a.assistant_id AND s.role='controller' AND s.contact_id IS NULL AND s.lifecycle='active'
          WHERE m.to_assistant_id=?1 AND m.kind='request'
            AND m.message_id NOT IN (
              SELECT in_reply_to FROM assistant_collab_messages

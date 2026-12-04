@@ -68,6 +68,7 @@ pub(super) struct TaskDelivery<'a> {
 
 pub(crate) struct ProxyReportDraft {
     pub(crate) owner: Option<assistant_protocol::AssistantId>,
+    pub(crate) contact_id: Option<assistant_protocol::AssistantContactId>,
     pub(crate) chain: Option<InputId>,
     pub(crate) files: Vec<agent_types::FileReference>,
     pub(crate) file_errors: Vec<String>,
@@ -390,8 +391,23 @@ impl ControllerToolCoordinator {
             .await
             .map_err(|e| RuntimeError::from_store("find work report recipient", e))?
             .into_iter()
-            .next();
-        Ok(row.filter(|a| !a.deleting).map(|a| a.controller_session_id))
+            .next()
+            .filter(|a| !a.deleting);
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        if let Some(contact_id) = &session.contact_id {
+            let reception = self
+                .store
+                .assistant_contacts(id.clone())
+                .await
+                .map_err(|e| RuntimeError::from_store("find contact work report recipient", e))?
+                .into_iter()
+                .find(|contact| &contact.contact_id == contact_id)
+                .and_then(|contact| contact.reception_session_id);
+            return Ok(reception);
+        }
+        Ok(Some(row.controller_session_id))
     }
 
     /// 在源 Run 结算事务开始前构造代理报告 Input，但不持久化或修改主控 Session。
@@ -411,7 +427,10 @@ impl ControllerToolCoordinator {
         let history = crate::runtime::load_identity_history(self.store.as_ref(), &target).await?;
         let (variant, input_id) = {
             let state = target.lock_state()?;
-            if target.assistant_id != draft.owner || state.role != SessionRole::Controller {
+            if target.assistant_id != draft.owner
+                || target.contact_id != draft.contact_id
+                || state.role != SessionRole::Controller
+            {
                 return Err(RuntimeError::ControllerUnavailable);
             }
             (state.current_variant, allocate_input_id(&state, &history)?)
@@ -439,7 +458,10 @@ impl ControllerToolCoordinator {
         &self,
         accepted: crate::AcceptedInput,
     ) -> RuntimeResult<()> {
-        let target = self.session(accepted.session_id()).await?;
+        let target = self
+            .session_loader
+            .prepare_scoped(accepted.session_id(), true)
+            .await?;
         let _mutation = target.mutation().await;
         let projection = {
             let mut state = target.lock_state()?;
@@ -477,7 +499,7 @@ impl ControllerToolCoordinator {
     }
 
     async fn session(&self, session_id: &SessionId) -> RuntimeResult<Arc<SessionController>> {
-        self.session_loader.load(session_id).await
+        self.session_loader.load_scoped(session_id, true).await
     }
 }
 

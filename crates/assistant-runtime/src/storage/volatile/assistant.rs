@@ -112,6 +112,11 @@ impl VolatileRuntimeStore {
                     .values()
                     .filter(|f| f.assistant == id)
                     .count() as u64,
+                contact_count: state
+                    .contacts
+                    .values()
+                    .filter(|c| c.assistant_id == id)
+                    .count() as u64,
             }))
     }
 
@@ -143,6 +148,12 @@ impl VolatileRuntimeStore {
             assistant_id: id.clone(),
         };
         state.schedules.retain(|_, plan| plan.owner != owner);
+        state
+            .channels
+            .retain(|_, channel| channel.assistant_id != id);
+        state
+            .contacts
+            .retain(|_, contact| contact.assistant_id != id);
         let target = assistant_protocol::ScheduleReportTarget::Assistant {
             assistant_id: id.clone(),
         };
@@ -216,6 +227,7 @@ impl VolatileRuntimeStore {
         }
         state.chat_files.retain(|_, f| f.assistant != id);
         state.chat_messages.retain(|m| m.assistant != id);
+        state.chat_deliveries.retain(|d| d.assistant != id);
         state.assistant_avatars.remove(&id);
         state.assistants.remove(&id);
         Ok(notices)

@@ -12,7 +12,7 @@ import { failureMessage } from '../AssistantStore';
 import dialogStyles from '../assistant.module.scss';
 import styles from './index.module.scss';
 
-type Plan = { plan: ScheduleSnapshot; last: ScheduleExecutionSummary | null };
+export type Plan = { plan: ScheduleSnapshot; last: ScheduleExecutionSummary | null };
 
 function pad(n: number) {
   return String(n).padStart(2, '0');
@@ -42,6 +42,15 @@ function lastText(last: ScheduleExecutionSummary) {
   const at = new Date(last.finished_at_ms ?? last.accepted_at_ms);
   return '上次' + executionStatus[last.status] + ' · '
     + friendlyDay(at.getFullYear(), at.getMonth() + 1, at.getDate(), pad(at.getHours()) + ':' + pad(at.getMinutes()));
+}
+
+/**
+ * 已结束的一次性计划：已触发过，或启用但已没有下次时间（错过）；正在执行的仍然显示。
+ * 暂停的一次性计划保留，主人可能还要恢复它。
+ */
+export function finishedOnce({ plan, last }: Plan) {
+  if (plan.settings.rule.type !== 'once' || last?.status === 'running') return false;
+  return plan.once_triggered || (plan.settings.enabled && !plan.next_run_at);
 }
 
 type Tone = 'success' | 'danger' | 'active' | 'muted';
@@ -97,13 +106,15 @@ export const SchedulesSection = observer(function SchedulesSection({ item }: { i
           }),
       );
       if (token !== request.current) return;
+      // 右侧栏只列仍会执行的计划；已结束的一次性计划在定时任务页查看记录。
+      const active = rows.filter((row) => !finishedOnce(row));
       // 下次运行时间早的在前，已暂停的排在后面。
-      rows.sort((a, b) => {
+      active.sort((a, b) => {
         const paused = Number(!a.plan.settings.enabled) - Number(!b.plan.settings.enabled);
         if (paused) return paused;
         return (a.plan.next_run_at ?? '9999').localeCompare(b.plan.next_run_at ?? '9999');
       });
-      setPlans(rows);
+      setPlans(active);
     } catch (cause) {
       if (token === request.current) setError(failureMessage(cause));
     } finally {

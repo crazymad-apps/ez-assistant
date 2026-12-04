@@ -11,7 +11,10 @@ impl VolatileRuntimeStore {
                 .sessions
                 .get_mut(&change.session_id)
                 .ok_or_else(|| conflict("session does not exist in runtime storage"))?;
-            if session.role != SessionRole::Standard || session.assistant_id != change.work_owner {
+            if session.role != SessionRole::Standard
+                || session.assistant_id != change.work_owner
+                || session.contact_id != change.contact_id
+            {
                 return Err(conflict("session role cannot be archived"));
             }
             match (session.lifecycle, change.archived) {

@@ -4,8 +4,8 @@ use super::{
     invalid_data_with_source,
 };
 use assistant_protocol::{
-    AssistantChatSender, AssistantId, AssistantListItem, AssistantMessagePreview,
-    AssistantSnapshot, SessionId,
+    AssistantCapabilities, AssistantChatSender, AssistantId, AssistantListItem,
+    AssistantMessagePreview, AssistantSnapshot, SessionId,
 };
 use assistant_runtime::{AssistantLookup, NewAssistant, StoredAssistant};
 use rusqlite::{Transaction, params};
@@ -41,6 +41,47 @@ fn decode<T: serde::de::DeserializeOwned>(value: String, field: &'static str) ->
 }
 
 impl StorageEngine {
+    pub(super) fn pending_capability_backfills(&mut self) -> StorageResult<Vec<AssistantId>> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT assistant_id FROM assistant_capability_backfill ORDER BY assistant_id")
+            .map_err(lifecycle_error)?;
+        let ids = statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(lifecycle_error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(lifecycle_error)?;
+        ids.into_iter()
+            .map(|id| {
+                AssistantId::new(id).map_err(|_| invalid_data("invalid backfill assistant id"))
+            })
+            .collect()
+    }
+
+    pub(super) fn finish_capability_backfill(
+        &mut self,
+        id: &AssistantId,
+        capabilities: Option<&AssistantCapabilities>,
+    ) -> StorageResult<()> {
+        let tx = self.connection.transaction().map_err(lifecycle_error)?;
+        if let Some(capabilities) = capabilities {
+            tx.execute(
+                "UPDATE assistants SET capabilities_json=?2
+                 WHERE assistant_id=?1 AND deleting_at_ms IS NULL",
+                params![id.as_str(), encode(capabilities)?],
+            )
+            .map_err(|error| {
+                database_write_error("assistant capabilities could not be updated", error)
+            })?;
+        }
+        tx.execute(
+            "DELETE FROM assistant_capability_backfill WHERE assistant_id=?1",
+            [id.as_str()],
+        )
+        .map_err(lifecycle_error)?;
+        tx.commit().map_err(lifecycle_error)
+    }
+
     pub(super) fn update_assistant(&mut self, snapshot: AssistantSnapshot) -> StorageResult<()> {
         let released_avatar = snapshot.avatar_hash.is_none() && self.connection.query_row(
             "SELECT EXISTS(SELECT 1 FROM assistants WHERE assistant_id=?1 AND avatar_blob_hash IS NOT NULL)",
@@ -91,8 +132,10 @@ impl StorageEngine {
                     m.created_at_ms, a.notifications_muted
              FROM assistants a
              JOIN sessions s ON s.assistant_id = a.assistant_id AND s.role = 'controller'
+                AND s.contact_id IS NULL
              LEFT JOIN assistant_chat_messages m ON m.sequence = (
-                 SELECT MAX(sequence) FROM assistant_chat_messages WHERE assistant_id = a.assistant_id
+                 SELECT MAX(sequence) FROM assistant_chat_messages
+                 WHERE assistant_id = a.assistant_id AND contact_id IS NULL
              )
              WHERE {predicate} ORDER BY COALESCE(m.created_at_ms, a.created_at_ms) DESC, a.assistant_id"
         );
@@ -193,15 +236,22 @@ impl StorageEngine {
             .connection
             .query_row(
                 "SELECT (SELECT count(*) FROM assistant_chat_messages WHERE assistant_id=?1),
-                    (SELECT count(*) FROM assistant_chat_files WHERE assistant_id=?1)
+                    (SELECT count(*) FROM assistant_chat_files WHERE assistant_id=?1),
+                    (SELECT count(*) FROM assistant_contacts WHERE assistant_id=?1)
              FROM assistants WHERE assistant_id=?1 AND deleting_at_ms IS NULL",
                 [id.as_str()],
-                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, i64>(2)?,
+                    ))
+                },
             )
             .optional()
             .map_err(lifecycle_error)?;
         counts
-            .map(|(message_count, file_count)| {
+            .map(|(message_count, file_count, contact_count)| {
                 Ok(assistant_runtime::AssistantDeletionScope {
                     sessions: self.assistant_sessions(&id)?,
                     message_count: super::non_negative_u64(
@@ -209,6 +259,10 @@ impl StorageEngine {
                         "invalid chat message count",
                     )?,
                     file_count: super::non_negative_u64(file_count, "invalid chat file count")?,
+                    contact_count: super::non_negative_u64(
+                        contact_count,
+                        "invalid assistant contact count",
+                    )?,
                 })
             })
             .transpose()
@@ -304,7 +358,12 @@ impl StorageEngine {
         let notices = super::assistant_collaboration::finish_deleted_peer(&tx, &id)?;
         for sql in [
             "DELETE FROM assistant_chat_files WHERE assistant_id=?1",
+            "DELETE FROM assistant_chat_deliveries WHERE message_id IN
+             (SELECT message_id FROM assistant_chat_messages WHERE assistant_id=?1)",
             "DELETE FROM assistant_chat_messages WHERE assistant_id=?1",
+            "DELETE FROM assistant_contacts WHERE assistant_id=?1",
+            "DELETE FROM assistant_channels WHERE assistant_id=?1",
+            "DELETE FROM assistant_capability_backfill WHERE assistant_id=?1",
             "DELETE FROM assistants WHERE assistant_id=?1 AND deleting_at_ms IS NOT NULL",
         ] {
             tx.execute(sql, [id.as_str()]).map_err(lifecycle_error)?;

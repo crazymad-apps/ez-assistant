@@ -218,10 +218,25 @@ pub enum RuntimeEvent {
     AssistantChatChanged {
         assistant_id: crate::AssistantId,
         sequence: i64,
+        /// 联系人私聊的变化带联系人；客户端只把缺省的计入主人私聊、未读与通知。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        contact_id: Option<crate::AssistantContactId>,
     },
     AssistantTyping {
         assistant_id: crate::AssistantId,
         typing: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        contact_id: Option<crate::AssistantContactId>,
+    },
+    /// 助理的联系人列表变化（新联系人或最近来信时间），客户端重读联系人列表。
+    AssistantContactsChanged {
+        assistant_id: crate::AssistantId,
+    },
+    /// 助理的待确认委托／交付列表变化，客户端重读待确认列表，Host 渠道服务据此向主人发提醒。
+    AssistantConfirmationsChanged {
+        assistant_id: crate::AssistantId,
     },
     /// 删除标记已可靠保存，客户端立即移除该助理。
     AssistantDeleted {
@@ -229,6 +244,10 @@ pub enum RuntimeEvent {
     },
     /// 助理资料变更，客户端按助理 ID 重读。
     AssistantChanged {
+        assistant_id: crate::AssistantId,
+    },
+    /// 助理的外部渠道连接、主人绑定或 Host 连接状态变化，客户端按助理 ID 重读连接列表。
+    AssistantChannelsChanged {
         assistant_id: crate::AssistantId,
     },
     /// 一个 Session 已完整创建。

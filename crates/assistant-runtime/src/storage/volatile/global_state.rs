@@ -795,7 +795,7 @@ fn session_rows(
 ) -> Result<Vec<assistant_protocol::SessionSummary>, StoreError> {
     let mut rows = Vec::new();
     for stored in state.sessions.values() {
-        if stored.assistant_id != query.assistant_id {
+        if stored.assistant_id != query.assistant_id || stored.contact_id != query.contact_id {
             continue;
         }
         if query

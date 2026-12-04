@@ -51,6 +51,8 @@ const TEST_CONFIG: &str = "schema_version = 1\n";
 
 mod background;
 mod cards;
+mod contact_confirmations;
+mod contact_self_service;
 mod external_model;
 mod feedback;
 mod mcp_management;

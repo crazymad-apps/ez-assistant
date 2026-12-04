@@ -235,6 +235,9 @@ fn recover_registries_with_identities(
                     crate::CrossSessionInputBinding::ProxyReport { .. }
                     | crate::CrossSessionInputBinding::AssistantPeerDeleted { .. }
                     | crate::CrossSessionInputBinding::AssistantMessage { .. }
+                    | crate::CrossSessionInputBinding::ContactDelegation { .. }
+                    | crate::CrossSessionInputBinding::ContactDelivery { .. }
+                    | crate::CrossSessionInputBinding::ContactConfirmationReceipt { .. }
                     | crate::CrossSessionInputBinding::WorkSessionQuestion { .. }
                     | crate::CrossSessionInputBinding::AssistantHostRestart,
                 ),

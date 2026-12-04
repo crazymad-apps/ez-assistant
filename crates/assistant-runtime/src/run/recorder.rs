@@ -357,6 +357,7 @@ mod tests {
             .create_session(NewStoredSession {
                 assistant: None,
                 work_owner: None,
+                contact_id: None,
                 custom_agent: None,
                 agent_shell_kind: None,
                 agent_shell_environment: None,

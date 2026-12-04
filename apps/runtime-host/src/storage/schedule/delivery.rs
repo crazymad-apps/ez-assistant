@@ -413,7 +413,7 @@ pub(in crate::storage) fn apply_schedule_report(
                 AND target.session_id=json_extract(e.settings_json,'$.report_target.session_id')
                 AND target.role='standard' AND target.assistant_id IS NULL AND target.lifecycle='active')
              OR (json_extract(e.settings_json,'$.report_target.kind')='assistant'
-                AND target.role='controller'
+                AND target.role='controller' AND target.contact_id IS NULL
                 AND target.assistant_id=json_extract(e.settings_json,'$.report_target.assistant_id')
                 AND EXISTS(SELECT 1 FROM assistants a
                            WHERE a.assistant_id=target.assistant_id AND a.deleting_at_ms IS NULL)))

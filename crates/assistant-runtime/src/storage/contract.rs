@@ -58,8 +58,9 @@ pub struct RecoveredRuntime {
 /// 有界的会话摘要查询，不读取冻结提示词、输入、Run 或正文。
 #[derive(Clone, Debug, Default)]
 pub struct SessionSummaryQuery {
-    /// 内部工作会话按助理隔离。客户端查询固定为空。
+    /// 内部工作会话按助理与联系人隔离。客户端查询固定为空。
     pub assistant_id: Option<assistant_protocol::AssistantId>,
+    pub contact_id: Option<assistant_protocol::AssistantContactId>,
     pub group: Option<assistant_protocol::SessionGroup>,
     pub pinned_only: bool,
     pub filter: assistant_protocol::SessionListFilter,
@@ -362,6 +363,15 @@ pub trait RuntimeStore: Send + Sync {
         message: crate::NewChatMessage,
     ) -> StoreFuture<'_, assistant_protocol::AssistantChatMessage>;
     fn record_chat_handoff(&self, handoff: crate::ChatHandoff) -> StoreFuture<'_, ()>;
+    /// 某助理尚待发送的外部投递分段，按消息序号与分段序号排列。
+    fn pending_chat_deliveries(
+        &self,
+        assistant_id: assistant_protocol::AssistantId,
+    ) -> StoreFuture<'_, Vec<crate::StoredChatDelivery>>;
+    /// 写入一个分段的状态转换。
+    fn update_chat_delivery(&self, update: crate::ChatDeliveryUpdate) -> StoreFuture<'_, ()>;
+    /// 启动恢复：把残留的“发送中”分段改为“未知”，返回仍有待发分段的助理。
+    fn recover_chat_deliveries(&self) -> StoreFuture<'_, Vec<assistant_protocol::AssistantId>>;
     fn save_chat_file(
         &self,
         request: crate::NewChatFile,
@@ -412,6 +422,54 @@ pub trait RuntimeStore: Send + Sync {
         &self,
         snapshot: assistant_protocol::AssistantSnapshot,
     ) -> StoreFuture<'_, ()>;
+    /// v0.34.0 升级后待补全能力白名单的助理；补全需要当前 Skill 与插件目录，只能由 Runtime 完成。
+    fn pending_capability_backfills(&self)
+    -> StoreFuture<'_, Vec<assistant_protocol::AssistantId>>;
+    /// 在同一事务内写入补全后的能力并移除标记；`None` 只移除标记（助理已不存在或删除中）。
+    fn finish_capability_backfill(
+        &self,
+        id: assistant_protocol::AssistantId,
+        capabilities: Option<assistant_protocol::AssistantCapabilities>,
+    ) -> StoreFuture<'_, ()>;
+
+    /// 读取本用户域全部外部渠道连接（含凭据），供 Host 启动连接与命令投影。
+    fn assistant_channels(&self) -> StoreFuture<'_, Vec<crate::StoredAssistantChannel>>;
+    /// 新建连接。助理不存在或删除中、违反平台唯一约束时返回 `Conflict`，消息见
+    /// [`crate::ChannelInsertConflict`]。
+    fn insert_assistant_channel(
+        &self,
+        channel: crate::NewAssistantChannel,
+    ) -> StoreFuture<'_, crate::StoredAssistantChannel>;
+    /// 设置或清除主人绑定，返回更新后的连接；连接不存在时返回 `None`。
+    fn set_channel_owner(
+        &self,
+        channel_id: assistant_protocol::AssistantChannelId,
+        owner: Option<crate::ChannelOwnerBinding>,
+        updated_at_ms: i64,
+    ) -> StoreFuture<'_, Option<crate::StoredAssistantChannel>>;
+    /// 替换接待设置，返回更新后的记录；不存在时返回 `None`。
+    fn set_channel_reception(
+        &self,
+        channel_id: assistant_protocol::AssistantChannelId,
+        reception: assistant_protocol::AssistantChannelReception,
+        updated_at_ms: i64,
+    ) -> StoreFuture<'_, Option<crate::StoredAssistantChannel>>;
+    /// 登记或更新一位联系人（同连接同账号唯一）；连接不存在时返回 `Conflict`。
+    fn upsert_assistant_contact(
+        &self,
+        contact: crate::NewAssistantContact,
+    ) -> StoreFuture<'_, crate::StoredAssistantContact>;
+    /// 某助理的全部联系人，带各自私聊的最近消息时间。
+    fn assistant_contacts(
+        &self,
+        assistant_id: assistant_protocol::AssistantId,
+    ) -> StoreFuture<'_, Vec<crate::StoredAssistantContact>>;
+    /// 停用或恢复连接（可同时更新 Secret），返回更新后的记录；不存在时返回 `None`。
+    /// 断开只停用，连接、联系人与接待数据保留，随删除助理清理。
+    fn set_assistant_channel_activation(
+        &self,
+        activation: crate::ChannelActivation,
+    ) -> StoreFuture<'_, Option<crate::StoredAssistantChannel>>;
 
     fn list_custom_agents(&self) -> StoreFuture<'_, Vec<crate::StoredCustomAgent>>;
     /// 内容摘要 CAS：创建必须不存在，编辑/删除必须匹配读取到的完整配置。
@@ -638,6 +696,12 @@ pub trait RuntimeStore: Send + Sync {
 
     /// 只暂存可撤销 Input；幂等命中返回原输入及已经存在的首次 Run（未领取时为空）。
     fn accept_input(&self, input: NewStoredInput) -> StoreFuture<'_, AcceptedInput>;
+
+    /// 在同一事务中原子暂存多条跨会话 Input（如关卡放行与发送方回执）；任一条失败整体回滚。
+    fn accept_input_batch(
+        &self,
+        inputs: Vec<NewStoredInput>,
+    ) -> StoreFuture<'_, Vec<AcceptedInput>>;
 
     /// 实际领取时创建首次 Run；同 Session mutation 内调用，成功后才安装内存执行投影。
     /// 输入必须仍未领取且会话可执行，失败不得生成历史或消费正文。

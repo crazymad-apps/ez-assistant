@@ -1216,24 +1216,29 @@ fn reserve_fixture_port() -> TcpListener {
 
 impl HostProcess {
     pub fn start(runtime_home: &Path) -> Self {
-        Self::start_inner(runtime_home, None, None, false, None)
+        Self::start_inner(runtime_home, None, None, false, None, &[])
+    }
+
+    /// 只为测试子进程追加环境变量（如把钉钉入口指向本地假服务），不改变当前测试进程环境。
+    pub fn start_with_env(runtime_home: &Path, envs: &[(&str, &str)]) -> Self {
+        Self::start_inner(runtime_home, None, None, false, None, envs)
     }
 
     pub fn start_with_password(runtime_home: &Path, password: &str) -> Self {
-        Self::start_inner(runtime_home, Some(password), None, false, None)
+        Self::start_inner(runtime_home, Some(password), None, false, None, &[])
     }
 
     pub fn start_with_client(runtime_home: &Path, client: &HttpClient) -> Self {
-        Self::start_inner(runtime_home, None, Some(client), false, None)
+        Self::start_inner(runtime_home, None, Some(client), false, None, &[])
     }
 
     pub fn start_with_request_diagnostics(runtime_home: &Path) -> Self {
-        Self::start_inner(runtime_home, None, None, true, None)
+        Self::start_inner(runtime_home, None, None, true, None, &[])
     }
 
     /// 用复制后的正式二进制验证资源可移植性，不再从源码工作目录启动。
     pub fn start_with_executable(runtime_home: &Path, executable: &Path) -> Self {
-        Self::start_inner(runtime_home, None, None, false, Some(executable))
+        Self::start_inner(runtime_home, None, None, false, Some(executable), &[])
     }
 
     fn start_inner(
@@ -1242,6 +1247,7 @@ impl HostProcess {
         http: Option<&HttpClient>,
         diagnostics: bool,
         executable: Option<&Path>,
+        envs: &[(&str, &str)],
     ) -> Self {
         // 产品默认固定 7240；每个隔离夹具显式配置自己的空闲端口，避免并行用例争用。
         let path = runtime_home.join(if runtime_home.join("host.toml").exists() {
@@ -1282,6 +1288,7 @@ impl HostProcess {
             "EZ_ASSISTANT_REQUEST_DIAGNOSTICS",
             if diagnostics { "1" } else { "0" },
         );
+        command.envs(envs.iter().copied());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt as _;

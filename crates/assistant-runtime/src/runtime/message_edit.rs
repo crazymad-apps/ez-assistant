@@ -284,15 +284,19 @@ impl AssistantRuntime {
                 .map_err(|source| RuntimeError::RunToolsBuildFailed { source })?
         };
         let config = self.config_registry.snapshot()?;
-        let settings =
-            super::assistant_capability::load(self.store.as_ref(), session.assistant_id.as_ref())
-                .await?;
+        let settings = super::assistant_capability::load(
+            self.store.as_ref(),
+            session.assistant_id.as_ref(),
+            session.contact_id.as_ref(),
+        )
+        .await?;
         let prepared = compile_run_agent(
             session.clone(),
             &config,
             &self.config_registry,
             RunCompilationResources {
                 capabilities: settings.as_ref().map(|s| &s.capabilities),
+                reception_mode: settings.as_ref().and_then(|s| s.reception_mode),
                 background: self.background_services(),
                 plugin: self.plugin.clone(),
                 attachments: self.attachments.clone(),

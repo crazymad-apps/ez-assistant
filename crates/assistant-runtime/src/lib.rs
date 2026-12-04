@@ -6,6 +6,7 @@
 mod agent_variant;
 mod artifact;
 pub use artifact::ArtifactFiles;
+mod assistant_channel;
 mod channel;
 pub mod config;
 mod context_compaction;
@@ -40,14 +41,15 @@ mod runtime;
 mod session;
 mod skill;
 pub use storage::{
-    AssistantDeletionScope, AssistantLookup, ChatBrowse, ChatBrowseResult, ChatFileLink,
-    ChatFileSource, ChatHandoff, ChatPartLayout, ChatRead, ChatReceipt, ChatSearchRow,
-    ImportSessionFiles, MAX_ASSISTANT_AVATAR_BYTES, NewAssistant, NewChatFile, NewChatMessage,
-    PeerAdmission, PeerSend, StagedBlobUpload, StoredAssistant, StoredAssistantAvatar,
-    StoredChatFile,
+    AssistantDeletionScope, AssistantLookup, ChatBrowse, ChatBrowseResult, ChatChannel,
+    ChatDeliveryState, ChatDeliveryUpdate, ChatFileLink, ChatFileSource, ChatHandoff,
+    ChatPartLayout, ChatRead, ChatReceipt, ChatSearchRow, ImportSessionFiles,
+    MAX_ASSISTANT_AVATAR_BYTES, NewAssistant, NewChatFile, NewChatMessage, PeerAdmission, PeerSend,
+    StagedBlobUpload, StoredAssistant, StoredAssistantAvatar, StoredChatDelivery, StoredChatFile,
+    summarize_deliveries,
 };
 mod storage;
-pub use runtime::{ScheduleScriptExecutor, ScheduleScriptFuture};
+pub use runtime::{OpenedConfirmationAttachment, ScheduleScriptExecutor, ScheduleScriptFuture};
 pub use storage::{
     ResolvedScheduleFile, ScheduleAdmission, ScheduleAdmitted, ScheduleMaintenance,
     ScheduleReportCommit, ScheduleResult, ScheduleSettlement, ScheduleTrigger, StoredSchedule,
@@ -56,12 +58,21 @@ pub use storage::{
 mod work_plan;
 mod workspace;
 
+pub use assistant_channel::{
+    ChannelAcceptance, ChannelActivation, ChannelInbound, ChannelInsertConflict,
+    ChannelOwnerBinding, ChannelQuote, ChannelSenderClass, NewAssistantChannel,
+    NewAssistantContact, StoredAssistantChannel, StoredAssistantContact,
+};
 pub use channel::{
     ChannelOutput, ChannelOutputDispatchError, ChannelOutputDispatcher, ChannelOutputFuture,
     ChannelSpeechRequirementFuture, ChannelSpeechSegment, DesktopInputSource,
     DeviceDeliveryPreference, DeviceInputSource, InputChannelSource, InputModality,
     OutputCycleState, OutputPreference, ReplyRoute, ResolvedChannelDelivery,
     SubmitSessionInputRequest,
+};
+pub use channel::{
+    ChannelSendFuture, ChannelSendOutcome, ChannelSendRequest, ChatChannelPort, ChatFragmentKind,
+    ChatPartKind, OutboundPart, OutboundQuote, PlannedFragment,
 };
 pub use config::{
     ConfigCompilation, ConfigDocument, ConfigIssue, ConfigIssueCode, ConfigProjection,

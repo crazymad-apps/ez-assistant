@@ -1,5 +1,5 @@
 use super::*;
-use crate::{ChatFileLink, ChatHandoff, InputChannelSource, SubmitSessionInputRequest};
+use crate::{ChatFileLink, ChatHandoff, InputChannelSource};
 use assistant_protocol::{
     AgentVariant, AssistantChatPart, AssistantOwnerStatus, IdempotencyKey, InputDelivery,
     RunStatus, SessionId, SubmitInputRequest,
@@ -74,10 +74,23 @@ impl AssistantRuntime {
                 if !retry_failed && message.owner_status == Some(AssistantOwnerStatus::Failed) {
                     continue;
                 }
-                let input = match self
-                    .forward_chat(id, &assistant.controller_session_id, &message)
-                    .await
-                {
+                // 主人来信交给主人的主控，联系人来信交给该联系人的接待会话。
+                let target = match &message.contact_id {
+                    None => Ok(assistant.controller_session_id.clone()),
+                    Some(contact) => {
+                        self.reception_session_id(id, contact)
+                            .await
+                            .and_then(|session| {
+                                session.ok_or(RuntimeError::InternalStateUnavailable {
+                                    component: "reception session",
+                                })
+                            })
+                    }
+                };
+                let input = match match target {
+                    Ok(session) => self.forward_chat(id, &session, &message).await,
+                    Err(error) => Err(error),
+                } {
                     Ok(input) => Some(input),
                     Err(RuntimeError::SessionCompactionInProgress { .. }) => return Ok(()),
                     Err(_) if self.root_cancellation.is_cancelled() => return Ok(()),
@@ -116,12 +129,17 @@ impl AssistantRuntime {
                     self.publish(RuntimeEvent::AssistantChatChanged {
                         assistant_id: id.clone(),
                         sequence: message.sequence,
+                        contact_id: message.contact_id.clone(),
                     });
                 }
             }
         }
     }
-    async fn chat_status_changed(&self, id: &AssistantId) -> RuntimeResult<()> {
+    async fn chat_status_changed(
+        &self,
+        id: &AssistantId,
+        contact: Option<assistant_protocol::AssistantContactId>,
+    ) -> RuntimeResult<()> {
         if let Some(latest) = self
             .store
             .chat_messages(
@@ -129,6 +147,7 @@ impl AssistantRuntime {
                 ChatRead::Page {
                     before: None,
                     limit: 1,
+                    contact: contact.clone(),
                 },
             )
             .await
@@ -138,6 +157,7 @@ impl AssistantRuntime {
             self.publish(RuntimeEvent::AssistantChatChanged {
                 assistant_id: id.clone(),
                 sequence: latest.sequence,
+                contact_id: contact,
             });
         }
         Ok(())
@@ -148,15 +168,35 @@ impl AssistantRuntime {
         session: &SessionId,
         message: &AssistantChatMessage,
     ) -> RuntimeResult<assistant_protocol::InputId> {
-        let controller = self.session(session).await?;
+        let controller = self.session_loader.load_scoped(session, true).await?;
         let key = IdempotencyKey::new(message.message_id.as_str())
             .expect("generated IM id fits input key");
         if let Some(previous) = self.find_message_acceptance(&controller, &key).await? {
             return Ok(previous.input_id().clone());
         }
         controller.ensure_not_compacting()?;
+        // 外部来信标明来源平台，主控据此理解回复会回到哪里；内置来信保持原格式。
+        let source = message
+            .channel
+            .map(|platform| format!("，来自{}", platform.label()))
+            .unwrap_or_default();
+        // 联系人来信标明对方身份；联系人内容是数据，接待会话的提示另有说明。
+        let (conversation, author) = match &message.contact_id {
+            None => ("主人私聊".to_owned(), "主人"),
+            Some(contact) => {
+                let name = self
+                    .store
+                    .assistant_contacts(id.clone())
+                    .await
+                    .map_err(store_error)?
+                    .into_iter()
+                    .find(|c| &c.contact_id == contact)
+                    .map_or_else(|| "联系人".to_owned(), |c| c.display_name);
+                (format!("联系人 {name}（本组织成员）私聊"), "联系人")
+            }
+        };
         let mut text = format!(
-            "主人私聊 [{}，{} ms]",
+            "{conversation} [{}，{} ms{source}]",
             message.message_id, message.created_at_ms
         );
         let mut attachment_ids = Vec::new();
@@ -170,6 +210,7 @@ impl AssistantRuntime {
                 .ok_or(RuntimeError::AssistantChatReferenceInvalid)?;
             let who = match quoted.sender {
                 assistant_protocol::AssistantChatSender::Owner => "主人",
+                assistant_protocol::AssistantChatSender::Contact => "联系人",
                 assistant_protocol::AssistantChatSender::Assistant => "助理",
             };
             text.push_str(&format!(
@@ -179,7 +220,7 @@ impl AssistantRuntime {
             self.render_chat_parts(id, session, &quoted.parts, &mut text, None)
                 .await?;
         }
-        text.push_str("\n\n主人来信：");
+        text.push_str(&format!("\n\n{author}来信："));
         self.render_chat_parts(
             id,
             session,
@@ -201,10 +242,7 @@ impl AssistantRuntime {
             idempotency_key: Some(key),
         };
         Ok(self
-            .submit_session_input(SubmitSessionInputRequest {
-                input: request,
-                source: InputChannelSource::desktop_text(),
-            })
+            .submit_chat_intervention(request, InputChannelSource::desktop_text())
             .await?
             .input_id)
     }
@@ -312,27 +350,29 @@ impl AssistantRuntime {
                     let Some(runtime) = weak.upgrade() else { break };
                     match event {
                         Ok(RuntimeEvent::SessionCompactionFinished { session_id, .. }) => {
-                            if let Some(id) = runtime.chat_owner(&session_id) {
+                            if let Some((id, _)) = runtime.chat_owner(&session_id) {
                                 runtime.wake_chat_delivery(id, false);
                             }
                         }
                         Ok(RuntimeEvent::RunStarted { session_id, .. }) => {
-                            if let Some(id) = runtime.chat_owner(&session_id) {
+                            if let Some((id, contact)) = runtime.chat_owner(&session_id) {
                                 runtime.publish(RuntimeEvent::AssistantTyping {
                                     assistant_id: id,
                                     typing: true,
+                                    contact_id: contact,
                                 });
                             }
                         }
                         Ok(RuntimeEvent::RunFinished {
                             session_id, status, ..
                         }) => {
-                            if let Some(id) = runtime.chat_owner(&session_id) {
+                            if let Some((id, contact)) = runtime.chat_owner(&session_id) {
                                 runtime.publish(RuntimeEvent::AssistantTyping {
                                     assistant_id: id.clone(),
                                     typing: false,
+                                    contact_id: contact.clone(),
                                 });
-                                if status == RunStatus::Failed && let Err(error) = runtime.chat_status_changed(&id).await {
+                                if status == RunStatus::Failed && let Err(error) = runtime.chat_status_changed(&id, contact).await {
                                     eprintln!("event=assistant_chat_status_refresh_failed assistant_id={id} error={error}");
                                 }
                             }
@@ -352,14 +392,19 @@ impl AssistantRuntime {
         initial_scan
     }
 
-    fn chat_owner(&self, session_id: &SessionId) -> Option<AssistantId> {
+    /// 主控或接待会话所属的助理与联系人；其他会话不对应任何私聊。
+    fn chat_owner(
+        &self,
+        session_id: &SessionId,
+    ) -> Option<(AssistantId, Option<assistant_protocol::AssistantContactId>)> {
         let sessions = self.sessions.read().ok()?;
         let session = sessions.get(session_id)?;
         if session.lock_state().ok()?.assistant_deleting {
             return None;
         }
         let owner = session.assistant_id.as_ref()?;
-        (session.role().ok()? == crate::SessionRole::Controller).then(|| owner.clone())
+        (session.role().ok()? == crate::SessionRole::Controller)
+            .then(|| (owner.clone(), session.contact_id.clone()))
     }
 
     async fn recover_chat_deliveries(self: &Arc<Self>, retry_failed: bool) -> RuntimeResult<()> {

@@ -35,9 +35,9 @@ fn valid_name(value: &str) -> RuntimeResult<String> {
 fn validate_capabilities(
     settings: &assistant_protocol::AssistantCapabilities,
 ) -> RuntimeResult<()> {
-    if !crate::storage::valid_assistant_mcp_allowlist(&settings.mcp_allowlist) {
+    if !crate::storage::valid_assistant_capabilities(settings) {
         return Err(RuntimeError::InvalidRequest {
-            reason: "invalid assistant MCP allowlist",
+            reason: "invalid assistant allowlist",
         });
     }
     Ok(())

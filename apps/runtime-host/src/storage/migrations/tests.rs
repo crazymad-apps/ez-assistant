@@ -1469,6 +1469,10 @@ fn product_upgrade_removes_only_its_backup_after_verified_success() {
         "assistant_collab_chains",
         "assistant_collab_messages",
         "assistant_file_imports",
+        "assistant_channels",
+        "assistant_chat_deliveries",
+        "assistant_contacts",
+        "assistant_capability_backfill",
     ] {
         actual.tables.remove(table).unwrap();
         assert_eq!(

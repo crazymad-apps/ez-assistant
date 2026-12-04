@@ -19,7 +19,7 @@ const MAX_ARGUMENT_BYTES: usize = 256 * 1024;
 #[derive(Clone, Debug)]
 pub(crate) struct McpDisclosureScope {
     server_keys: BTreeSet<McpServerKey>,
-    allowlist: Option<Arc<[assistant_protocol::AgentCapabilityReference]>>,
+    allowlist: Option<Arc<assistant_protocol::AssistantCapabilities>>,
 }
 
 impl McpDisclosureScope {
@@ -32,9 +32,9 @@ impl McpDisclosureScope {
 
     pub(super) fn restrict(
         &mut self,
-        allowlist: Option<&[assistant_protocol::AgentCapabilityReference]>,
+        allowlist: Option<&assistant_protocol::AssistantCapabilities>,
     ) {
-        self.allowlist = allowlist.map(Arc::from);
+        self.allowlist = allowlist.cloned().map(Arc::new);
     }
 
     /// 同名的独立 Server 和插件 Server 不能交换资格。检查与读取目录或绑定连接使用同一份来源事实。
@@ -52,15 +52,11 @@ impl McpDisclosureScope {
 }
 
 pub(super) fn permits_source(
-    allowlist: Option<&[assistant_protocol::AgentCapabilityReference]>,
+    allowlist: Option<&assistant_protocol::AssistantCapabilities>,
     key: &McpServerKey,
     plugin: Option<&str>,
 ) -> bool {
-    allowlist.is_none_or(|entries| {
-        entries
-            .iter()
-            .any(|entry| entry.name == key.as_str() && entry.plugin.as_deref() == plugin)
-    })
+    allowlist.is_none_or(|capabilities| capabilities.permits_mcp(key.as_str(), plugin))
 }
 
 /// 权限、审批和审计只读取实际 MCP 身份，不按固定网关名称授权。

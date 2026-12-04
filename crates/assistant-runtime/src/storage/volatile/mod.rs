@@ -59,6 +59,7 @@ use crate::{
 
 mod adapter;
 mod assistant;
+mod assistant_channel;
 mod assistant_chat;
 mod assistant_collaboration;
 mod attachment_import;
@@ -137,8 +138,11 @@ struct State {
     peer_messages: BTreeMap<assistant_protocol::AssistantMessageId, crate::PeerSend>,
     paused_chains: BTreeSet<InputId>,
     chat_messages: Vec<assistant_chat::Message>,
+    chat_deliveries: Vec<assistant_chat::Delivery>,
     chat_files: BTreeMap<assistant_protocol::AssistantFileId, assistant_chat::File>,
     assistants: BTreeMap<assistant_protocol::AssistantId, (crate::StoredAssistant, IdempotencyKey)>,
+    channels: BTreeMap<assistant_protocol::AssistantChannelId, crate::StoredAssistantChannel>,
+    contacts: BTreeMap<assistant_protocol::AssistantContactId, crate::StoredAssistantContact>,
     schedules: BTreeMap<assistant_protocol::ScheduleId, super::StoredSchedule>,
     schedule_executions: BTreeMap<assistant_protocol::ScheduleExecutionId, schedules::Execution>,
     sidebar: sidebar::SidebarOrders,
@@ -459,6 +463,7 @@ fn validate_volatile_proxy_report(
         .get(&report.session_id)
         .is_some_and(|target| {
             target.assistant_id == source.assistant_id
+                && target.contact_id == source.contact_id
                 && match source.assistant_id.as_ref() {
                     Some(id) => state.assistants.get(id).is_some_and(|(a, _)| !a.deleting),
                     None => source
@@ -978,6 +983,7 @@ fn stored_session(session: NewStoredSession) -> StoredSession {
     StoredSession {
         // 与 Host 一致：助理计划的定时执行会话在物化时写入所属助理。
         assistant_id: session.work_owner.clone(),
+        contact_id: session.contact_id.clone(),
         context_management_mode: None,
         server_history_key: None,
         custom_agent: session.custom_agent,

@@ -3409,6 +3409,9 @@ fn project_input_source(
         Some(envelope) => match &envelope.binding {
             CrossSessionInputBinding::AssistantPeerDeleted { .. }
             | CrossSessionInputBinding::AssistantMessage { .. }
+            | CrossSessionInputBinding::ContactDelegation { .. }
+            | CrossSessionInputBinding::ContactDelivery { .. }
+            | CrossSessionInputBinding::ContactConfirmationReceipt { .. }
             | CrossSessionInputBinding::AssistantHostRestart
             | CrossSessionInputBinding::WorkSessionQuestion { .. } => return None,
             CrossSessionInputBinding::ControllerDelivery {

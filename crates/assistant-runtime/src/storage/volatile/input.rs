@@ -68,6 +68,57 @@ impl VolatileRuntimeStore {
         Box::pin(async move { Self::accept_input_locked(&mut *self.lock()?, input, false) })
     }
 
+    /// 同一写锁下原子接纳多条跨会话 Input；任一条失败时撤销前面刚插入的控制项，保证放行与回执同成功同失败。
+    pub(super) fn accept_input_batch(
+        &self,
+        inputs: Vec<NewStoredInput>,
+    ) -> StoreFuture<'_, Vec<AcceptedInput>> {
+        Box::pin(async move {
+            let mut state = self.lock()?;
+            let mut inserted: Vec<(SessionId, InputId, Option<i64>)> = Vec::new();
+            let mut results = Vec::with_capacity(inputs.len());
+            for input in inputs {
+                if input.feedback_answer.is_some()
+                    || input.new_goal.is_some()
+                    || input.resumed_goal.is_some()
+                    || input.skill_activation.is_some()
+                    || input.mcp_selection.is_some()
+                {
+                    return Err(conflict(
+                        "batch input acceptance only supports plain cross-session inputs",
+                    ));
+                }
+                let session_id = input.session_id.clone();
+                let previous_updated = state.sessions.get(&session_id).map(|s| s.updated_at_ms);
+                match Self::accept_input_locked(&mut state, input, false) {
+                    Ok(accepted) => {
+                        if !accepted.is_duplicate() {
+                            inserted.push((
+                                session_id,
+                                accepted.input_id().clone(),
+                                previous_updated,
+                            ));
+                        }
+                        results.push(accepted);
+                    }
+                    Err(error) => {
+                        for (session_id, input_id, previous_updated) in inserted.into_iter().rev() {
+                            state.inputs.remove(&input_id);
+                            state.input_identities.remove(&input_id);
+                            if let (Some(prev), Some(session)) =
+                                (previous_updated, state.sessions.get_mut(&session_id))
+                            {
+                                session.updated_at_ms = prev;
+                            }
+                        }
+                        return Err(error);
+                    }
+                }
+            }
+            Ok(results)
+        })
+    }
+
     pub(super) fn accept_input_locked(
         state: &mut State,
         input: NewStoredInput,
@@ -218,6 +269,7 @@ impl VolatileRuntimeStore {
             }) => {
                 let source = state.sessions.get(controller_session_id);
                 let work_owner = source.and_then(|s| s.assistant_id.as_ref());
+                let work_contact = source.and_then(|s| s.contact_id.as_ref());
                 let source_valid = source.is_some_and(|s| {
                     s.role == SessionRole::Controller
                         && s.lifecycle == StoredSessionLifecycle::Active
@@ -229,6 +281,7 @@ impl VolatileRuntimeStore {
                     s.role == SessionRole::Standard
                         && s.lifecycle == StoredSessionLifecycle::Active
                         && s.assistant_id.as_ref() == work_owner
+                        && s.contact_id.as_ref() == work_contact
                         && match work_owner {
                             Some(id) => state.assistants.get(id).is_some_and(|(a, _)| !a.deleting),
                             None => s
@@ -257,11 +310,58 @@ impl VolatileRuntimeStore {
                     return Err(conflict("controller delivery is not currently accepted"));
                 }
             }
-            Some(
-                CrossSessionInputBinding::AssistantHostRestart
-                | CrossSessionInputBinding::WorkSessionQuestion { .. },
-            ) => {
-                let owner = state
+            Some(CrossSessionInputBinding::ContactDelegation {
+                contact_id,
+                source_session_id,
+                ..
+            }) => {
+                let target_owner = state
+                    .sessions
+                    .get(&input.session_id)
+                    .filter(|s| {
+                        s.role == SessionRole::Controller
+                            && s.lifecycle == StoredSessionLifecycle::Active
+                            && s.contact_id.is_none()
+                    })
+                    .and_then(|s| s.assistant_id.as_ref())
+                    .filter(|id| state.assistants.get(*id).is_some_and(|(a, _)| !a.deleting));
+                let source_matches = target_owner.is_some()
+                    && state.sessions.get(source_session_id).is_some_and(|s| {
+                        s.role == SessionRole::Controller
+                            && s.assistant_id.as_ref() == target_owner
+                            && s.contact_id.as_ref() == Some(contact_id)
+                    });
+                if !source_matches {
+                    return Err(conflict("contact delegation target or source is invalid"));
+                }
+            }
+            Some(CrossSessionInputBinding::ContactDelivery {
+                contact_id,
+                source_session_id,
+                ..
+            }) => {
+                let target_owner = state
+                    .sessions
+                    .get(&input.session_id)
+                    .filter(|s| {
+                        s.role == SessionRole::Controller
+                            && s.lifecycle == StoredSessionLifecycle::Active
+                            && s.contact_id.as_ref() == Some(contact_id)
+                    })
+                    .and_then(|s| s.assistant_id.as_ref())
+                    .filter(|id| state.assistants.get(*id).is_some_and(|(a, _)| !a.deleting));
+                let source_matches = target_owner.is_some()
+                    && state.sessions.get(source_session_id).is_some_and(|s| {
+                        s.role == SessionRole::Controller
+                            && s.assistant_id.as_ref() == target_owner
+                            && s.contact_id.is_none()
+                    });
+                if !source_matches {
+                    return Err(conflict("contact delivery target or source is invalid"));
+                }
+            }
+            Some(CrossSessionInputBinding::ContactConfirmationReceipt { .. }) => {
+                let valid = state
                     .sessions
                     .get(&input.session_id)
                     .filter(|s| {
@@ -269,10 +369,26 @@ impl VolatileRuntimeStore {
                             && s.lifecycle == StoredSessionLifecycle::Active
                     })
                     .and_then(|s| s.assistant_id.as_ref())
+                    .is_some_and(|id| state.assistants.get(id).is_some_and(|(a, _)| !a.deleting));
+                if !valid {
+                    return Err(conflict("confirmation receipt target is unavailable"));
+                }
+            }
+            Some(
+                CrossSessionInputBinding::AssistantHostRestart
+                | CrossSessionInputBinding::WorkSessionQuestion { .. },
+            ) => {
+                let controller = state.sessions.get(&input.session_id).filter(|s| {
+                    s.role == SessionRole::Controller
+                        && s.lifecycle == StoredSessionLifecycle::Active
+                });
+                let owner = controller
+                    .and_then(|s| s.assistant_id.as_ref())
                     .filter(|id| state.assistants.get(*id).is_some_and(|(a, _)| !a.deleting));
                 if owner.is_none() {
                     return Err(conflict("work notification target is unavailable"));
                 }
+                let controller_contact = controller.and_then(|s| s.contact_id.as_ref());
                 if let Some(CrossSessionInputBinding::WorkSessionQuestion {
                     source_session_id,
                     request_id,
@@ -282,6 +398,7 @@ impl VolatileRuntimeStore {
                         s.role == SessionRole::Standard
                             && s.lifecycle == StoredSessionLifecycle::Active
                             && s.assistant_id.as_ref() == owner
+                            && s.contact_id.as_ref() == controller_contact
                     }) && state.feedback_projection(source_session_id).values().any(
                         |q| {
                             q.request_id == *request_id
@@ -599,7 +716,7 @@ impl VolatileRuntimeStore {
                         && (input.origin == InputOrigin::User
                             || input.origin == InputOrigin::Runtime
                                 && (input.cross_session.is_none() || input.cross_session.as_ref().is_some_and(|e|
-                                     matches!(&e.binding, CrossSessionInputBinding::ControllerDelivery {controller_session_id,..} if state.sessions.get(controller_session_id).and_then(|s|s.assistant_id.as_ref()).is_some_and(|owner|state.sessions.get(&change.session_id).and_then(|s|s.assistant_id.as_ref()) == Some(owner)))))
+                                     matches!(&e.binding, CrossSessionInputBinding::ControllerDelivery {controller_session_id,..} if state.sessions.get(controller_session_id).is_some_and(|controller| controller.assistant_id.is_some() && state.sessions.get(&change.session_id).is_some_and(|target| target.assistant_id == controller.assistant_id && target.contact_id == controller.contact_id)))))
                                 && input.channel_source.is_none())
                         && input.goal_binding.is_none()
                         && !state

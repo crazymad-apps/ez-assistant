@@ -2,27 +2,114 @@
 use super::assistant::lookup_assistant;
 use crate::{AssistantLookup, RuntimeError, RuntimeResult, RuntimeStore};
 use agent_tools::ToolSetSnapshot;
-use assistant_protocol::{AssistantCapabilities, AssistantId};
+use assistant_protocol::{
+    AssistantCapabilities, AssistantContactId, AssistantId, AssistantReceptionMode,
+};
 
-#[derive(PartialEq)]
+#[derive(Debug, PartialEq)]
 pub(super) struct ExecutionSettings {
     pub(super) model: Option<assistant_protocol::ModelSelection>,
     pub(super) capabilities: AssistantCapabilities,
+    pub(super) reception_mode: Option<AssistantReceptionMode>,
+}
+
+/// 非自行办理接待会话的有效能力：全部禁止、三项白名单为空。
+pub(super) fn restricted_reception_capabilities() -> AssistantCapabilities {
+    AssistantCapabilities {
+        deny_shell: true,
+        deny_file_access: true,
+        ..Default::default()
+    }
+}
+
+/// 自行办理接待会话（及其工作会话）的有效能力：助理能力与接待权限取交集。
+pub(super) fn intersect_capabilities(
+    assistant: &AssistantCapabilities,
+    reception: &AssistantCapabilities,
+) -> AssistantCapabilities {
+    AssistantCapabilities {
+        deny_shell: assistant.deny_shell || reception.deny_shell,
+        deny_file_access: assistant.deny_file_access || reception.deny_file_access,
+        mcp_allowlist: intersect_names(&assistant.mcp_allowlist, &reception.mcp_allowlist),
+        skill_allowlist: intersect_names(&assistant.skill_allowlist, &reception.skill_allowlist),
+        plugin_allowlist: intersect_names(&assistant.plugin_allowlist, &reception.plugin_allowlist),
+    }
+}
+
+fn intersect_names(assistant: &[String], reception: &[String]) -> Vec<String> {
+    assistant
+        .iter()
+        .filter(|name| reception.contains(name))
+        .cloned()
+        .collect()
 }
 
 pub(super) async fn load(
     store: &dyn RuntimeStore,
     id: Option<&AssistantId>,
+    contact_id: Option<&AssistantContactId>,
 ) -> RuntimeResult<Option<ExecutionSettings>> {
     let Some(id) = id else { return Ok(None) };
     let assistant = lookup_assistant(store, AssistantLookup::Id(id.clone()))
         .await?
         .ok_or(RuntimeError::AssistantNotFound)?;
     let settings = assistant.item.assistant;
+    let Some(contact_id) = contact_id else {
+        return Ok(Some(ExecutionSettings {
+            model: settings.model_selection,
+            capabilities: settings.capabilities,
+            reception_mode: None,
+        }));
+    };
+    let channel_id = store
+        .assistant_contacts(id.clone())
+        .await
+        .map_err(|source| RuntimeError::from_store("load assistant contacts", source))?
+        .into_iter()
+        .find(|item| &item.contact_id == contact_id)
+        .map(|item| item.channel_id);
+    let reception = if let Some(channel_id) = channel_id {
+        store
+            .assistant_channels()
+            .await
+            .map_err(|source| RuntimeError::from_store("load assistant channels", source))?
+            .into_iter()
+            .find(|channel| channel.channel_id == channel_id)
+            .map(|channel| channel.reception)
+    } else {
+        None
+    };
+    let (reception_mode, capabilities) = match reception {
+        Some(reception) if reception.mode == AssistantReceptionMode::SelfService => (
+            AssistantReceptionMode::SelfService,
+            intersect_capabilities(&settings.capabilities, &reception.permissions),
+        ),
+        Some(reception) => (reception.mode, restricted_reception_capabilities()),
+        None => (
+            AssistantReceptionMode::ReplyOnly,
+            restricted_reception_capabilities(),
+        ),
+    };
     Ok(Some(ExecutionSettings {
         model: settings.model_selection,
-        capabilities: settings.capabilities,
+        capabilities,
+        reception_mode: Some(reception_mode),
     }))
+}
+
+/// 联系人会话（接待会话及其工作会话）一律移除访问主人全局记忆、全局对话检索与反馈的工具。
+pub(super) fn strip_contact_unsafe_tools(mut tools: ToolSetSnapshot) -> ToolSetSnapshot {
+    for name in [
+        "list_pinned_memories",
+        "pin_memory",
+        "update_pinned_memory",
+        "unpin_memory",
+        "recall_memory",
+        "submit_feedback",
+    ] {
+        tools = tools.without_tool(name);
+    }
+    tools
 }
 
 /// 先裁剪公共基础工具，再分别装配父 Run 与 child 可用的附加工具。
@@ -82,5 +169,92 @@ impl agent_tools::FileReadSource for AttachmentReads {
             return None;
         }
         self.factory.attachment_read_source(item)
+    }
+}
+
+impl super::AssistantRuntime {
+    /// v0.35.0 升级后的一次性能力补全。
+    ///
+    /// v0.34.0 的助理只限制 MCP，Skill 与插件卡片不受限。迁移已把原 MCP 引用换算为独立 MCP 与
+    /// 插件白名单；这里再把当前已安装的独立 Skill 与“不含 MCP 的插件”补入，避免升级悄悄收紧。
+    /// 补全写入与标记移除在同一事务；扫描不完整时不补全，下次启动重试。
+    ///
+    /// # Errors
+    /// 读取标记、扫描目录或写入失败时返回错误；已补全的助理不会回滚。
+    pub async fn complete_capability_backfill(&self) -> RuntimeResult<u32> {
+        let pending = self
+            .store
+            .pending_capability_backfills()
+            .await
+            .map_err(|e| RuntimeError::from_store("read capability backfill", e))?;
+        if pending.is_empty() {
+            return Ok(0);
+        }
+        let catalog = super::skills::prepare_catalog(
+            self.store.as_ref(),
+            self.skill_package_source.as_ref(),
+            self.plugin.as_ref(),
+            Vec::new(),
+        )
+        .await?;
+        if !matches!(
+            catalog.status,
+            crate::SkillCatalogStatus::Ready | crate::SkillCatalogStatus::Empty
+        ) {
+            return Err(RuntimeError::InternalStateUnavailable {
+                component: "skill catalog for capability backfill",
+            });
+        }
+        let skills: Vec<String> = catalog
+            .definitions
+            .iter()
+            .filter(|definition| definition.plugin_name.is_none())
+            .map(|definition| definition.name.as_str().to_owned())
+            .collect();
+        let plugins: Vec<String> = self
+            .plugin
+            .list()
+            .await?
+            .plugins
+            .into_iter()
+            .filter(|plugin| plugin.mcp.is_empty())
+            .map(|plugin| plugin.name)
+            .collect();
+        let mut completed = 0;
+        for id in pending {
+            let capabilities =
+                match lookup_assistant(self.store.as_ref(), crate::AssistantLookup::Id(id.clone()))
+                    .await
+                {
+                    Ok(Some(row)) => {
+                        let mut capabilities = row.item.assistant.capabilities;
+                        extend_unique(&mut capabilities.skill_allowlist, &skills);
+                        extend_unique(&mut capabilities.plugin_allowlist, &plugins);
+                        Some(capabilities)
+                    }
+                    Ok(None) | Err(RuntimeError::AssistantDeleting) => None,
+                    Err(error) => return Err(error),
+                };
+            let changed = capabilities.is_some();
+            self.store
+                .finish_capability_backfill(id.clone(), capabilities)
+                .await
+                .map_err(|e| RuntimeError::from_store("finish capability backfill", e))?;
+            if changed {
+                completed += 1;
+                self.publish(assistant_protocol::RuntimeEvent::AssistantChanged {
+                    assistant_id: id,
+                });
+            }
+        }
+        Ok(completed)
+    }
+}
+
+fn extend_unique(target: &mut Vec<String>, names: &[String]) {
+    for name in names {
+        if !target.contains(name) {
+            target.push(name.clone());
+        }
     }
 }

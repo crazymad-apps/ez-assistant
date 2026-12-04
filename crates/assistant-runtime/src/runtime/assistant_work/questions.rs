@@ -12,6 +12,7 @@ use assistant_protocol::{FeedbackAnswer, FeedbackMode, FeedbackRequestSnapshot, 
 
 impl AssistantRuntime {
     /// Host 在本用户域就绪后调用；同一进程重新打开该域沿用稳定回执。
+    /// 重启内插只发给存在未结束工作会话的主控（含自行办理方式下的接待会话）。
     pub async fn notify_assistants_of_restart(
         &self,
         instance_id: &str,
@@ -24,32 +25,193 @@ impl AssistantRuntime {
             .assistants(AssistantLookup::Active)
             .await
             .map_err(|e| RuntimeError::from_store("find restart recipients", e))?;
+        let channels = self
+            .store
+            .assistant_channels()
+            .await
+            .map_err(|e| RuntimeError::from_store("load channels for restart", e))?;
         for row in rows
             .into_iter()
             .filter(|r| r.item.assistant.created_at_ms <= started_at_ms)
         {
-            let prompt = Request {
-                source: Source::HostRestart,
-                text: "The Runtime Host has restarted. Use list_work_sessions to check for unfinished tasks. Inspect the running flag, queue and unanswered questions against your conversation. Decide whether to answer, send revised instructions, or take no action. Use interrupt when superseding an unanswered question. A stopped session may already have completed. Keep this check internal.".into(),
+            let assistant_id = row.item.assistant.assistant_id.clone();
+            match self.has_active_work_sessions(&assistant_id, None).await {
+                Ok(true) => {
+                    self.send_restart_reminder(&assistant_id, &row.controller_session_id, &key)
+                        .await;
+                }
+                Ok(false) => {
+                    self.wake_queued_controller_if_needed(
+                        &assistant_id,
+                        None,
+                        &row.controller_session_id,
+                    )
+                    .await;
+                }
+                Err(error) => {
+                    eprintln!(
+                        "event=assistant_restart_work_check_failed assistant_id={assistant_id} session_id={} error={error}",
+                        row.controller_session_id
+                    );
+                }
+            }
+            let contacts = match self.store.assistant_contacts(assistant_id.clone()).await {
+                Ok(contacts) => contacts,
+                Err(error) => {
+                    eprintln!(
+                        "event=assistant_restart_contacts_failed assistant_id={assistant_id} error={error}"
+                    );
+                    continue;
+                }
             };
-            // 单个损坏或正在删除的主控不能阻塞其他助理或整个用户域的启动。
-            if let Err(error) = self
-                .notify_work_controller(
-                    &row.controller_session_id,
-                    &key,
-                    Binding::AssistantHostRestart,
-                    None,
-                    prompt,
-                )
-                .await
-            {
-                eprintln!(
-                    "event=assistant_restart_notification_failed assistant_id={} session_id={} error={error}",
-                    row.item.assistant.assistant_id, row.controller_session_id
-                );
+            for contact in contacts {
+                let Some(reception_session_id) = contact.reception_session_id else {
+                    continue;
+                };
+                let self_service = channels
+                    .iter()
+                    .find(|channel| channel.channel_id == contact.channel_id)
+                    .is_some_and(|channel| {
+                        channel.reception.mode
+                            == assistant_protocol::AssistantReceptionMode::SelfService
+                    });
+                let reminded = if self_service {
+                    match self
+                        .has_active_work_sessions(&assistant_id, Some(&contact.contact_id))
+                        .await
+                    {
+                        Ok(true) => {
+                            self.send_restart_reminder(&assistant_id, &reception_session_id, &key)
+                                .await;
+                            true
+                        }
+                        Ok(false) => false,
+                        Err(error) => {
+                            eprintln!(
+                                "event=assistant_restart_work_check_failed assistant_id={assistant_id} session_id={reception_session_id} error={error}"
+                            );
+                            false
+                        }
+                    }
+                } else {
+                    false
+                };
+                if !reminded {
+                    self.wake_queued_controller_if_needed(
+                        &assistant_id,
+                        Some(&contact.contact_id),
+                        &reception_session_id,
+                    )
+                    .await;
+                }
             }
         }
         Ok(())
+    }
+
+    async fn wake_queued_controller_if_needed(
+        &self,
+        assistant_id: &AssistantId,
+        contact_id: Option<&assistant_protocol::AssistantContactId>,
+        controller_session_id: &SessionId,
+    ) {
+        let rows = match self
+            .store
+            .query_session_summaries(SessionSummaryQuery {
+                assistant_id: Some(assistant_id.clone()),
+                contact_id: contact_id.cloned(),
+                session_id: Some(controller_session_id.clone()),
+                role: Some(assistant_protocol::SessionRoleSnapshot::Controller),
+                filter: assistant_protocol::SessionListFilter::Active,
+                limit: 1,
+                ..Default::default()
+            })
+            .await
+        {
+            Ok(rows) => rows,
+            Err(error) => {
+                eprintln!(
+                    "event=assistant_restart_queue_check_failed assistant_id={assistant_id} session_id={controller_session_id} error={error}"
+                );
+                return;
+            }
+        };
+        let has_queued = rows
+            .first()
+            .is_some_and(|row| row.queued_input_count > 0 || row.resume_required);
+        if !has_queued {
+            return;
+        }
+        // 已落库的跨会话输入（如同事来信、已放行的委托／交付或回执）在重启后需唤醒队列，但不额外注入重启内插。
+        let wake = async {
+            let session = self
+                .session_loader
+                .prepare_scoped(controller_session_id, true)
+                .await?;
+            let _gate = session.mutation().await;
+            session.ensure_active()?;
+            session.ensure_healthy()?;
+            if session.assistant_id.is_none()
+                || session.role()? != crate::SessionRole::Controller
+                || session.lock_state()?.assistant_deleting
+            {
+                return Ok(());
+            }
+            session.lock_state()?.resume_required = false;
+            self.wake_queue(session.clone())
+        };
+        if let Err(error) = wake.await {
+            eprintln!(
+                "event=assistant_restart_queue_wake_failed assistant_id={assistant_id} session_id={controller_session_id} error={error}"
+            );
+        }
+    }
+
+    async fn has_active_work_sessions(
+        &self,
+        assistant_id: &AssistantId,
+        contact_id: Option<&assistant_protocol::AssistantContactId>,
+    ) -> RuntimeResult<bool> {
+        let rows = self
+            .store
+            .query_session_summaries(SessionSummaryQuery {
+                assistant_id: Some(assistant_id.clone()),
+                contact_id: contact_id.cloned(),
+                role: Some(assistant_protocol::SessionRoleSnapshot::Standard),
+                filter: assistant_protocol::SessionListFilter::Active,
+                limit: 2 * crate::MAX_ASSISTANT_WORK_SESSIONS as u32,
+                ..Default::default()
+            })
+            .await
+            .map_err(|e| RuntimeError::from_store("check active work sessions for restart", e))?;
+        Ok(rows.iter().any(|row| is_work_session(&row.session_id)))
+    }
+
+    async fn send_restart_reminder(
+        &self,
+        assistant_id: &AssistantId,
+        controller_session_id: &SessionId,
+        key: &IdempotencyKey,
+    ) {
+        let prompt = Request {
+            source: Source::HostRestart,
+            text: "The Runtime Host has restarted. Use list_work_sessions to check for unfinished tasks. Inspect the running flag, queue and unanswered questions against your conversation. Decide whether to answer, send revised instructions, or take no action. Use interrupt when superseding an unanswered question. A stopped session may already have completed. Keep this check internal.".into(),
+        };
+        // 单个损坏或正在删除的主控不能阻塞其他助理或整个用户域的启动。
+        if let Err(error) = self
+            .notify_work_controller(
+                controller_session_id,
+                key,
+                Binding::AssistantHostRestart,
+                None,
+                prompt,
+            )
+            .await
+        {
+            eprintln!(
+                "event=assistant_restart_notification_failed assistant_id={assistant_id} session_id={controller_session_id} error={error}"
+            );
+        }
     }
 
     pub(crate) async fn notify_work_question(
@@ -91,7 +253,7 @@ impl AssistantRuntime {
         chain: Option<InputId>,
         prompt: Request,
     ) -> RuntimeResult<()> {
-        let session = self.prepared_session(id).await?;
+        let session = self.session_loader.prepare_scoped(id, true).await?;
         let _gate = session.mutation().await;
         session.ensure_active()?;
         session.ensure_healthy()?;

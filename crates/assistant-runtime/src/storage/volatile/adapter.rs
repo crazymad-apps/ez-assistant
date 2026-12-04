@@ -432,6 +432,18 @@ impl RuntimeStore for VolatileRuntimeStore {
     ) -> StoreFuture<'_, assistant_protocol::AssistantChatMessage> {
         Box::pin(async move { self.append_chat_message_inner(message) })
     }
+    fn pending_chat_deliveries(
+        &self,
+        assistant_id: assistant_protocol::AssistantId,
+    ) -> StoreFuture<'_, Vec<crate::StoredChatDelivery>> {
+        Box::pin(async move { self.pending_chat_deliveries_inner(&assistant_id) })
+    }
+    fn update_chat_delivery(&self, update: crate::ChatDeliveryUpdate) -> StoreFuture<'_, ()> {
+        Box::pin(async move { self.update_chat_delivery_inner(update) })
+    }
+    fn recover_chat_deliveries(&self) -> StoreFuture<'_, Vec<assistant_protocol::AssistantId>> {
+        Box::pin(async move { self.recover_chat_deliveries_inner() })
+    }
     fn record_chat_handoff(&self, handoff: crate::ChatHandoff) -> StoreFuture<'_, ()> {
         Box::pin(async move { self.record_chat_handoff_inner(handoff) })
     }
@@ -507,6 +519,65 @@ impl RuntimeStore for VolatileRuntimeStore {
         snapshot: assistant_protocol::AssistantSnapshot,
     ) -> StoreFuture<'_, ()> {
         VolatileRuntimeStore::update_assistant(self, snapshot)
+    }
+    /// 易失存储没有升级来源，永远没有待补全项。
+    fn pending_capability_backfills(
+        &self,
+    ) -> StoreFuture<'_, Vec<assistant_protocol::AssistantId>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+    fn finish_capability_backfill(
+        &self,
+        _id: assistant_protocol::AssistantId,
+        _capabilities: Option<assistant_protocol::AssistantCapabilities>,
+    ) -> StoreFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn assistant_channels(&self) -> StoreFuture<'_, Vec<crate::StoredAssistantChannel>> {
+        Box::pin(async move { self.assistant_channels_inner() })
+    }
+    fn insert_assistant_channel(
+        &self,
+        channel: crate::NewAssistantChannel,
+    ) -> StoreFuture<'_, crate::StoredAssistantChannel> {
+        Box::pin(async move { self.insert_assistant_channel_inner(channel) })
+    }
+    fn set_channel_owner(
+        &self,
+        channel_id: assistant_protocol::AssistantChannelId,
+        owner: Option<crate::ChannelOwnerBinding>,
+        updated_at_ms: i64,
+    ) -> StoreFuture<'_, Option<crate::StoredAssistantChannel>> {
+        Box::pin(async move { self.set_channel_owner_inner(&channel_id, owner, updated_at_ms) })
+    }
+    fn set_channel_reception(
+        &self,
+        channel_id: assistant_protocol::AssistantChannelId,
+        reception: assistant_protocol::AssistantChannelReception,
+        updated_at_ms: i64,
+    ) -> StoreFuture<'_, Option<crate::StoredAssistantChannel>> {
+        Box::pin(
+            async move { self.set_channel_reception_inner(&channel_id, reception, updated_at_ms) },
+        )
+    }
+    fn upsert_assistant_contact(
+        &self,
+        contact: crate::NewAssistantContact,
+    ) -> StoreFuture<'_, crate::StoredAssistantContact> {
+        Box::pin(async move { self.upsert_assistant_contact_inner(contact) })
+    }
+    fn assistant_contacts(
+        &self,
+        assistant_id: assistant_protocol::AssistantId,
+    ) -> StoreFuture<'_, Vec<crate::StoredAssistantContact>> {
+        Box::pin(async move { self.assistant_contacts_inner(&assistant_id) })
+    }
+    fn set_assistant_channel_activation(
+        &self,
+        activation: crate::ChannelActivation,
+    ) -> StoreFuture<'_, Option<crate::StoredAssistantChannel>> {
+        Box::pin(async move { self.set_assistant_channel_activation_inner(activation) })
     }
 
     fn list_custom_agents(&self) -> StoreFuture<'_, Vec<StoredCustomAgent>> {
@@ -775,6 +846,13 @@ impl RuntimeStore for VolatileRuntimeStore {
 
     fn accept_input(&self, input: NewStoredInput) -> StoreFuture<'_, AcceptedInput> {
         VolatileRuntimeStore::accept_input(self, input)
+    }
+
+    fn accept_input_batch(
+        &self,
+        inputs: Vec<NewStoredInput>,
+    ) -> StoreFuture<'_, Vec<AcceptedInput>> {
+        VolatileRuntimeStore::accept_input_batch(self, inputs)
     }
 
     fn accept_session_command(

@@ -10,6 +10,7 @@
 mod agent_shell;
 mod append_effect;
 mod assistant;
+mod assistant_channel;
 mod assistant_chat;
 mod assistant_collaboration;
 mod attachment;

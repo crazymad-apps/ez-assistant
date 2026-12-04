@@ -288,26 +288,23 @@ fn incoming_during_compaction_is_delivered_in_order_and_recovered_once() {
     wait_turn(&mut c, &db, &session, &json!({"message_id":"im_cold"}));
     assert_eq!(await_bound(&db, &first), input);
     assert_eq!(page(&mut c, &a)["messages"].as_array().unwrap().len(), 7);
-    // 冷启动来信和主控重启内插各触发一次执行，两个入口的接纳顺序可以不同。
+    // 没有未结束工作会话的主控在 Host 重启后不收重启内插，只处理冷启动恢复的来信。
     let deadline = Instant::now() + Duration::from_secs(12);
     let recovered_requests = loop {
         let new = seen.lock().unwrap()[requests.len()..].to_vec();
-        if new.len() >= 2 {
+        if !new.is_empty() {
             break new;
         }
-        assert!(
-            Instant::now() < deadline,
-            "missing owner input or restart reminder"
-        );
+        assert!(Instant::now() < deadline, "missing cold owner input");
         std::thread::sleep(Duration::from_millis(20));
     };
-    assert_eq!(recovered_requests.len(), 2);
     let is_reminder = |messages: &&Vec<String>| {
         messages
             .last()
             .is_some_and(|text| text.contains("The Runtime Host has restarted"))
     };
-    assert_eq!(recovered_requests.iter().filter(is_reminder).count(), 1);
+    assert_eq!(recovered_requests.iter().filter(is_reminder).count(), 0);
+    assert_eq!(recovered_requests.len(), 1);
     let restored = recovered_requests
         .iter()
         .find(|messages| {

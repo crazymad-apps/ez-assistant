@@ -1541,6 +1541,12 @@ pub enum RuntimeCommand {
     /// 助理右侧栏：查找聊天内容。
     SearchAssistantChat(crate::SearchAssistantChatRequest),
     ListAssistants {},
+    /// 助理接待过的联系人（只读）。
+    ListAssistantContacts(crate::ListAssistantContactsRequest),
+    /// 助理当前等待主人确认的联系人委托与交付（只读，内存状态）。
+    ListAssistantConfirmations(crate::ListAssistantConfirmationsRequest),
+    /// 主人处理一项待确认的委托或交付；每项只能答复一次。
+    ResolveAssistantConfirmation(crate::ResolveAssistantConfirmationRequest),
     CreateAssistant(crate::CreateAssistantRequest),
     PrepareDeleteAssistant(crate::PrepareDeleteAssistantRequest),
     DeleteAssistant(crate::DeleteAssistantRequest),
@@ -1765,6 +1771,9 @@ pub enum RuntimeCommandResult {
     ListAssistantChatFiles(crate::ListAssistantChatFilesResult),
     SearchAssistantChat(crate::SearchAssistantChatResult),
     ListAssistants(crate::ListAssistantsResult),
+    ListAssistantContacts(crate::ListAssistantContactsResult),
+    ListAssistantConfirmations(crate::ListAssistantConfirmationsResult),
+    ResolveAssistantConfirmation(crate::ResolveAssistantConfirmationResult),
     CreateAssistant(crate::AssistantSnapshot),
     PrepareDeleteAssistant(crate::PrepareDeleteAssistantResult),
     DeleteAssistant(crate::DeleteAssistantResult),

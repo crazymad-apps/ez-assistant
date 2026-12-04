@@ -497,7 +497,7 @@ fn specialist_redirects_running_work_and_inherits_the_new_model() {
             "idempotency_key":"specialist-owner",
             "name":"采购",
             "specialist_agents":[{"name":"核价","source":{"type":"personal"}},{"name":"待配备","source":{"type":"personal"}}],
-            "capabilities":{"deny_shell":true,"deny_file_access":false,"mcp_allowlist":[{"name":"permitted"}]}
+            "capabilities":{"deny_shell":true,"deny_file_access":false,"mcp_allowlist":["permitted"]}
         }),
     )["assistant_id"].clone();
     let main = controller(&db, &assistant);
@@ -521,7 +521,7 @@ fn specialist_redirects_running_work_and_inherits_the_new_model() {
         json!({
             "assistant_id":assistant, "model_selection":model,
             "capabilities":{"deny_shell":true,"deny_file_access":true,
-                            "mcp_allowlist":[{"name":"permitted","plugin":"another-source"}]}
+                            "mcp_allowlist":[],"plugin_allowlist":["another-source"]}
         }),
     );
     let redirect = send(

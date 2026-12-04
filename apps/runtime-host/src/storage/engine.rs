@@ -355,13 +355,19 @@ impl StorageEngine {
     ) -> StorageResult<StoredSession> {
         super::filesystem::validate_session_component(&session.session_id)?;
         if let Some(owner) = &session.work_owner {
-            if session.role != assistant_runtime::SessionRole::Standard
+            // 接待会话是带联系人的主控；其余归属助理的会话都是工作会话。
+            let reception = session.role == assistant_runtime::SessionRole::Controller;
+            if (reception && session.contact_id.is_none())
+                || (!reception && session.role != assistant_runtime::SessionRole::Standard)
                 || session.assistant.is_some()
             {
                 return Err(super::conflict("invalid work session owner"));
             }
             if let Some(existing) = self.load_sessions_scoped(Some(&session.session_id))?.pop() {
-                if existing.assistant_id.as_ref() == Some(owner) && existing.role == session.role {
+                if existing.assistant_id.as_ref() == Some(owner)
+                    && existing.role == session.role
+                    && existing.contact_id == session.contact_id
+                {
                     return Ok(existing);
                 }
                 return Err(super::conflict("work session id already in use"));
@@ -390,9 +396,13 @@ impl StorageEngine {
                 .map_err(|source| {
                     database_write_error("session transaction could not be started", source)
                 })?;
-            if let Some(owner) = &session.work_owner {
-                let allowed: bool = transaction.query_row("SELECT EXISTS(SELECT 1 FROM assistants WHERE assistant_id=?1 AND deleting_at_ms IS NULL) AND (SELECT count(*) FROM sessions WHERE assistant_id=?1 AND role='standard' AND lifecycle='active' AND session_id LIKE 'work\\_%' ESCAPE '\\') < ?2",
-                    params![owner.as_str(), assistant_runtime::MAX_ASSISTANT_WORK_SESSIONS as i64], |row| row.get(0))
+            if let Some(owner) = session
+                .work_owner
+                .as_ref()
+                .filter(|_| session.role == assistant_runtime::SessionRole::Standard)
+            {
+                let allowed: bool = transaction.query_row("SELECT EXISTS(SELECT 1 FROM assistants WHERE assistant_id=?1 AND deleting_at_ms IS NULL) AND (SELECT count(*) FROM sessions WHERE assistant_id=?1 AND contact_id IS ?3 AND role='standard' AND lifecycle='active' AND session_id LIKE 'work\\_%' ESCAPE '\\') < ?2",
+                    params![owner.as_str(), assistant_runtime::MAX_ASSISTANT_WORK_SESSIONS as i64, session.contact_id.as_ref().map(|id| id.as_str())], |row| row.get(0))
                     .map_err(|e| internal_error("work session limit could not be checked", e))?;
                 if !allowed {
                     return Err(super::conflict(
@@ -410,8 +420,8 @@ impl StorageEngine {
                         session_id, title, model_id, reasoning_effort, system_prompt_json, skill_catalog_json, current_variant,
                         approval_mode, role, lifecycle, body_generation, message_count, created_at_ms,
                         updated_at_ms, archived_at_ms, is_pinned, title_origin,
-                        materialization_key, automatic_title_pending, model_provider_instance_id, agent_shell_kind, agent_shell_environment_json, model_source, assistant_id, custom_agent_json
-                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'active', 1, 0, ?10, ?10, NULL, 0, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+                        materialization_key, automatic_title_pending, model_provider_instance_id, agent_shell_kind, agent_shell_environment_json, model_source, assistant_id, custom_agent_json, contact_id
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'active', 1, 0, ?10, ?10, NULL, 0, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
                     params![
                         session.session_id.as_str(),
                         session.title,
@@ -438,6 +448,7 @@ super::agent_shell::encode_environment(session.agent_shell_environment.as_ref())
                         super::model_management::selection_source(session.model_selection.as_ref()),
                         session.assistant.as_ref().map(|a|a.snapshot.assistant_id.as_str()).or_else(|| session.work_owner.as_ref().map(|id| id.as_str())),
                         session.custom_agent.as_ref().map(serde_json::to_string).transpose().map_err(|e| internal_error("custom agent could not be encoded", e))?,
+                        session.contact_id.as_ref().map(|id| id.as_str()),
                     ],
                 )
                 .map_err(|source| {
@@ -475,6 +486,7 @@ super::agent_shell::encode_environment(session.agent_shell_environment.as_ref())
                 .assistant
                 .map(|a| a.snapshot.assistant_id)
                 .or(session.work_owner),
+            contact_id: session.contact_id,
             context_management_mode: None,
             server_history_key: None,
             custom_agent: session.custom_agent,
@@ -722,7 +734,7 @@ super::agent_shell::encode_environment(session.agent_shell_environment.as_ref())
                         sessions.updated_at_ms,
                         archived_at_ms, is_pinned, title_origin,
                         sessions.pc_output_device_id, devices.display_name,
-                        sessions.materialization_key, sessions.automatic_title_pending, sessions.agent_shell_kind, sessions.agent_shell_environment_json, sessions.custom_agent_json, sessions.server_history_key, sessions.context_management_mode, sessions.assistant_id
+                        sessions.materialization_key, sessions.automatic_title_pending, sessions.agent_shell_kind, sessions.agent_shell_environment_json, sessions.custom_agent_json, sessions.server_history_key, sessions.context_management_mode, sessions.assistant_id, sessions.contact_id
                  FROM sessions
                  LEFT JOIN devices ON devices.device_id = sessions.pc_output_device_id
                  WHERE {predicate} ORDER BY created_at_ms, session_id"))
@@ -761,6 +773,7 @@ super::agent_shell::encode_environment(session.agent_shell_environment.as_ref())
                         row.get::<_, Option<String>>(26)?,
                         row.get::<_, Option<String>>(27)?,
                         row.get::<_, Option<String>>(28)?,
+                        row.get::<_, Option<String>>(29)?,
                     ))
                 },
             )
@@ -798,6 +811,7 @@ super::agent_shell::encode_environment(session.agent_shell_environment.as_ref())
                 server_history_key,
                 context_management_mode,
                 assistant_id,
+                contact_id,
             ) = row.map_err(|source| {
                 internal_error("runtime session row could not be read", source)
             })?;
@@ -824,6 +838,10 @@ super::agent_shell::encode_environment(session.agent_shell_environment.as_ref())
                     .map(assistant_protocol::AssistantId::new)
                     .transpose()
                     .map_err(|_| invalid_data("invalid assistant identity"))?,
+                contact_id: contact_id
+                    .map(assistant_protocol::AssistantContactId::new)
+                    .transpose()
+                    .map_err(|_| invalid_data("invalid contact identity"))?,
                 context_management_mode: context_management_mode
                     .as_deref()
                     .map(super::mode::parse_context_management_mode)

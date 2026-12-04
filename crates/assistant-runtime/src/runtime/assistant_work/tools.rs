@@ -349,19 +349,22 @@ pub(in crate::runtime) fn work_tool_set(
     resources: Option<Arc<dyn crate::ArtifactFiles>>,
     restricted: bool,
     restricted_requests: bool,
+    include_peers: bool,
 ) -> Result<ToolSetSnapshot, agent_tools::RegisterToolError> {
     let mut registry = ToolRegistry::new();
     registry.register(Create(controller.clone()))?;
     registry.register(List(controller.clone()))?;
     registry.register(Archive(controller.clone()))?;
     registry.register(Answer(controller.clone()))?;
-    peers::register(
-        &mut registry,
-        &controller,
-        resources.clone(),
-        restricted,
-        restricted_requests,
-    )?;
+    if include_peers {
+        peers::register(
+            &mut registry,
+            &controller,
+            resources.clone(),
+            restricted,
+            restricted_requests,
+        )?;
+    }
     registry.register(SendTask {
         controller,
         resources,

@@ -394,6 +394,7 @@ impl AssistantRuntime {
                 session: NewStoredSession {
                     assistant: None,
                     work_owner: None,
+                    contact_id: None,
                     custom_agent: source.custom_agent().cloned(),
                     agent_shell_kind,
                     agent_shell_environment,
@@ -828,6 +829,7 @@ impl AssistantRuntime {
         self.store
             .set_session_archive(ArchiveChange {
                 work_owner: None,
+                contact_id: None,
                 session_id: request.session_id.clone(),
                 archived: true,
                 changed_at_ms,
@@ -872,6 +874,7 @@ impl AssistantRuntime {
         self.store
             .set_session_archive(ArchiveChange {
                 work_owner: None,
+                contact_id: None,
                 session_id: request.session_id.clone(),
                 archived: false,
                 changed_at_ms,

@@ -1252,6 +1252,7 @@ async fn assistant_inbox_retries_and_failed_runs_keep_one_durable_message() {
     assert_eq!(original.message_id, retry.unwrap().message_id);
     let page = GetAssistantChatRequest {
         assistant_id: assistant.clone(),
+        contact_id: None,
         before_sequence: None,
         limit: None,
     };

@@ -6,7 +6,8 @@ use super::{
 };
 use crate::http::{HttpState, ReadyServices};
 use assistant_protocol::{
-    AssistantChatFile, AssistantFileId, AssistantId, RuntimeErrorCode, RuntimeErrorInfo,
+    AssistantChatFile, AssistantConfirmationId, AssistantFileId, AssistantId, RuntimeErrorCode,
+    RuntimeErrorInfo,
 };
 use axum::{
     Extension,
@@ -64,15 +65,91 @@ pub(in crate::http) async fn preview_assistant_chat_file(
         Ok(result) => result,
         Err(e) => return resource_error(e),
     };
-    if (info.original_name.to_ascii_lowercase().ends_with(".docx")
-        && !info
-            .media_type
-            .as_deref()
-            .is_some_and(|mime| mime.starts_with("image/")))
-        || info.media_type.as_deref()
+    preview_verified_file(
+        file,
+        &info.original_name,
+        info.size_bytes,
+        info.media_type.as_deref(),
+        permit,
+        headers,
+    )
+    .await
+}
+
+async fn open_confirmation(
+    state: &HttpState,
+    services: &ReadyServices,
+    (assistant, confirmation, file_index): (String, String, usize),
+) -> Result<
+    (
+        assistant_runtime::OpenedConfirmationAttachment,
+        OwnedSemaphorePermit,
+    ),
+    RuntimeErrorInfo,
+> {
+    let assistant_id =
+        AssistantId::new(assistant).map_err(|_| invalid_request("invalid assistant identity"))?;
+    let confirmation_id = AssistantConfirmationId::new(confirmation)
+        .map_err(|_| invalid_request("invalid confirmation identity"))?;
+    let permit = host::permit(state)?;
+    let opened = services
+        .runtime
+        .open_confirmation_attachment(&assistant_id, &confirmation_id, file_index)
+        .await
+        .map_err(|e| e.to_protocol_info())?;
+    Ok((opened, permit))
+}
+
+/// 待确认附件下载：每次读取经 Runtime 重算 SHA-256 校验，提交后被改写则拒绝返回。
+pub(in crate::http) async fn download_assistant_confirmation_file(
+    State(state): State<HttpState>,
+    Extension(services): Extension<Arc<ReadyServices>>,
+    RoutePath(ids): RoutePath<(String, String, usize)>,
+) -> Response {
+    match open_confirmation(&state, &services, ids).await {
+        Ok((opened, permit)) => {
+            host::download(opened.file, Path::new(&opened.original_name), permit)
+        }
+        Err(e) => resource_error(e),
+    }
+}
+
+/// 待确认附件预览：与 IM 附件共用预览与 `.docx` 文本抽取路径，每次读取前先完成哈希校验。
+pub(in crate::http) async fn preview_assistant_confirmation_file(
+    State(state): State<HttpState>,
+    Extension(services): Extension<Arc<ReadyServices>>,
+    RoutePath(ids): RoutePath<(String, String, usize)>,
+    headers: HeaderMap,
+) -> Response {
+    let (opened, permit) = match open_confirmation(&state, &services, ids).await {
+        Ok(result) => result,
+        Err(e) => return resource_error(e),
+    };
+    preview_verified_file(
+        opened.file,
+        &opened.original_name,
+        opened.size_bytes,
+        opened.media_type.as_deref(),
+        permit,
+        headers,
+    )
+    .await
+}
+
+async fn preview_verified_file(
+    file: File,
+    original_name: &str,
+    size_bytes: u64,
+    media_type: Option<&str>,
+    permit: OwnedSemaphorePermit,
+    headers: HeaderMap,
+) -> Response {
+    if (original_name.to_ascii_lowercase().ends_with(".docx")
+        && !media_type.is_some_and(|mime| mime.starts_with("image/")))
+        || media_type
             == Some("application/vnd.openxmlformats-officedocument.wordprocessingml.document")
     {
-        if info.size_bytes > MAX_IMAGE_PREVIEW_BYTES {
+        if size_bytes > MAX_IMAGE_PREVIEW_BYTES {
             return resource_error(too_large());
         }
         return match host::read(move || {
@@ -92,11 +169,9 @@ pub(in crate::http) async fn preview_assistant_chat_file(
             Err(e) => resource_error(e),
         };
     }
-    match info
-        .media_type
-        .as_deref()
+    match media_type
         .and_then(previewable_media_type)
-        .or_else(|| preview_media_type(&info.original_name))
+        .or_else(|| preview_media_type(original_name))
     {
         Some(mime) => preview_open_file(file, mime, headers, Some(permit)).await,
         None => resource_error(not_previewable()),

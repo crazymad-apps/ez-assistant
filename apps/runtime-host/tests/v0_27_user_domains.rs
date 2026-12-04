@@ -1,4 +1,6 @@
 //! 正式 Host 进程的企业装配与 HTTP/SSE 路由；所有目录、Center 与 SQLite 均为本次新建夹具。
+#[path = "support/dingtalk.rs"]
+mod dingtalk;
 #[path = "v0_34_assistant_chat/enterprise.rs"]
 mod enterprise_peers;
 mod support;
@@ -168,10 +170,17 @@ async fn real_process_has_no_personal_fallback_and_routes_events_to_its_user() {
         .port();
     std::fs::write(home.path().join("host.toml"), format!("version='0.27.0'\nmode='enterprise'\n[enterprise]\ncenter_url='{center_url}'\n[host_access]\nport={port}\n")).unwrap();
     let log = std::fs::File::create(home.path().join("host.log")).unwrap();
+    // 外部渠道按用户域隔离（v0.35.0 F01 A13）：Host 的钉钉入口指向本地假服务。
+    let dingtalk = tokio::task::spawn_blocking(|| {
+        dingtalk::FakeDingTalk::start("ding-enterprise-app", "enterprise-secret", &[])
+    })
+    .await
+    .unwrap();
     let mut host = Host(
         Command::new(env!("CARGO_BIN_EXE_ez-assistant-runtime"))
             .args(["serve", "--runtime-home"])
             .arg(home.path())
+            .env("EZ_ASSISTANT_DINGTALK_BASE_URL", dingtalk.base_url())
             .stdout(Stdio::null())
             .stderr(log)
             .spawn()
@@ -254,6 +263,83 @@ async fn real_process_has_no_personal_fallback_and_routes_events_to_its_user() {
     let denied = request(&client, &url, "/commands", &bob).json(&json!({"request_id":"cross","command":{"scope":"runtime","payload":{"type":"get_session_view","payload":{"session_id":a_id}}}})).send().await.unwrap();
     assert_eq!(denied.status(), 404);
     enterprise_peers::check(&url, &alice, &bob).await;
+    let channel = |token: &str, command: &str, payload: Value| {
+        request(&client, &url, "/commands", token).json(&json!({"request_id": format!("channel-{command}"),
+            "command": {"scope": "assistant_channel", "payload": {"type": command, "payload": payload}}}))
+    };
+    let create = |token: &str, name: &str| {
+        request(&client, &url, "/commands", token).json(
+            &json!({"request_id": format!("create-{name}"),
+            "command": {"scope": "runtime", "payload": {"type": "create_assistant",
+                "payload": {"name": name, "idempotency_key": format!("channel-{name}")}}}}),
+        )
+    };
+    let alice_assistant = create(&alice, "alice-channel")
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap()["result"]["payload"]["payload"]["assistant_id"]
+        .clone();
+    let bob_assistant = create(&bob, "bob-channel")
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap()["result"]["payload"]["payload"]["assistant_id"]
+        .clone();
+    let credentials = json!({"platform": "dingtalk", "client_id": "ding-enterprise-app", "client_secret": "enterprise-secret"});
+    let connected = channel(
+        &alice,
+        "connect",
+        json!({"assistant_id": alice_assistant, "credentials": credentials}),
+    )
+    .send()
+    .await
+    .unwrap();
+    assert!(
+        connected.status().is_success(),
+        "{}",
+        connected.text().await.unwrap()
+    );
+    let reused = channel(
+        &bob,
+        "connect",
+        json!({"assistant_id": bob_assistant, "credentials": credentials}),
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(
+        reused.status(),
+        409,
+        "the same DingTalk app cannot serve another user"
+    );
+    let bob_view = channel(&bob, "list", json!({"assistant_id": bob_assistant}))
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(
+        bob_view["result"]["payload"]["payload"]["channels"],
+        json!([])
+    );
+    let foreign = channel(&bob, "list", json!({"assistant_id": alice_assistant}))
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(
+        foreign["result"]["payload"]["payload"]["channels"],
+        json!([]),
+        "other users' channels stay invisible"
+    );
     assert_eq!(
         request(&client, &url, "/auth/logout", &alice)
             .send()
@@ -300,7 +386,8 @@ async fn real_process_has_no_personal_fallback_and_routes_events_to_its_user() {
         let count: i64 = connection
             .query_row("SELECT COUNT(*) FROM sessions", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(count, 3); // 普通会话与本成员的两位助理主控；v0.34.0 起不再创建旧主控。
+        // 普通会话、本成员的两位助理主控与外部渠道检查用的助理主控；v0.34.0 起不再创建旧主控。
+        assert_eq!(count, 4);
         let messages: i64 = connection
             .query_row("SELECT COUNT(*) FROM assistant_collab_messages", [], |r| {
                 r.get(0)

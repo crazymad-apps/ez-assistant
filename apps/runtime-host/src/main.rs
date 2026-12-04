@@ -4,6 +4,7 @@ mod access;
 mod attachment_hash;
 mod build_info;
 mod builtin;
+mod channels;
 mod config;
 mod config_source;
 mod desktop_media;

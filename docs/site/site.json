@@ -163,6 +163,10 @@
           "file": "manual/scheduled-tasks.md"
         },
         {
+          "id": "assistant-channels",
+          "file": "manual/assistant-channels.md"
+        },
+        {
           "id": "appearance",
           "file": "manual/appearance.md"
         }

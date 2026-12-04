@@ -234,6 +234,7 @@ pub(super) async fn execute_session_command(
         let capabilities = super::super::assistant_capability::load(
             context.store.as_ref(),
             session.assistant_id.as_ref(),
+            session.contact_id.as_ref(),
         )
         .await?;
         let directory = crate::mcp::refresh_directory(
@@ -241,9 +242,7 @@ pub(super) async fn execute_session_command(
             context.permission_coordinator.as_ref(),
             &session.permission_scopes(),
             command.agent_variant,
-            capabilities
-                .as_ref()
-                .map(|c| c.capabilities.mcp_allowlist.as_slice()),
+            capabilities.as_ref().map(|c| &c.capabilities),
         )?;
         message.parts.extend(directory.parts);
     }
