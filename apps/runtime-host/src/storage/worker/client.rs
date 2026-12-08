@@ -10,8 +10,7 @@ use assistant_protocol::{ChildTaskId, InputId, RunId, SessionId};
 use assistant_runtime::{
     AcceptedInput, AcceptedStoredSessionCommand, ApprovalModeChange, ArchiveChange, ChildTaskStart,
     ChildToolExecutionStart, CompletedChildToolExchange, CompletedToolExchange, ContextReplacement,
-    ContextReplacementResult, ControllerPromptMutation, ControllerPromptSnapshot,
-    ConversationMessageLocationRequest, ConversationNavigationRequest,
+    ContextReplacementResult, ConversationMessageLocationRequest, ConversationNavigationRequest,
     ConversationRawWindowRequest, ConversationRewrite, ConversationSearchPage,
     ConversationSearchRequest, ConversationWindowRequest, DeviceNameChange, DeviceRevocation,
     DeviceRevocationResult, GoalClear, GoalHeldInputResume, GoalHeldInputResumeResult, GoalStop,
@@ -29,8 +28,8 @@ use assistant_runtime::{
     SessionTitleGenerationCommitResult, SkillNameState, SkillNameStateChange, StoreError,
     StoreErrorKind, StoreFuture, StoredAttachment, StoredChildTask, StoredChildTaskSettlement,
     StoredConversationMessageLocation, StoredConversationNavigation, StoredConversationRawWindow,
-    StoredConversationWindow, StoredMessageFeedback, StoredPermissionGrant, StoredPinnedMemory,
-    StoredRun, StoredRunContinuation, StoredRunContinuationResult, StoredRunSettlement,
+    StoredConversationWindow, StoredMessageFeedback, StoredPermissionGrant, StoredRun,
+    StoredRunContinuation, StoredRunContinuationResult, StoredRunSettlement,
     StoredRunSettlementResult, StoredSession, StoredSessionCommand, StoredSessionFork,
     StoredSessionMaterialization, StoredSessionUsage, StoredTerminalRunInputReconciliation,
     StoredWorkPlan, StoredWorkspace, ToolExecutionStart, UserMessageCommit, VariantChange,
@@ -624,6 +623,22 @@ impl RuntimeStore for LocalRuntimeStore {
             .await
         })
     }
+    fn set_group_reception(
+        &self,
+        contact_id: assistant_protocol::AssistantContactId,
+        reception: assistant_protocol::AssistantChannelReception,
+        updated_at_ms: i64,
+    ) -> StoreFuture<'_, Option<assistant_runtime::StoredAssistantContact>> {
+        Box::pin(async move {
+            self.request(|reply| Command::SetGroupReception {
+                contact_id,
+                reception,
+                updated_at_ms,
+                reply,
+            })
+            .await
+        })
+    }
     fn upsert_assistant_contact(
         &self,
         contact: assistant_runtime::NewAssistantContact,
@@ -950,13 +965,6 @@ impl RuntimeStore for LocalRuntimeStore {
         })
     }
 
-    fn invalidate_controller_server_history_bindings(&self, key: String) -> StoreFuture<'_, ()> {
-        Box::pin(async move {
-            self.request(|reply| Command::InvalidateControllerServerHistoryBindings { key, reply })
-                .await
-        })
-    }
-
     fn get_model_fixed_config(
         &self,
         selection: assistant_protocol::ModelSelection,
@@ -1195,23 +1203,6 @@ impl RuntimeStore for LocalRuntimeStore {
         })
     }
 
-    fn get_controller_prompt(&self) -> StoreFuture<'_, ControllerPromptSnapshot> {
-        Box::pin(async move {
-            self.request(|reply| Command::GetControllerPrompt { reply })
-                .await
-        })
-    }
-
-    fn set_controller_prompt(
-        &self,
-        mutation: ControllerPromptMutation,
-    ) -> StoreFuture<'_, ControllerPromptSnapshot> {
-        Box::pin(async move {
-            self.request(|reply| Command::SetControllerPrompt { mutation, reply })
-                .await
-        })
-    }
-
     fn list_permission_grants(
         &self,
         include_exhausted: bool,
@@ -1259,20 +1250,163 @@ impl RuntimeStore for LocalRuntimeStore {
         })
     }
 
-    fn list_pinned_memories(&self) -> StoreFuture<'_, Vec<StoredPinnedMemory>> {
+    fn assistant_groups(
+        &self,
+        lookup: assistant_runtime::GroupLookup,
+    ) -> StoreFuture<'_, Vec<assistant_runtime::StoredGroup>> {
         Box::pin(async move {
-            self.request(|reply| Command::ListPinnedMemories { reply })
+            self.request(|reply| Command::AssistantGroups { lookup, reply })
+                .await
+        })
+    }
+
+    fn save_assistant_group(
+        &self,
+        change: assistant_runtime::GroupChange,
+    ) -> StoreFuture<'_, Option<assistant_runtime::StoredGroup>> {
+        Box::pin(async move {
+            self.request(|reply| Command::SaveAssistantGroup { change, reply })
+                .await
+        })
+    }
+
+    fn group_messages(
+        &self,
+        read: assistant_runtime::GroupRead,
+    ) -> StoreFuture<'_, Vec<assistant_protocol::AssistantGroupMessage>> {
+        Box::pin(async move {
+            self.request(|reply| Command::GroupMessages { read, reply })
+                .await
+        })
+    }
+
+    fn append_group_message(
+        &self,
+        message: assistant_runtime::NewGroupMessage,
+    ) -> StoreFuture<'_, assistant_protocol::AssistantGroupMessage> {
+        Box::pin(async move {
+            self.request(|reply| Command::AppendGroupMessage { message, reply })
+                .await
+        })
+    }
+
+    fn save_group_file(
+        &self,
+        file: assistant_runtime::NewGroupFile,
+    ) -> StoreFuture<'_, assistant_protocol::AssistantChatFile> {
+        Box::pin(async move {
+            self.request(|reply| Command::SaveGroupFile { file, reply })
+                .await
+        })
+    }
+
+    fn get_group_file(
+        &self,
+        group_id: assistant_protocol::AssistantGroupId,
+        file_id: assistant_protocol::AssistantFileId,
+    ) -> StoreFuture<'_, Option<assistant_runtime::StoredChatFile>> {
+        Box::pin(async move {
+            self.request(|reply| Command::GetGroupFile {
+                group_id,
+                file_id,
+                reply,
+            })
+            .await
+        })
+    }
+
+    fn link_group_file(
+        &self,
+        link: assistant_runtime::GroupFileLink,
+    ) -> StoreFuture<'_, assistant_runtime::StoredAttachment> {
+        Box::pin(async move {
+            self.request(|reply| Command::LinkGroupFile { link, reply })
+                .await
+        })
+    }
+
+    fn pending_group_handoffs(
+        &self,
+        assistant_id: assistant_protocol::AssistantId,
+    ) -> StoreFuture<'_, Vec<assistant_runtime::PendingGroupHandoff>> {
+        Box::pin(async move {
+            self.request(|reply| Command::PendingGroupHandoffs {
+                assistant_id,
+                reply,
+            })
+            .await
+        })
+    }
+
+    fn record_group_handoff(
+        &self,
+        handoff: assistant_runtime::GroupHandoff,
+    ) -> StoreFuture<'_, ()> {
+        Box::pin(async move {
+            self.request(|reply| Command::RecordGroupHandoff { handoff, reply })
+                .await
+        })
+    }
+
+    fn assistant_matters(
+        &self,
+        query: assistant_runtime::MatterQuery,
+    ) -> StoreFuture<'_, Vec<assistant_runtime::StoredMatter>> {
+        Box::pin(async move {
+            self.request(|reply| Command::AssistantMatters { query, reply })
+                .await
+        })
+    }
+
+    fn save_matter(
+        &self,
+        change: assistant_runtime::MatterChange,
+    ) -> StoreFuture<'_, assistant_runtime::StoredMatter> {
+        Box::pin(async move {
+            self.request(|reply| Command::SaveMatter { change, reply })
+                .await
+        })
+    }
+
+    fn matter_digest_states(&self) -> StoreFuture<'_, Vec<assistant_runtime::MatterDigestState>> {
+        Box::pin(async move {
+            self.request(|reply| Command::MatterDigestStates { reply })
+                .await
+        })
+    }
+
+    fn commit_matter_digest(
+        &self,
+        commit: assistant_runtime::MatterDigestCommit,
+    ) -> StoreFuture<'_, Option<assistant_runtime::AcceptedInput>> {
+        Box::pin(async move {
+            self.request(|reply| Command::CommitMatterDigest { commit, reply })
+                .await
+        })
+    }
+
+    fn load_pinned_collection(
+        &self,
+        scope: assistant_runtime::PinnedMemoryScope,
+    ) -> StoreFuture<'_, assistant_runtime::PinnedMemoryCollection> {
+        Box::pin(async move {
+            self.request(|reply| Command::LoadPinnedCollection { scope, reply })
                 .await
         })
     }
 
     fn mutate_pinned_memory(
         &self,
+        scope: assistant_runtime::PinnedMemoryScope,
         mutation: PinnedMemoryMutation,
     ) -> StoreFuture<'_, PinnedMemoryMutationResult> {
         Box::pin(async move {
-            self.request(|reply| Command::MutatePinnedMemory { mutation, reply })
-                .await
+            self.request(|reply| Command::MutatePinnedMemory {
+                scope,
+                mutation,
+                reply,
+            })
+            .await
         })
     }
 

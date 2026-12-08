@@ -72,6 +72,7 @@ impl StorageEngine {
             WHERE b.blob_hash NOT IN (
                 SELECT blob_hash FROM attachments WHERE blob_hash IS NOT NULL
                 UNION ALL SELECT blob_hash FROM assistant_chat_files
+                UNION ALL SELECT blob_hash FROM assistant_group_files
                 UNION ALL SELECT avatar_blob_hash FROM assistants WHERE avatar_blob_hash IS NOT NULL
             )",
             )

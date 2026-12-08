@@ -35,6 +35,7 @@ mod v0_34_0;
 #[cfg(test)]
 mod v0_34_0_blob_tests;
 mod v0_35_0;
+mod v0_36_0;
 
 #[cfg(test)]
 use std::fs;
@@ -53,7 +54,7 @@ use thiserror::Error;
 use super::{BUSY_TIMEOUT, DATA_DIRECTORY, DATABASE_FILE};
 
 const BASELINE: &str = "0.25.1";
-const DATABASE_SCHEMA_VERSION: &str = "0.35.0";
+const DATABASE_SCHEMA_VERSION: &str = "0.36.0";
 const LEDGER: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (
     version TEXT PRIMARY KEY NOT NULL,
     applied_at_ms INTEGER NOT NULL CHECK(typeof(applied_at_ms) = 'integer' AND applied_at_ms >= 0)
@@ -175,6 +176,13 @@ fn product_manifest() -> Vec<Migration> {
     entries.push(v0_34_0::assistant_schedules_entry());
     entries.push(v0_35_0::entry());
     entries.push(v0_35_0::channel_platforms_entry());
+    entries.push(v0_36_0::entry());
+    entries.push(v0_36_0::assistant_settings_entry());
+    entries.push(v0_36_0::assistant_memory_entry());
+    entries.push(v0_36_0::assistant_matters_entry());
+    entries.push(v0_36_0::assistant_groups_entry());
+    entries.push(v0_36_0::assistant_group_files_entry());
+    entries.push(v0_36_0::assistant_groups_v2_entry());
     entries
 }
 

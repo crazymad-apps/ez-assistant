@@ -46,6 +46,11 @@ async fn model(
                 json!({"parts":[{"type":"text","text":"文件读取受限，已跳过。"}]}),
             )),
             Some("deny") => Some((
+                "pin",
+                "pin_memory",
+                json!({"category":"fact","content":"assistant-private-fixture"}),
+            )),
+            Some("pin") => Some((
                 "child",
                 "delegate_task",
                 json!({"title":"Check files","task":"Inspect the bounded tools and report","context":null,"expected_output":"done"}),
@@ -134,7 +139,8 @@ fn capability_changes_freeze_parent_and_child_without_approval_events() {
     );
     let rules = json!({"schema_version":1,"rules":[
         {"id":"ask-memory","effect":"ask","variants":["plan","build"],"matcher":{"type":"general","tool_name":"list_pinned_memories"}},
-        {"id":"deny-memory","effect":"deny","variants":["plan","build"],"matcher":{"type":"general","tool_name":"unpin_memory"}}
+        {"id":"deny-memory","effect":"deny","variants":["plan","build"],"matcher":{"type":"general","tool_name":"unpin_memory"}},
+        {"id":"ask-pin","effect":"ask","variants":["plan","build"],"matcher":{"type":"general","tool_name":"pin_memory"}}
     ]});
     std::fs::write(
         home.path()
@@ -262,6 +268,7 @@ fn capability_changes_freeze_parent_and_child_without_approval_events() {
         ("outside", "only read this session"),
         ("parent-ask", "cannot ask for approval"),
         ("deny", "denied by a permission rule"),
+        ("pin", "assistant-private-fixture"),
         ("child-ask", "cannot ask for approval"),
         ("mixed", "only read this session"),
     ] {
@@ -275,6 +282,20 @@ fn capability_changes_freeze_parent_and_child_without_approval_events() {
             .values()
             .all(|s| !s.contains("private-fixture-content"))
     );
+    // 助理执行无法弹确认，但写自己的私有记忆视为已授权，且不落入全局记忆。
+    let mut memories = |scope: Value| {
+        c.runtime("list_pinned_memories", scope)["collection"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["content"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        memories(json!({"assistant_id":a})),
+        ["assistant-private-fixture"]
+    );
+    assert!(memories(json!({})).is_empty());
     assert_eq!(
         c.runtime("list_pending_approvals", json!({"session_id":session}))["approvals"],
         json!([])

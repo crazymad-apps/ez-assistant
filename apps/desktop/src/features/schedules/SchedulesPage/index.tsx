@@ -430,7 +430,7 @@ function DeleteDialog(props: Readonly<{
     backdrop_class_name={styles.backdrop} dialog_class_name={styles.dialog}
     initial_focus_ref={cancel} dismissible={!props.busy} on_close={props.on_cancel}>
     <h2 id={title_id}>{props.name ? `删除「${props.name}」？` : "删除计划？"}</h2>
-    <p id={description_id}>正在运行的任务会停止。计划、执行记录及未投递的归档文件将被删除，已汇报到主控会话的结果和文件仍可查看。</p>
+    <p id={description_id}>正在运行的任务会停止。计划、执行记录及未投递的归档文件将被删除，已汇报的结果和文件仍可查看。</p>
     {props.message && <p role="alert" className={styles.error}>{props.message}</p>}
     <footer className={styles.actions}>
       <Button ref={cancel} disabled={props.busy} onClick={props.on_cancel}>取消</Button>

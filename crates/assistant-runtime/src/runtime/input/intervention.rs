@@ -164,16 +164,13 @@ impl AssistantRuntime {
 
     async fn validate_intervention_model(&self, session: &SessionController) -> RuntimeResult<()> {
         self.model_factory.ensure_available()?;
-        let selection = match super::super::assistant_capability::load(
-            self.store.as_ref(),
-            session.assistant_id.as_ref(),
-            session.contact_id.as_ref(),
-        )
-        .await?
-        {
-            Some(settings) => settings.model,
-            None => session.model_selection()?,
-        };
+        let selection =
+            match super::super::assistant_capability::for_session(self.store.as_ref(), session)
+                .await?
+            {
+                Some(settings) => settings.model,
+                None => session.model_selection()?,
+            };
         // 介入就是提交一条普通输入，按正式执行的规则校验模型：先复用会话已接纳的参数，
         // 否则与 Run 编译相同，使用固定配置或本地目录快照加内置模板（不联网）。
         // 只认固定配置会让仅有模板的模型（例如助理新建后尚未执行过的主控）收不到任何来信。

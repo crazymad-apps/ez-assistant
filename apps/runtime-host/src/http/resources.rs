@@ -6,7 +6,8 @@ pub(super) use artifacts::stat_session_resource_file;
 mod assistant_files;
 pub(super) use assistant_files::{
     download_assistant_chat_file, download_assistant_confirmation_file,
-    preview_assistant_chat_file, preview_assistant_confirmation_file,
+    download_assistant_group_file, preview_assistant_chat_file,
+    preview_assistant_confirmation_file, preview_assistant_group_file,
 };
 mod host;
 pub(super) use host::{

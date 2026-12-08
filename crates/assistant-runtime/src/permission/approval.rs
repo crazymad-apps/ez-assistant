@@ -668,6 +668,9 @@ fn approval_input_is_incomplete(input: &ToolInputProjection) -> bool {
         )
 }
 
+/// 助理私有记忆的写入工具；工作会话与联系人会话在装配时已移除它们。
+const PRIVATE_MEMORY_WRITES: [&str; 3] = ["pin_memory", "update_pinned_memory", "unpin_memory"];
+
 pub(crate) struct RuntimeApprovalResolver {
     pub(crate) assistant: bool,
     pub(crate) scheduled: Option<Arc<crate::runtime::schedule::ScheduledSession>>,
@@ -723,6 +726,11 @@ impl PermissionApprovalResolver for RuntimeApprovalResolver {
                 );
             }
             if self.assistant {
+                // 只有助理与主人的聊天带记忆写入工具，且只写该助理自己的私有记忆；
+                // 助理执行无法弹确认，这里视为已授权。显式 Deny 规则在此之前已生效。
+                if PRIVATE_MEMORY_WRITES.contains(&invocation.tool_name().as_str()) {
+                    return super::authorizer::ApprovalResolution::preauthorized();
+                }
                 return super::authorizer::ApprovalResolution::denied(
                     "assistant execution cannot ask for approval",
                 );

@@ -2688,6 +2688,89 @@ fn mcp_command_is_durable_without_run_and_commit_is_idempotent() {
 }
 
 #[test]
+fn assistant_memory_scope_has_its_own_revision_and_rejects_other_scopes() {
+    use assistant_runtime::PinnedMemoryScope;
+    let root = TempDir::new().expect("runtime home");
+    let mut engine = open_engine(&root);
+    engine
+        .connection
+        .execute_batch(
+            "INSERT INTO assistants(assistant_id,name,specialist_agents_json,capabilities_json,created_at_ms,updated_at_ms)
+                VALUES('a','甲','[]','{}',1,1);",
+        )
+        .expect("assistant");
+    let assistant = PinnedMemoryScope::Assistant(
+        assistant_protocol::AssistantId::new("a").expect("assistant id"),
+    );
+    let entry = |id: &str| PinnedMemoryEntry {
+        id: PinnedMemoryId::new(id).expect("memory id"),
+        category: PinnedMemoryCategory::new("fact").expect("category"),
+        content: id.to_owned(),
+        attributes: BTreeMap::new(),
+    };
+    let create = |id: &str| PinnedMemoryMutation::Create {
+        entry: entry(id),
+        created_by: PinnedMemoryCreatedBy::User,
+        expected_collection_revision: 0,
+        changed_at_ms: 1,
+    };
+    engine
+        .mutate_pinned_memory(&PinnedMemoryScope::Global, create("global"))
+        .expect("global memory");
+    let private = engine
+        .mutate_pinned_memory(&assistant, create("private"))
+        .expect("private memory starts from its own revision");
+    assert_eq!(private.collection_revision, 1);
+
+    let global = engine
+        .load_pinned_collection(&PinnedMemoryScope::Global)
+        .expect("global collection");
+    assert_eq!(global.revision, 1);
+    assert_eq!(global.memories[0].entry.content, "global");
+    let mine = engine.load_pinned_collection(&assistant).expect("private");
+    assert_eq!(mine.memories.len(), 1);
+    assert_eq!(mine.memories[0].entry.content, "private");
+    assert!(
+        engine
+            .load_memory_context()
+            .expect("context")
+            .pinned_memories
+            .len()
+            == 1
+    );
+
+    for (scope, id) in [
+        (&PinnedMemoryScope::Global, "private"),
+        (&assistant, "global"),
+    ] {
+        assert_eq!(
+            engine
+                .mutate_pinned_memory(
+                    scope,
+                    PinnedMemoryMutation::Delete {
+                        id: PinnedMemoryId::new(id).expect("memory id"),
+                        expected_revision: 1,
+                        changed_at_ms: 2,
+                    },
+                )
+                .expect_err("other scope")
+                .kind(),
+            StoreErrorKind::Conflict
+        );
+    }
+    let missing = PinnedMemoryScope::Assistant(
+        assistant_protocol::AssistantId::new("missing").expect("assistant id"),
+    );
+    assert_eq!(
+        engine
+            .load_pinned_collection(&missing)
+            .expect_err("missing assistant")
+            .kind(),
+        StoreErrorKind::InvalidInput
+    );
+}
+
+#[test]
 fn persona_and_pinned_memory_use_cas_and_survive_reopen() {
     let root = TempDir::new().expect("runtime home");
     let mut engine = open_engine(&root);
@@ -2734,28 +2817,34 @@ fn persona_and_pinned_memory_use_cas_and_survive_reopen() {
         attributes,
     };
     let created = engine
-        .mutate_pinned_memory(PinnedMemoryMutation::Create {
-            entry: original.clone(),
-            created_by: PinnedMemoryCreatedBy::AgentTool {
-                session_id: session_id("s-memory-author"),
+        .mutate_pinned_memory(
+            &assistant_runtime::PinnedMemoryScope::Global,
+            PinnedMemoryMutation::Create {
+                entry: original.clone(),
+                created_by: PinnedMemoryCreatedBy::AgentTool {
+                    session_id: session_id("s-memory-author"),
+                },
+                expected_collection_revision: 0,
+                changed_at_ms: 20,
             },
-            expected_collection_revision: 0,
-            changed_at_ms: 20,
-        })
+        )
         .expect("create pinned memory");
     assert_eq!(created.collection_revision, 1);
     assert_eq!(created.memory.as_ref().expect("created memory").revision, 1);
     assert_eq!(
         engine
-            .mutate_pinned_memory(PinnedMemoryMutation::Create {
-                entry: PinnedMemoryEntry {
-                    id: PinnedMemoryId::new("memory-two").expect("memory id"),
-                    ..original.clone()
-                },
-                created_by: PinnedMemoryCreatedBy::User,
-                expected_collection_revision: 0,
-                changed_at_ms: 21,
-            })
+            .mutate_pinned_memory(
+                &assistant_runtime::PinnedMemoryScope::Global,
+                PinnedMemoryMutation::Create {
+                    entry: PinnedMemoryEntry {
+                        id: PinnedMemoryId::new("memory-two").expect("memory id"),
+                        ..original.clone()
+                    },
+                    created_by: PinnedMemoryCreatedBy::User,
+                    expected_collection_revision: 0,
+                    changed_at_ms: 21,
+                }
+            )
             .expect_err("stale collection revision")
             .kind(),
         StoreErrorKind::Conflict
@@ -2766,11 +2855,14 @@ fn persona_and_pinned_memory_use_cas_and_survive_reopen() {
         ..original
     };
     let replaced = engine
-        .mutate_pinned_memory(PinnedMemoryMutation::Replace {
-            entry: replacement.clone(),
-            expected_revision: 1,
-            changed_at_ms: 30,
-        })
+        .mutate_pinned_memory(
+            &assistant_runtime::PinnedMemoryScope::Global,
+            PinnedMemoryMutation::Replace {
+                entry: replacement.clone(),
+                expected_revision: 1,
+                changed_at_ms: 30,
+            },
+        )
         .expect("replace pinned memory");
     assert_eq!(replaced.collection_revision, 2);
     assert_eq!(
@@ -2779,11 +2871,14 @@ fn persona_and_pinned_memory_use_cas_and_survive_reopen() {
     );
     assert_eq!(
         engine
-            .mutate_pinned_memory(PinnedMemoryMutation::Replace {
-                entry: replacement.clone(),
-                expected_revision: 1,
-                changed_at_ms: 31,
-            })
+            .mutate_pinned_memory(
+                &assistant_runtime::PinnedMemoryScope::Global,
+                PinnedMemoryMutation::Replace {
+                    entry: replacement.clone(),
+                    expected_revision: 1,
+                    changed_at_ms: 31,
+                }
+            )
             .expect_err("stale memory revision")
             .kind(),
         StoreErrorKind::Conflict
@@ -2806,11 +2901,14 @@ fn persona_and_pinned_memory_use_cas_and_survive_reopen() {
     );
 
     let deleted = reopened
-        .mutate_pinned_memory(PinnedMemoryMutation::Delete {
-            id: PinnedMemoryId::new("memory-one").expect("memory id"),
-            expected_revision: 2,
-            changed_at_ms: 40,
-        })
+        .mutate_pinned_memory(
+            &assistant_runtime::PinnedMemoryScope::Global,
+            PinnedMemoryMutation::Delete {
+                id: PinnedMemoryId::new("memory-one").expect("memory id"),
+                expected_revision: 2,
+                changed_at_ms: 40,
+            },
+        )
         .expect("delete pinned memory");
     assert_eq!(deleted.collection_revision, 3);
     assert!(deleted.memory.is_none());
@@ -2825,44 +2923,15 @@ fn persona_and_pinned_memory_use_cas_and_survive_reopen() {
 }
 
 #[test]
-fn controller_prompt_permission_file_and_grants_survive_reopen_with_expiry_and_cas() {
+fn controller_permission_file_and_grants_survive_reopen_with_expiry_and_cas() {
     use assistant_protocol::{AgentVariant, PermissionScope};
     use assistant_runtime::{
-        ControllerPromptMutation, GeneralPermissionMatcher, PermissionFileRevision,
-        PermissionFileScope, PermissionMatcher, StoredPermissionGrant,
+        GeneralPermissionMatcher, PermissionFileRevision, PermissionFileScope, PermissionMatcher,
+        StoredPermissionGrant,
     };
 
     let root = TempDir::new().expect("controller storage home");
     let mut engine = open_engine(&root);
-
-    let initial_prompt = engine
-        .get_controller_prompt()
-        .expect("initial controller prompt");
-    assert!(!initial_prompt.enabled);
-    assert!(initial_prompt.content.is_empty());
-    assert_eq!(initial_prompt.revision, 0);
-
-    let updated_prompt = engine
-        .set_controller_prompt(ControllerPromptMutation {
-            expected_revision: 0,
-            enabled: true,
-            content: "用简短口语回答。".to_owned(),
-            updated_at_ms: 100,
-        })
-        .expect("update controller prompt");
-    assert_eq!(updated_prompt.revision, 1);
-    assert_eq!(
-        engine
-            .set_controller_prompt(ControllerPromptMutation {
-                expected_revision: 0,
-                enabled: false,
-                content: String::new(),
-                updated_at_ms: 101,
-            })
-            .expect_err("stale controller prompt revision must conflict")
-            .kind(),
-        StoreErrorKind::Conflict
-    );
 
     let initial_file = engine
         .load_permission_file(&PermissionFileScope::Controller)
@@ -2977,10 +3046,6 @@ fn controller_prompt_permission_file_and_grants_survive_reopen_with_expiry_and_c
 
     drop(engine);
     let mut reopened = open_engine(&root);
-    let restored_prompt = reopened
-        .get_controller_prompt()
-        .expect("reopened controller prompt");
-    assert_eq!(restored_prompt, updated_prompt);
     assert_eq!(
         reopened
             .load_permission_file(&PermissionFileScope::Controller)
@@ -3003,52 +3068,6 @@ fn controller_prompt_permission_file_and_grants_survive_reopen_with_expiry_and_c
             .list_permission_grants(false)
             .expect("no active left")
             .is_empty()
-    );
-
-    let std_session = new_session("std-history", &reopened.sessions_directory);
-    reopened
-        .create_session(std_session)
-        .expect("create standard session");
-    let mut ctrl_session = new_session("ctrl-history", &reopened.sessions_directory);
-    ctrl_session.role = assistant_runtime::SessionRole::Controller;
-    ctrl_session.title = "助理".to_owned();
-    reopened
-        .create_session(ctrl_session)
-        .expect("create controller session");
-    reopened
-        .connection
-        .execute(
-            "UPDATE sessions SET server_history_key = ?1 WHERE session_id = ?2",
-            rusqlite::params!["std-epoch", "std-history"],
-        )
-        .expect("seed std server_history_key");
-    reopened
-        .connection
-        .execute(
-            "UPDATE sessions SET server_history_key = ?1 WHERE session_id = ?2",
-            rusqlite::params!["ctrl-old-epoch", "ctrl-history"],
-        )
-        .expect("seed ctrl server_history_key");
-    reopened
-        .invalidate_controller_server_history_bindings("ctrl-new-epoch".to_owned())
-        .expect("invalidate controller history bindings");
-    assert_eq!(
-        reopened
-            .load_sessions_scoped(Some(&SessionId::new("std-history").unwrap()))
-            .expect("load standard")
-            .remove(0)
-            .server_history_key
-            .as_deref(),
-        Some("std-epoch")
-    );
-    assert_eq!(
-        reopened
-            .load_sessions_scoped(Some(&SessionId::new("ctrl-history").unwrap()))
-            .expect("load controller")
-            .remove(0)
-            .server_history_key
-            .as_deref(),
-        Some("ctrl-new-epoch")
     );
 }
 
@@ -5207,6 +5226,13 @@ fn known_unversioned_storage_migrates_without_losing_existing_business_data() {
              DROP TABLE assistant_collab_chains;
              DROP TABLE assistant_chat_files;
              DROP TABLE assistant_chat_messages;
+             DROP TABLE assistant_group_files;
+             DROP TABLE assistant_group_messages;
+             DROP TABLE assistant_group_members;
+             DROP TABLE assistant_groups;
+             DROP TABLE assistant_matters;
+             DROP INDEX pinned_memories_assistant;
+             ALTER TABLE pinned_memories DROP COLUMN assistant_id;
              DROP INDEX sessions_assistant_controller;
              DROP INDEX sessions_assistant;
              ALTER TABLE sessions DROP COLUMN contact_id;
@@ -7148,6 +7174,7 @@ fn check_publish_recovery(
             files: vec![],
             reply_to: None,
             created_at_ms: *created_at_ms,
+            speaker_id: None,
             contact_id: None,
             channel: None,
             deliveries: Vec::new(),
@@ -8450,6 +8477,7 @@ fn active_run_context_replacement_switches_generation_without_rewriting_run_rela
                 run_id: run_id("r-compact-run"),
             },
             conversation: replacement.clone(),
+            system_prompt: None,
             changed_at_ms: 3_000,
         })
         .expect("replace active run context");
@@ -8537,6 +8565,7 @@ fn active_run_context_replacement_switches_generation_without_rewriting_run_rela
                 run_id: run_id("r-compact-run"),
             },
             conversation: second_replacement.clone(),
+            system_prompt: None,
             changed_at_ms: 4_000,
         })
         .expect("replace active run context a second time");
@@ -8647,19 +8676,40 @@ fn idle_session_compaction_commits_generation_and_receipt_atomically() {
     )];
     replacement_messages.extend_from_slice(&original.messages[2..]);
     let replacement = ConversationSnapshot::new(replacement_messages);
+    let rebuilt = agent_model::SystemPromptSnapshot::new(vec!["rebuilt".to_owned()]);
+    let request = |expected_generation| ContextReplacement {
+        target: ContextReplacementTarget::IdleSession {
+            session_id: session_id("s-idle-compact"),
+            expected_generation,
+            operation_id: operation_id.clone(),
+            compacted_message_count: 4,
+            retained_message_count: 1,
+        },
+        conversation: replacement.clone(),
+        system_prompt: Some(rebuilt.clone()),
+        changed_at_ms: 3_000,
+    };
+    let stored_prompt = |engine: &StorageEngine| -> String {
+        engine
+            .connection
+            .query_row(
+                "SELECT system_prompt_json FROM sessions WHERE session_id = 's-idle-compact'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("stored prompt")
+    };
+    // 正文没有换成时，提示词也保持原样。
+    let previous_prompt = stored_prompt(&engine);
+    assert!(engine.replace_context(request(9)).is_err());
+    assert_eq!(stored_prompt(&engine), previous_prompt);
     let committed = engine
-        .replace_context(ContextReplacement {
-            target: ContextReplacementTarget::IdleSession {
-                session_id: session_id("s-idle-compact"),
-                expected_generation: 1,
-                operation_id: operation_id.clone(),
-                compacted_message_count: 4,
-                retained_message_count: 1,
-            },
-            conversation: replacement.clone(),
-            changed_at_ms: 3_000,
-        })
+        .replace_context(request(1))
         .expect("commit idle compact");
+    assert_eq!(
+        stored_prompt(&engine),
+        serde_json::to_string(&rebuilt).expect("rebuilt prompt")
+    );
     assert_eq!(committed.source_generation, 1);
     assert_eq!(committed.result_generation, 2);
     assert_eq!(committed.product_message_count, 5);
@@ -8786,6 +8836,7 @@ fn running_child_context_replacement_switches_only_child_generation() {
                 child_task_id: child_id.clone(),
             },
             conversation: replacement.clone(),
+            system_prompt: None,
             changed_at_ms: 3_000,
         })
         .expect("replace child context");
@@ -8813,6 +8864,7 @@ fn running_child_context_replacement_switches_only_child_generation() {
                 child_task_id: child_id.clone(),
             },
             conversation: second.clone(),
+            system_prompt: None,
             changed_at_ms: 4_000,
         })
         .expect("second child compaction");
@@ -11974,6 +12026,7 @@ fn native_compaction_appends_in_place_and_recovers_ready_state_without_duplicate
                 run_id: run_id("r-native-state"),
             },
             conversation: ConversationSnapshot::new(vec![first.clone()]),
+            system_prompt: None,
             changed_at_ms: 2001,
         })
         .unwrap();
@@ -12255,4 +12308,383 @@ fn stored_claim_fixture(
         started_at_ms: None,
         finished_at_ms: None,
     }
+}
+
+/// 事项按人或按群过滤、按修订号更新；汇总只记活动助理，删除助理一并清理。
+#[test]
+fn matters_filter_by_person_and_group_and_digest_progress_is_recorded() {
+    use assistant_protocol::{AssistantContactId, AssistantId};
+    use assistant_runtime::{
+        MatterChange, MatterDigestCommit, MatterFilter, MatterQuery, MatterStatus, StoreErrorKind,
+        StoredMatter,
+    };
+    let root = TempDir::new().expect("runtime home");
+    let mut engine = open_engine(&root);
+    engine
+        .connection
+        .execute_batch(
+            "INSERT INTO assistants(assistant_id,name,specialist_agents_json,capabilities_json,created_at_ms,updated_at_ms)
+                VALUES('a','甲','[]','{}',1,1);
+             INSERT INTO sessions(session_id,title,system_prompt_json,skill_catalog_json,lifecycle,body_generation,message_count,created_at_ms,updated_at_ms,role,assistant_id)
+                VALUES('ctl','甲','[]','[]','active',1,0,1,1,'controller','a');",
+        )
+        .expect("assistant with owner chat");
+    let a = AssistantId::new("a").unwrap();
+    let contact = |id: &str| AssistantContactId::new(id).unwrap();
+    let matter = |id: &str, requester: Option<&str>, place: &str, at: i64| StoredMatter {
+        matter_id: id.into(),
+        assistant_id: a.clone(),
+        requester_contact_id: requester.map(contact),
+        place_contact_id: contact(place),
+        summary: id.into(),
+        status: MatterStatus::Open,
+        progress: String::new(),
+        promises: String::new(),
+        created_at_ms: at,
+        updated_at_ms: at,
+        revision: 1,
+    };
+    for created in [
+        matter("zhang-private", Some("zhang"), "zhang", 1),
+        matter("zhang-group", Some("zhang"), "group", 2),
+        matter("li-group", Some("li"), "group", 3),
+        matter("owner-group", None, "group", 4),
+    ] {
+        engine
+            .save_matter(MatterChange::Create { matter: created })
+            .expect("create matter");
+    }
+    let ids = |engine: &StorageEngine, filter: MatterFilter, after: Option<i64>| {
+        engine
+            .assistant_matters(MatterQuery {
+                assistant_id: a.clone(),
+                filter,
+                updated_after_ms: after,
+                limit: 10,
+            })
+            .expect("matters")
+            .into_iter()
+            .map(|m| m.matter_id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        ids(&engine, MatterFilter::Requester(contact("zhang")), None),
+        ["zhang-group", "zhang-private"]
+    );
+    assert_eq!(
+        ids(&engine, MatterFilter::Place(contact("group")), None),
+        ["owner-group", "li-group", "zhang-group"]
+    );
+    assert_eq!(ids(&engine, MatterFilter::All, Some(3)), ["owner-group"]);
+
+    let update = |filter: MatterFilter, revision: u64| MatterChange::Update {
+        assistant_id: a.clone(),
+        matter_id: "li-group".into(),
+        filter,
+        expected_revision: revision,
+        summary: "li-group".into(),
+        status: MatterStatus::Done,
+        progress: "办完了".into(),
+        promises: String::new(),
+        updated_at_ms: 9,
+    };
+    let hidden = engine
+        .save_matter(update(MatterFilter::Requester(contact("zhang")), 1))
+        .expect_err("Zhang cannot update Li's matter");
+    assert_eq!(hidden.message(), assistant_runtime::MATTER_MISSING);
+    let saved = engine
+        .save_matter(update(MatterFilter::Place(contact("group")), 1))
+        .expect("group updates its matter");
+    assert_eq!((saved.revision, saved.status), (2, MatterStatus::Done));
+    let stale = engine
+        .save_matter(update(MatterFilter::Place(contact("group")), 1))
+        .expect_err("stale revision");
+    assert_eq!(stale.kind(), StoreErrorKind::Conflict);
+
+    let states = engine.matter_digest_states().expect("digest states");
+    assert_eq!(states.len(), 1);
+    assert_eq!(states[0].controller_session_id.as_str(), "ctl");
+    assert_eq!(
+        (
+            states[0].interval_minutes,
+            states[0].watermark_ms,
+            states[0].last_run_ms
+        ),
+        (60, 0, None)
+    );
+    let recorded = engine
+        .commit_matter_digest(MatterDigestCommit {
+            assistant_id: a.clone(),
+            watermark_ms: 9,
+            ran_at_ms: 10,
+            input: None,
+        })
+        .expect("record digest");
+    assert!(recorded.is_none());
+    let states = engine.matter_digest_states().expect("digest states");
+    assert_eq!(
+        (states[0].watermark_ms, states[0].last_run_ms),
+        (9, Some(10))
+    );
+
+    std::fs::create_dir_all(engine.session_directory(&session_id("ctl")).unwrap())
+        .expect("owner chat directory");
+    engine
+        .mark_assistant_deleting(a.clone(), 11)
+        .expect("mark deleting");
+    assert!(engine.matter_digest_states().expect("states").is_empty());
+    engine
+        .finish_assistant_deletion(a.clone())
+        .expect("delete assistant");
+    let left: i64 = engine
+        .connection
+        .query_row("SELECT COUNT(*) FROM assistant_matters", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(left, 0);
+}
+
+/// 内置群：待转交由成员已读序号与 @ 推出（未 @ 的主人消息或 @ 了它的消息）；转交推进已读，
+/// 失败记下失败序号、主人重试清除；重开后待转交仍在；移出成员不再待转交，删除助理移出群但保留发言，解散一并删除。
+#[test]
+fn group_messages_hand_off_per_member_and_survive_reopen() {
+    use assistant_protocol::{
+        AssistantGroupId, AssistantId, AssistantMessageId, AssistantOwnerStatus, IdempotencyKey,
+        InputId,
+    };
+    use assistant_runtime::{
+        ChatPartLayout, GroupChange, GroupHandoff, GroupLookup, GroupRead, GroupReceipt,
+        NewGroupMessage,
+    };
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.runtime-test");
+    std::fs::create_dir_all(&base).unwrap();
+    let root = tempfile::Builder::new()
+        .prefix("v036-groups-")
+        .tempdir_in(base)
+        .unwrap();
+    let mut engine = StorageEngine::open(root.path()).expect("open storage engine");
+    engine
+        .connection
+        .execute_batch(
+            "INSERT INTO assistants(assistant_id,name,specialist_agents_json,capabilities_json,created_at_ms,updated_at_ms)
+                VALUES('a','甲','[]','{}',1,1),('b','乙','[]','{}',1,1);
+             INSERT INTO sessions(session_id,title,system_prompt_json,skill_catalog_json,lifecycle,body_generation,message_count,created_at_ms,updated_at_ms,role,assistant_id)
+                VALUES('ctl-a','甲','[]','[]','active',1,0,1,1,'controller','a');",
+        )
+        .expect("assistants");
+    let a = AssistantId::new("a").unwrap();
+    let b = AssistantId::new("b").unwrap();
+    let g = AssistantGroupId::new("grp_1").unwrap();
+    let key = |k: &str| IdempotencyKey::new(k).unwrap();
+    let mid = |m: &str| AssistantMessageId::new(m).unwrap();
+    let created = engine
+        .save_assistant_group(GroupChange::Create {
+            group_id: g.clone(),
+            name: "项目".into(),
+            members: vec![a.clone(), b.clone()],
+            idempotency_key: key("create"),
+            created_at_ms: 1,
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(created.members.len(), 2);
+    let again = engine
+        .save_assistant_group(GroupChange::Create {
+            group_id: AssistantGroupId::new("grp_2").unwrap(),
+            name: "别的".into(),
+            members: vec![a.clone(), b.clone()],
+            idempotency_key: key("create"),
+            created_at_ms: 2,
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        again.group_id, g,
+        "same request key returns the first group"
+    );
+
+    // 未随消息发出的群文件与私聊上传同规则过期。
+    engine
+        .connection
+        .execute_batch(
+            "INSERT INTO attachment_blobs(blob_hash,size_bytes,relative_path,media_type,created_at_ms)
+                VALUES('h1',1,'blobs/h1',NULL,1);
+             INSERT INTO assistant_group_files(file_id,group_id,original_name,blob_hash,created_at_ms)
+                VALUES('gf_old','grp_1','a.txt','h1',1),('gf_new','grp_1','b.txt','h1',10);",
+        )
+        .unwrap();
+    engine.expire_chat_files(5).unwrap();
+    let files: Vec<String> = engine
+        .connection
+        .prepare("SELECT file_id FROM assistant_group_files")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(files, ["gf_new"], "only stale unbound group files expire");
+
+    let owner = |id: &str, k: &str, mentions: Option<Vec<AssistantId>>| NewGroupMessage {
+        group_id: g.clone(),
+        message_id: mid(id),
+        receipt: GroupReceipt::Owner(key(k)),
+        parts: vec![ChatPartLayout::Text { text: id.into() }],
+        files: vec![],
+        mentions,
+        reply_to: None,
+        created_at_ms: 3,
+    };
+    let first = engine
+        .append_group_message(owner("gim_1", "k1", None))
+        .unwrap();
+    assert_eq!(first.owner_status, None, "both handoffs pending");
+    engine
+        .append_group_message(owner("gim_2", "k2", Some(vec![b.clone()])))
+        .unwrap();
+    let pending = |engine: &StorageEngine, who: &AssistantId| {
+        engine
+            .pending_group_handoffs(who.clone())
+            .unwrap()
+            .into_iter()
+            .map(|p| (p.message.message_id.to_string(), p.failed))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(pending(&engine, &a), [("gim_1".to_owned(), false)]);
+    assert_eq!(
+        pending(&engine, &b),
+        [("gim_1".to_owned(), false), ("gim_2".to_owned(), false)]
+    );
+
+    // 甲转交成功：推进已读；乙转交失败，重发同一条让它重新待转交。
+    engine
+        .record_group_handoff(GroupHandoff {
+            assistant_id: a.clone(),
+            message_id: mid("gim_1"),
+            input_id: Some(InputId::new("in_1").unwrap()),
+        })
+        .unwrap();
+    engine
+        .record_group_handoff(GroupHandoff {
+            assistant_id: b.clone(),
+            message_id: mid("gim_1"),
+            input_id: None,
+        })
+        .unwrap();
+    let read = |engine: &StorageEngine, id: &str| {
+        engine
+            .group_messages(GroupRead::Message(mid(id)))
+            .unwrap()
+            .pop()
+            .unwrap()
+    };
+    assert_eq!(
+        read(&engine, "gim_1").owner_status,
+        Some(AssistantOwnerStatus::Failed)
+    );
+    assert_eq!(
+        engine
+            .append_group_message(owner("gim_x", "k1", None))
+            .unwrap()
+            .message_id,
+        mid("gim_1")
+    );
+    assert_eq!(pending(&engine, &b)[0], ("gim_1".to_owned(), false));
+
+    // 甲发言：未 @ 时不交给任何人，不是成员时拒绝。
+    let speak_at = |who: &AssistantId, id: &str, call: &str, mentions: Option<Vec<AssistantId>>| {
+        NewGroupMessage {
+            group_id: g.clone(),
+            message_id: mid(id),
+            receipt: GroupReceipt::Assistant {
+                assistant_id: who.clone(),
+                tool_call_id: call.into(),
+            },
+            parts: vec![ChatPartLayout::Text { text: id.into() }],
+            files: vec![],
+            mentions,
+            reply_to: None,
+            created_at_ms: 4,
+        }
+    };
+    let speak = |who: &AssistantId, id: &str, call: &str| speak_at(who, id, call, None);
+    engine
+        .append_group_message(speak(&a, "gim_3", "call-1"))
+        .unwrap();
+    assert_eq!(
+        engine
+            .append_group_message(speak(&a, "gim_y", "call-1"))
+            .unwrap()
+            .message_id,
+        mid("gim_3")
+    );
+    let unseen = engine
+        .group_messages(GroupRead::Unseen {
+            group_id: g.clone(),
+            assistant_id: a.clone(),
+            before: 100,
+            limit: 20,
+        })
+        .unwrap()
+        .into_iter()
+        .map(|m| m.message_id.to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(unseen, ["gim_2", "gim_3"], "after the handed-off message");
+
+    // 重开后待转交仍在。
+    drop(engine);
+    let mut engine = StorageEngine::open(root.path()).expect("reopen storage engine");
+    assert_eq!(pending(&engine, &b).len(), 2);
+
+    // 甲 @ 乙：只交给乙，发言人自己不收。
+    engine
+        .append_group_message(speak_at(&a, "gim_m", "call-m", Some(vec![b.clone()])))
+        .unwrap();
+    assert_eq!(pending(&engine, &b).last().unwrap().0, "gim_m");
+    assert!(pending(&engine, &a).is_empty());
+
+    // 移出乙：删除其待转交；之后乙发言被拒绝。
+    engine
+        .save_assistant_group(GroupChange::Update {
+            group_id: g.clone(),
+            name: None,
+            add: vec![],
+            remove: vec![b.clone()],
+            updated_at_ms: 5,
+        })
+        .unwrap();
+    assert!(pending(&engine, &b).is_empty());
+    let rejected = engine
+        .append_group_message(speak(&b, "gim_4", "call-2"))
+        .expect_err("not a member");
+    assert_eq!(rejected.message(), assistant_runtime::GROUP_MEMBER_MISSING);
+
+    // 删除甲：移出群，发言保留。
+    std::fs::create_dir_all(engine.session_directory(&session_id("ctl-a")).unwrap())
+        .expect("owner chat directory");
+    engine.mark_assistant_deleting(a.clone(), 6).unwrap();
+    engine.finish_assistant_deletion(a.clone()).unwrap();
+    let group = engine
+        .assistant_groups(GroupLookup::Id(g.clone()))
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert!(group.members.is_empty());
+    assert_eq!(group.last_message.unwrap().message_id, mid("gim_m"));
+
+    // 解散：消息与成员一起删除。
+    engine
+        .save_assistant_group(GroupChange::Delete {
+            group_id: g.clone(),
+        })
+        .unwrap();
+    let left: i64 = engine
+        .connection
+        .query_row(
+            "SELECT (SELECT COUNT(*) FROM assistant_group_messages)
+                  + (SELECT COUNT(*) FROM assistant_group_members)
+                  + (SELECT COUNT(*) FROM assistant_groups)",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(left, 0);
 }

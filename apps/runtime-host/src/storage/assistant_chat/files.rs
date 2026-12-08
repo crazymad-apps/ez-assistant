@@ -141,10 +141,20 @@ impl StorageEngine {
         };
         let file = file_meta(row)?;
         let hash: String = row.get(4).map_err(sql_error)?;
+        let registered: String = row.get(5).map_err(sql_error)?;
+        self.verified_chat_file(file, hash, &registered).map(Some)
+    }
+
+    /// 校验登记的 Blob 路径与实际文件，返回交付时保存的副本。聊天与群文件共用。
+    pub(in crate::storage) fn verified_chat_file(
+        &self,
+        file: AssistantChatFile,
+        hash: String,
+        registered: &str,
+    ) -> StorageResult<StoredChatFile> {
         attachment_io::validate_blob_hash(&hash)?;
         let relative = attachment_io::blob_relative_path(&hash, &file.original_name);
-        let registered: String = row.get(5).map_err(sql_error)?;
-        if Path::new(&registered) != relative {
+        if Path::new(registered) != relative {
             return Err(invalid_data("invalid chat blob path"));
         }
         let path = self
@@ -157,11 +167,11 @@ impl StorageEngine {
         if !metadata.file_type().is_file() || metadata.len() != file.size_bytes {
             return Err(invalid_data("chat blob is unavailable"));
         }
-        Ok(Some(StoredChatFile {
+        Ok(StoredChatFile {
             file,
             blob_hash: hash,
             blob_path: path.to_string_lossy().into_owned(),
-        }))
+        })
     }
 
     pub(in crate::storage) fn link_chat_file(
@@ -176,12 +186,30 @@ impl StorageEngine {
         let file = self
             .get_chat_file(link.assistant_id, link.file_id)?
             .ok_or_else(invalid_reference)?;
-        if let Some(existing) = self.attachment_by_blob_hash(&link.session_id, &file.blob_hash)? {
+        self.attach_chat_file(
+            &link.session_id,
+            &dir,
+            file,
+            link.attachment_id,
+            link.created_at_ms,
+        )
+    }
+
+    /// 在会话附件目录登记文件的稳定视图；同一内容已登记时返回原附件。聊天与群文件共用。
+    pub(in crate::storage) fn attach_chat_file(
+        &mut self,
+        session_id: &assistant_protocol::SessionId,
+        dir: &str,
+        file: StoredChatFile,
+        attachment_id: assistant_protocol::AttachmentId,
+        created_at_ms: i64,
+    ) -> StorageResult<StoredAttachment> {
+        if let Some(existing) = self.attachment_by_blob_hash(session_id, &file.blob_hash)? {
             return Ok(existing);
         }
         let view = attachment_io::stable_view_path(
-            Path::new(&dir),
-            &link.attachment_id,
+            Path::new(dir),
+            &attachment_id,
             &file.file.original_name,
         );
         let created =
@@ -189,22 +217,22 @@ impl StorageEngine {
         let path = view.to_string_lossy().into_owned();
         if let Err(error) = self.connection.execute(
             "INSERT INTO attachments(attachment_id,session_id,blob_hash,original_name,agent_readable_path,state,created_at_ms)
-            VALUES(?1,?2,?3,?4,?5,'ready',?6)",params![link.attachment_id.as_str(),link.session_id.as_str(),file.blob_hash,file.file.original_name,path,link.created_at_ms]) {
+            VALUES(?1,?2,?3,?4,?5,'ready',?6)",params![attachment_id.as_str(),session_id.as_str(),file.blob_hash,file.file.original_name,path,created_at_ms]) {
             if created {
                 let _ = std::fs::remove_file(&view);
             }
             return Err(database_write_error("chat attachment could not be registered", error));
         }
         Ok(StoredAttachment {
-            attachment_id: link.attachment_id,
-            session_id: link.session_id,
+            attachment_id,
+            session_id: session_id.clone(),
             original_name: file.file.original_name,
             blob_hash: file.blob_hash,
             size_bytes: file.file.size_bytes,
             media_type: file.file.media_type,
             agent_readable_path: path,
             state: StoredAttachmentState::Ready,
-            created_at_ms: link.created_at_ms,
+            created_at_ms,
         })
     }
 }

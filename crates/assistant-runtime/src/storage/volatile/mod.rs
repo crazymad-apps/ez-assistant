@@ -71,9 +71,11 @@ mod custom_agent;
 mod feedback;
 mod global_state;
 mod goal;
+mod group;
 mod history;
 mod input;
 mod lifecycle;
+mod matter;
 mod model_management;
 mod plugin;
 mod recovery;
@@ -156,10 +158,19 @@ struct State {
         BTreeMap<assistant_protocol::ModelSelection, assistant_protocol::ModelFixedConfig>,
     devices: BTreeMap<assistant_protocol::DeviceId, PairedDevice>,
     persona: PersonaSnapshot,
-    controller_prompt: crate::ControllerPromptSnapshot,
     permission_grants: BTreeMap<String, crate::StoredPermissionGrant>,
     pinned_collection_revision: u64,
     pinned_memories: BTreeMap<String, StoredPinnedMemory>,
+    /// 助理私有记忆：集合修订与条目，随助理删除一起移除。
+    assistant_memories:
+        BTreeMap<assistant_protocol::AssistantId, (u64, BTreeMap<String, StoredPinnedMemory>)>,
+    /// 助理事项与汇总进度，随助理删除一起移除。
+    matters: BTreeMap<String, crate::StoredMatter>,
+    matter_digests: BTreeMap<assistant_protocol::AssistantId, matter::DigestProgress>,
+    /// 内置群、群消息与转交记录；删除助理只移出成员。
+    groups: BTreeMap<assistant_protocol::AssistantGroupId, group::Group>,
+    group_messages: Vec<group::Message>,
+    group_files: BTreeMap<assistant_protocol::AssistantFileId, group::GroupFile>,
     skill_name_states: BTreeMap<SkillName, SkillNameState>,
     custom_agents: BTreeMap<String, StoredCustomAgent>,
     plugins: BTreeMap<String, StoredPlugin>,

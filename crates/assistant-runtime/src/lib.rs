@@ -59,7 +59,7 @@ mod work_plan;
 mod workspace;
 
 pub use assistant_channel::{
-    ChannelAcceptance, ChannelActivation, ChannelInbound, ChannelInsertConflict,
+    ChannelAcceptance, ChannelActivation, ChannelGroup, ChannelInbound, ChannelInsertConflict,
     ChannelOwnerBinding, ChannelQuote, ChannelSenderClass, NewAssistantChannel,
     NewAssistantContact, StoredAssistantChannel, StoredAssistantContact,
 };
@@ -71,8 +71,8 @@ pub use channel::{
     SubmitSessionInputRequest,
 };
 pub use channel::{
-    ChannelSendFuture, ChannelSendOutcome, ChannelSendRequest, ChatChannelPort, ChatFragmentKind,
-    ChatPartKind, OutboundPart, OutboundQuote, PlannedFragment,
+    ChannelRecipient, ChannelSendFuture, ChannelSendOutcome, ChannelSendRequest, ChatChannelPort,
+    ChatFragmentKind, ChatPartKind, OutboundPart, OutboundQuote, PlannedFragment,
 };
 pub use config::{
     ConfigCompilation, ConfigDocument, ConfigIssue, ConfigIssueCode, ConfigProjection,
@@ -121,10 +121,9 @@ pub use mcp::{
     McpToolDefinition, McpToolPage, McpUiResourcePage, device_mcp_server_key,
 };
 pub use memory::{
-    ControllerPromptMutation, ControllerPromptSnapshot, MAX_CONTROLLER_PROMPT_BYTES,
-    MemoryContextSnapshot, PersonaMutation, PersonaSnapshot, PinnedMemoryCreatedBy,
-    PinnedMemoryMutation, PinnedMemoryMutationResult, RuntimePinnedMemoryStore, StoredPinnedMemory,
-    pinned_memory_limits,
+    MemoryContextSnapshot, PersonaMutation, PersonaSnapshot, PinnedMemoryCollection,
+    PinnedMemoryCreatedBy, PinnedMemoryMutation, PinnedMemoryMutationResult, PinnedMemoryScope,
+    RuntimePinnedMemoryStore, StoredPinnedMemory, pinned_memory_limits,
 };
 pub use permission::{
     CommandMatch, FilePermissionMatcher, GeneralPermissionMatcher, McpPermissionMatcher,
@@ -199,6 +198,16 @@ pub use storage::{
     ConversationNavigationIndex, ConversationNavigationRead, ConversationNavigationRequest,
     NavigationBoundary, NavigationHistory, NavigationMessageKind, NavigationReplyContext,
     StoredConversationNavigation, StoredConversationUsage, conversation_preview_text,
+};
+pub use storage::{
+    GROUP_MEMBER_MISSING, GROUP_MESSAGE_ID_PREFIX, GROUP_MISSING, GroupChange, GroupFileLink,
+    GroupHandoff, GroupLookup, GroupRead, GroupReceipt, NewGroupFile, NewGroupMessage,
+    PendingGroupHandoff, StoredGroup, StoredGroupMember,
+};
+pub use storage::{
+    MATTER_ASSISTANT_MISSING, MATTER_LIMIT_REACHED, MATTER_MISSING, MAX_MATTER_DETAIL_BYTES,
+    MAX_MATTER_SUMMARY_BYTES, MAX_OPEN_MATTERS, MatterChange, MatterDigestCommit,
+    MatterDigestState, MatterFilter, MatterQuery, MatterStatus, StoredMatter,
 };
 
 /// 每个助理可以同时保有的活动工作会话数。

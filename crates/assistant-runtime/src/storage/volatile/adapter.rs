@@ -283,10 +283,6 @@ impl RuntimeStore for VolatileRuntimeStore {
         VolatileRuntimeStore::invalidate_server_history_bindings(self, key)
     }
 
-    fn invalidate_controller_server_history_bindings(&self, key: String) -> StoreFuture<'_, ()> {
-        VolatileRuntimeStore::invalidate_controller_server_history_bindings(self, key)
-    }
-
     fn get_model_fixed_config(
         &self,
         selection: assistant_protocol::ModelSelection,
@@ -561,6 +557,16 @@ impl RuntimeStore for VolatileRuntimeStore {
             async move { self.set_channel_reception_inner(&channel_id, reception, updated_at_ms) },
         )
     }
+    fn set_group_reception(
+        &self,
+        contact_id: assistant_protocol::AssistantContactId,
+        reception: assistant_protocol::AssistantChannelReception,
+        updated_at_ms: i64,
+    ) -> StoreFuture<'_, Option<crate::StoredAssistantContact>> {
+        Box::pin(
+            async move { self.set_group_reception_inner(&contact_id, reception, updated_at_ms) },
+        )
+    }
     fn upsert_assistant_contact(
         &self,
         contact: crate::NewAssistantContact,
@@ -646,17 +652,6 @@ impl RuntimeStore for VolatileRuntimeStore {
         VolatileRuntimeStore::set_persona(self, mutation)
     }
 
-    fn get_controller_prompt(&self) -> StoreFuture<'_, crate::ControllerPromptSnapshot> {
-        VolatileRuntimeStore::get_controller_prompt(self)
-    }
-
-    fn set_controller_prompt(
-        &self,
-        mutation: crate::ControllerPromptMutation,
-    ) -> StoreFuture<'_, crate::ControllerPromptSnapshot> {
-        VolatileRuntimeStore::set_controller_prompt(self, mutation)
-    }
-
     fn list_permission_grants(
         &self,
         include_exhausted: bool,
@@ -683,15 +678,102 @@ impl RuntimeStore for VolatileRuntimeStore {
         VolatileRuntimeStore::revoke_permission_grant(self, grant_id)
     }
 
-    fn list_pinned_memories(&self) -> StoreFuture<'_, Vec<StoredPinnedMemory>> {
-        VolatileRuntimeStore::list_pinned_memories(self)
+    fn assistant_groups(
+        &self,
+        lookup: crate::GroupLookup,
+    ) -> StoreFuture<'_, Vec<crate::StoredGroup>> {
+        VolatileRuntimeStore::assistant_groups(self, lookup)
+    }
+
+    fn save_assistant_group(
+        &self,
+        change: crate::GroupChange,
+    ) -> StoreFuture<'_, Option<crate::StoredGroup>> {
+        VolatileRuntimeStore::save_assistant_group(self, change)
+    }
+
+    fn group_messages(
+        &self,
+        read: crate::GroupRead,
+    ) -> StoreFuture<'_, Vec<assistant_protocol::AssistantGroupMessage>> {
+        VolatileRuntimeStore::group_messages(self, read)
+    }
+
+    fn append_group_message(
+        &self,
+        message: crate::NewGroupMessage,
+    ) -> StoreFuture<'_, assistant_protocol::AssistantGroupMessage> {
+        VolatileRuntimeStore::append_group_message(self, message)
+    }
+
+    fn save_group_file(
+        &self,
+        file: crate::NewGroupFile,
+    ) -> StoreFuture<'_, assistant_protocol::AssistantChatFile> {
+        VolatileRuntimeStore::save_group_file(self, file)
+    }
+
+    fn get_group_file(
+        &self,
+        group_id: assistant_protocol::AssistantGroupId,
+        file_id: assistant_protocol::AssistantFileId,
+    ) -> StoreFuture<'_, Option<crate::StoredChatFile>> {
+        VolatileRuntimeStore::get_group_file(self, group_id, file_id)
+    }
+
+    fn link_group_file(
+        &self,
+        link: crate::GroupFileLink,
+    ) -> StoreFuture<'_, crate::StoredAttachment> {
+        VolatileRuntimeStore::link_group_file(self, link)
+    }
+
+    fn pending_group_handoffs(
+        &self,
+        assistant_id: assistant_protocol::AssistantId,
+    ) -> StoreFuture<'_, Vec<crate::PendingGroupHandoff>> {
+        VolatileRuntimeStore::pending_group_handoffs(self, assistant_id)
+    }
+
+    fn record_group_handoff(&self, handoff: crate::GroupHandoff) -> StoreFuture<'_, ()> {
+        VolatileRuntimeStore::record_group_handoff(self, handoff)
+    }
+
+    fn assistant_matters(
+        &self,
+        query: crate::MatterQuery,
+    ) -> StoreFuture<'_, Vec<crate::StoredMatter>> {
+        VolatileRuntimeStore::assistant_matters(self, query)
+    }
+
+    fn save_matter(&self, change: crate::MatterChange) -> StoreFuture<'_, crate::StoredMatter> {
+        VolatileRuntimeStore::save_matter(self, change)
+    }
+
+    fn matter_digest_states(&self) -> StoreFuture<'_, Vec<crate::MatterDigestState>> {
+        VolatileRuntimeStore::matter_digest_states(self)
+    }
+
+    fn commit_matter_digest(
+        &self,
+        commit: crate::MatterDigestCommit,
+    ) -> StoreFuture<'_, Option<AcceptedInput>> {
+        VolatileRuntimeStore::commit_matter_digest(self, commit)
+    }
+
+    fn load_pinned_collection(
+        &self,
+        scope: crate::PinnedMemoryScope,
+    ) -> StoreFuture<'_, crate::PinnedMemoryCollection> {
+        VolatileRuntimeStore::load_pinned_collection(self, scope)
     }
 
     fn mutate_pinned_memory(
         &self,
+        scope: crate::PinnedMemoryScope,
         mutation: PinnedMemoryMutation,
     ) -> StoreFuture<'_, PinnedMemoryMutationResult> {
-        VolatileRuntimeStore::mutate_pinned_memory(self, mutation)
+        VolatileRuntimeStore::mutate_pinned_memory(self, scope, mutation)
     }
 
     fn register_workspace(

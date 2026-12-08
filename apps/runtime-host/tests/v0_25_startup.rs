@@ -11,7 +11,7 @@ use std::{
 };
 
 // 当前发布链及具名迁移；新库、升级与重启保持同一完整账本。
-const CURRENT_MIGRATION_COUNT: i64 = 33;
+const CURRENT_MIGRATION_COUNT: i64 = 37;
 
 struct Host(Child);
 impl Drop for Host {
@@ -339,7 +339,7 @@ fn released_v0251_host_refuses_upgraded_database_without_changing_data_files() {
                 |r| r.get::<_, String>(0)
             )
             .unwrap(),
-        "0.35.0"
+        "0.36.0"
     );
     let backup_dir = fs::read_dir(home.path().join("backups/host-layout"))
         .unwrap()
@@ -562,9 +562,9 @@ fn fresh_model_schema_and_config_cleanup_survive_repeated_product_startup() {
         .unwrap()
         .json()
         .unwrap();
-    assert_eq!(health["database_version"], "0.35.0");
-    // 数据库最低 Host 与应用协议下限独立，v0.35.0 迁移登记新的存储下限。
-    assert_eq!(health["min_compatible_host_version"], "0.35.0");
+    assert_eq!(health["database_version"], "0.36.0");
+    // 数据库最低 Host 与应用协议下限独立，v0.36.0 迁移登记新的存储下限。
+    assert_eq!(health["min_compatible_host_version"], "0.36.0");
     let configuration =
         fs::read_to_string(home.path().join("users/_personal/config.toml")).unwrap();
     assert!(!configuration.contains("default_model"));
@@ -603,7 +603,7 @@ fn fresh_model_schema_and_config_cleanup_survive_repeated_product_startup() {
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .unwrap();
-    assert_eq!(ledger.0, "0.35.0");
+    assert_eq!(ledger.0, "0.36.0");
     let count = |table: &str| {
         database
             .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {

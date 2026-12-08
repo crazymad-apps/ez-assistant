@@ -273,10 +273,12 @@ impl VolatileRuntimeStore {
                 let source_valid = source.is_some_and(|s| {
                     s.role == SessionRole::Controller
                         && s.lifecycle == StoredSessionLifecycle::Active
-                }) && state.runs.get(controller_run_id).is_some_and(|r| {
-                    r.session_id == *controller_session_id
-                        && matches!(r.status, RunStatus::Running | RunStatus::Cancelling)
-                });
+                }) && (work_owner.is_some()
+                    // 助理派工可在主人确认后送达，此时派工的那一轮已结束并移入历史（v0.36.0 F05）。
+                    || state.runs.get(controller_run_id).is_some_and(|r| {
+                        r.session_id == *controller_session_id
+                            && matches!(r.status, RunStatus::Running | RunStatus::Cancelling)
+                    }));
                 let target_valid = state.sessions.get(&input.session_id).is_some_and(|s| {
                     s.role == SessionRole::Standard
                         && s.lifecycle == StoredSessionLifecycle::Active
@@ -354,7 +356,14 @@ impl VolatileRuntimeStore {
                     && state.sessions.get(source_session_id).is_some_and(|s| {
                         s.role == SessionRole::Controller
                             && s.assistant_id.as_ref() == target_owner
-                            && s.contact_id.is_none()
+                            && s.contact_id.as_ref().is_none_or(|source| {
+                                let is_group = |id| {
+                                    state.contacts.get(id).map(|c| c.group_reception.is_some())
+                                };
+                                is_group(source)
+                                    .zip(is_group(contact_id))
+                                    .is_some_and(|(from, to)| from != to)
+                            })
                     });
                 if !source_matches {
                     return Err(conflict("contact delivery target or source is invalid"));
@@ -376,6 +385,8 @@ impl VolatileRuntimeStore {
             }
             Some(
                 CrossSessionInputBinding::AssistantHostRestart
+                | CrossSessionInputBinding::AssistantMatterDigest
+                | CrossSessionInputBinding::WorkResultConfirmed { .. }
                 | CrossSessionInputBinding::WorkSessionQuestion { .. },
             ) => {
                 let controller = state.sessions.get(&input.session_id).filter(|s| {
@@ -408,6 +419,18 @@ impl VolatileRuntimeStore {
                     if !valid {
                         return Err(conflict("work question is no longer pending"));
                     }
+                }
+                if let Some(CrossSessionInputBinding::WorkResultConfirmed {
+                    source_session_id, ..
+                }) = input.cross_session.as_ref().map(|e| &e.binding)
+                    && !state.sessions.get(source_session_id).is_some_and(|s| {
+                        s.role == SessionRole::Standard
+                            && s.assistant_id.as_ref() == owner
+                            && s.contact_id.as_ref() == controller_contact
+                            && controller_contact.is_some()
+                    })
+                {
+                    return Err(conflict("work result source is unavailable"));
                 }
             }
             Some(CrossSessionInputBinding::ScheduleReport { execution_id }) => {

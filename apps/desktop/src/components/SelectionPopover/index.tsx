@@ -37,7 +37,8 @@ type SelectionPopoverProps<T extends string> = Readonly<{
   title?: string;
   trigger_content?: ReactNode;
   trigger_class_name?: string;
-  trigger_variant?: "unstyled" | "field" | "compact";
+  /** `icon`：工具栏里的图标按钮，与 Button 的 text + iconOnly 外观一致，不显示展开箭头；需提供 trigger_content。 */
+  trigger_variant?: "unstyled" | "field" | "compact" | "icon";
 }>;
 
 export function SelectionPopover<T extends string>(props: SelectionPopoverProps<T>) {
@@ -241,7 +242,7 @@ export function SelectionPopover<T extends string>(props: SelectionPopoverProps<
           type="button"
         >
           {props.trigger_content ?? <span className={styles.trigger_label}>{selected_option?.label ?? props.placeholder ?? (props.selected || "请选择")}</span>}
-          <Icon name="chevron-down" size={14} />
+          {props.trigger_variant !== "icon" && <Icon name="chevron-down" size={14} />}
         </button>
       )}
       <SelectionPortal

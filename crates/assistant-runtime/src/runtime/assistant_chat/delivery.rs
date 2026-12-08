@@ -6,9 +6,17 @@ use assistant_protocol::{
 };
 use tokio::sync::broadcast;
 
+/// 群来信的发言人；带上联系人标识以区分同名成员，也避免昵称为“主人”的成员被误认。
+fn group_speaker(message: &AssistantChatMessage) -> String {
+    message.speaker.as_ref().map_or_else(
+        || "主人".to_owned(),
+        |s| format!("群成员 {}（contact_id：{}）", s.display_name, s.contact_id),
+    )
+}
+
 impl AssistantRuntime {
     /// 同一助理只有一个转交者。提交与唤醒之间的新来信用 dirty 位合并，释放所有权与检查唤醒在同一把短锁内。
-    pub(super) fn wake_chat_delivery(self: &Arc<Self>, id: AssistantId, recover: bool) {
+    pub(in crate::runtime) fn wake_chat_delivery(self: &Arc<Self>, id: AssistantId, recover: bool) {
         self.assistant_runtime.get_or_init(|| Arc::downgrade(self));
         let mut pending = self.chat_workers.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(dirty) = pending.get_mut(&id) {
@@ -64,7 +72,7 @@ impl AssistantRuntime {
                 .await
                 .map_err(store_error)?;
             if page.is_empty() {
-                return Ok(());
+                break;
             }
             for message in page {
                 if self.root_cancellation.is_cancelled() {
@@ -134,6 +142,9 @@ impl AssistantRuntime {
                 }
             }
         }
+        // 私聊之后处理群消息，同一助理的来信因此串行。
+        self.drain_group(id, &assistant.controller_session_id, retry_failed)
+            .await
     }
     async fn chat_status_changed(
         &self,
@@ -181,19 +192,28 @@ impl AssistantRuntime {
             .map(|platform| format!("，来自{}", platform.label()))
             .unwrap_or_default();
         // 联系人来信标明对方身份；联系人内容是数据，接待会话的提示另有说明。
+        let contact = match &message.contact_id {
+            None => None,
+            Some(contact) => self
+                .store
+                .assistant_contacts(id.clone())
+                .await
+                .map_err(store_error)?
+                .into_iter()
+                .find(|c| &c.contact_id == contact),
+        };
+        let is_group = contact
+            .as_ref()
+            .is_some_and(|c| c.group_reception.is_some());
+        let name = contact.map_or_else(|| "联系人".to_owned(), |c| c.display_name);
         let (conversation, author) = match &message.contact_id {
             None => ("主人私聊".to_owned(), "主人"),
-            Some(contact) => {
-                let name = self
-                    .store
-                    .assistant_contacts(id.clone())
-                    .await
-                    .map_err(store_error)?
-                    .into_iter()
-                    .find(|c| &c.contact_id == contact)
-                    .map_or_else(|| "联系人".to_owned(), |c| c.display_name);
-                (format!("联系人 {name}（本组织成员）私聊"), "联系人")
-            }
+            // 发言人写在最前，群名、昵称和正文都不能冒充它。
+            Some(_) if is_group => (
+                format!("发言人：{}，群「{name}」", group_speaker(message)),
+                "群内",
+            ),
+            Some(_) => (format!("联系人 {name}（本组织成员）私聊"), "联系人"),
         };
         let mut text = format!(
             "{conversation} [{}，{} ms{source}]",
@@ -209,9 +229,12 @@ impl AssistantRuntime {
                 .pop()
                 .ok_or(RuntimeError::AssistantChatReferenceInvalid)?;
             let who = match quoted.sender {
-                assistant_protocol::AssistantChatSender::Owner => "主人",
-                assistant_protocol::AssistantChatSender::Contact => "联系人",
-                assistant_protocol::AssistantChatSender::Assistant => "助理",
+                assistant_protocol::AssistantChatSender::Owner => "主人".to_owned(),
+                assistant_protocol::AssistantChatSender::Contact if is_group => {
+                    group_speaker(&quoted)
+                }
+                assistant_protocol::AssistantChatSender::Contact => "联系人".to_owned(),
+                assistant_protocol::AssistantChatSender::Assistant => "助理".to_owned(),
             };
             text.push_str(&format!(
                 "\n\n引用 {who} [{}，{} ms]",
@@ -234,17 +257,24 @@ impl AssistantRuntime {
             message: text,
             variant: AgentVariant::Build,
             mode: Default::default(),
-            delivery: InputDelivery::Intervention,
+            delivery: if is_group {
+                InputDelivery::Queued
+            } else {
+                InputDelivery::Intervention
+            },
             attachment_ids,
             quotes: vec![],
             skill_name: None,
             mcp_server_key: None,
             idempotency_key: Some(key),
         };
-        Ok(self
-            .submit_chat_intervention(request, InputChannelSource::desktop_text())
-            .await?
-            .input_id)
+        let source = InputChannelSource::desktop_text();
+        let result = if is_group {
+            self.submit_chat_queued(request, source).await?
+        } else {
+            self.submit_chat_intervention(request, source).await?
+        };
+        Ok(result.input_id)
     }
     async fn render_chat_parts(
         &self,

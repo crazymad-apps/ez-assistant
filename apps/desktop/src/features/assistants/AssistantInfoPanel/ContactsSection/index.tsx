@@ -11,6 +11,7 @@ import { InlineIconButton } from '../../../../components/InlineIconButton';
 import { useRootStore } from '../../../../stores/RootStoreContext';
 import { failureMessage } from '../../AssistantStore';
 import { platformName } from '../ChannelsSection/display';
+import { GroupsSection } from '../GroupsSection';
 import panelStyles from '../index.module.scss';
 import styles from './index.module.scss';
 
@@ -32,7 +33,7 @@ export function messageText(message: AssistantChatMessage) {
 }
 
 /**
- * 助理接待过的联系人。列表与记录都是 Host 投影，不在前端保存副本；收到联系人相关事件后重读。
+ * 助理接待过的联系人和群。列表与记录都是 Host 投影，不在前端保存副本；收到联系人相关事件后重读。
  * 主人只能查看，不能在接待记录中发言。
  */
 export const ContactsSection = observer(function ContactsSection({
@@ -65,40 +66,50 @@ export const ContactsSection = observer(function ContactsSection({
   }, [load, revision]);
   // 尚未接待过任何人时不占位；接待设置在外部渠道一行的菜单中。
   if (!error && !contacts?.length) return null;
+  const groups = contacts?.filter((contact) => contact.group_reception) ?? [];
+  // 只在群里说过话的人没有私聊记录，不列出。
+  const people = contacts?.filter((contact) => !contact.group_reception && contact.last_message_at_ms !== null) ?? [];
   return (
-    <section className={panelStyles.section} aria-label="联系人">
-      <header className={panelStyles.section_header}>
-        <h3>联系人</h3>
-      </header>
-      {error ? (
-        <p role="alert" className={panelStyles.error}>
-          加载失败 ·{' '}
-          <button type="button" className={panelStyles.link} onClick={() => void load()}>
-            重试
-          </button>
-        </p>
-      ) : (
-        <ul className={styles.contacts}>
-          {contacts?.map((contact) => (
-            <li key={contact.contact_id}>
-              <button type="button" className={styles.contact} onClick={() => open(contact)}>
-                <span className={styles.contact_icon} aria-hidden="true">
-                  <Icon name="user" size={14} />
-                </span>
-                <span className={styles.contact_body}>
-                  <span className={styles.contact_name}>{contact.display_name}</span>
-                  <small>
-                    {platformName[contact.platform]}
-                    {contact.last_message_at_ms !== null && ' · ' + contactTime(contact.last_message_at_ms)}
-                  </small>
-                </span>
-                <Icon name="chevron-right" size={16} />
+    <>
+      {(error || people.length > 0) && (
+        <section className={panelStyles.section} aria-label="联系人">
+          <header className={panelStyles.section_header}>
+            <h3>联系人</h3>
+          </header>
+          {error ? (
+            <p role="alert" className={panelStyles.error}>
+              加载失败 ·{' '}
+              <button type="button" className={panelStyles.link} onClick={() => void load()}>
+                重试
               </button>
-            </li>
-          ))}
-        </ul>
+            </p>
+          ) : (
+            <ul className={styles.contacts}>
+              {people.map((contact) => (
+                <li key={contact.contact_id}>
+                  <button type="button" className={styles.contact} onClick={() => open(contact)}>
+                    <span className={styles.contact_icon} aria-hidden="true">
+                      <Icon name="user" size={14} />
+                    </span>
+                    <span className={styles.contact_body}>
+                      <span className={styles.contact_name}>{contact.display_name}</span>
+                      <small>
+                        {platformName[contact.platform]}
+                        {contact.last_message_at_ms !== null && ' · ' + contactTime(contact.last_message_at_ms)}
+                      </small>
+                    </span>
+                    <Icon name="chevron-right" size={16} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       )}
-    </section>
+      {!error && groups.length > 0 && (
+        <GroupsSection item={item} groups={groups} open={open} on_changed={setContacts} />
+      )}
+    </>
   );
 });
 
@@ -139,7 +150,7 @@ function captureAnchor(el: HTMLDivElement): Pick<ScrollSnapshot, 'anchor' | 'off
   };
 }
 
-/** 某位联系人的接待记录，只读；打开时滚到底部，上滑近顶懒加载更早分页。 */
+/** 某位联系人或某个群的接待记录，只读；打开时滚到底部，上滑近顶懒加载更早分页。 */
 export const ContactChatView = observer(function ContactChatView({
   item,
   contact,
@@ -365,7 +376,9 @@ export const ContactChatView = observer(function ContactChatView({
             )}
             <ol className={styles.records} aria-label="接待记录">
               {messages.map((message) => {
-                const is_assistant = message.sender === 'assistant';
+                let sender = contact.display_name;
+                if (message.sender === 'assistant') sender = item.name;
+                else if (contact.group_reception) sender = message.speaker?.display_name ?? '主人';
                 return (
                   <li
                     key={message.message_id}
@@ -374,9 +387,7 @@ export const ContactChatView = observer(function ContactChatView({
                     data-message-id={message.message_id}
                   >
                     <small className={styles.record_meta}>
-                      <span className={styles.record_sender}>
-                        {is_assistant ? item.name : contact.display_name}
-                      </span>
+                      <span className={styles.record_sender}>{sender}</span>
                       <time className={styles.record_time}>{contactTime(message.created_at_ms)}</time>
                     </small>
                     <div className={styles.record_bubble}>
@@ -386,7 +397,7 @@ export const ContactChatView = observer(function ContactChatView({
                 );
               })}
             </ol>
-            <p className={styles.records_footer}>接待记录只读；助理按接待设置独立答复这位联系人。</p>
+            <p className={styles.records_footer}>接待记录只读；助理按接待设置独立答复{contact.group_reception ? '这个群' : '这位联系人'}。</p>
           </div>
         )}
       </div>

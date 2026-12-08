@@ -502,6 +502,43 @@ async fn dispatch_runtime(
             RuntimeCommandResult::GetAssistantChat(runtime.get_assistant_chat(request).await?),
             false,
         ),
+        RuntimeCommand::ListAssistantGroups {} => (
+            RuntimeCommandResult::ListAssistantGroups(runtime.list_assistant_groups().await?),
+            false,
+        ),
+        RuntimeCommand::CreateAssistantGroup(request) => (
+            RuntimeCommandResult::CreateAssistantGroup(
+                runtime.create_assistant_group(request).await?,
+            ),
+            false,
+        ),
+        RuntimeCommand::UpdateAssistantGroup(request) => (
+            RuntimeCommandResult::UpdateAssistantGroup(
+                runtime.update_assistant_group(request).await?,
+            ),
+            false,
+        ),
+        RuntimeCommand::DeleteAssistantGroup(request) => (
+            RuntimeCommandResult::DeleteAssistantGroup(
+                runtime.delete_assistant_group(request).await?,
+            ),
+            false,
+        ),
+        RuntimeCommand::GetAssistantGroupChat(request) => (
+            RuntimeCommandResult::GetAssistantGroupChat(
+                runtime.get_assistant_group_chat(request).await?,
+            ),
+            false,
+        ),
+        RuntimeCommand::SendAssistantGroupMessage(request) => (
+            RuntimeCommandResult::SendAssistantGroupMessage(
+                services
+                    .runtime
+                    .send_assistant_group_message(request)
+                    .await?,
+            ),
+            false,
+        ),
         RuntimeCommand::ListAssistants {} => (
             RuntimeCommandResult::ListAssistants(runtime.list_assistants().await?),
             false,

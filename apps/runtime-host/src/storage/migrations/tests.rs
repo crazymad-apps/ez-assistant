@@ -1473,6 +1473,11 @@ fn product_upgrade_removes_only_its_backup_after_verified_success() {
         "assistant_chat_deliveries",
         "assistant_contacts",
         "assistant_capability_backfill",
+        "assistant_matters",
+        "assistant_groups",
+        "assistant_group_members",
+        "assistant_group_messages",
+        "assistant_group_files",
     ] {
         actual.tables.remove(table).unwrap();
         assert_eq!(

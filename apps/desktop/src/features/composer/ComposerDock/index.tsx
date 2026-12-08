@@ -739,7 +739,7 @@ const SessionComposerDock = observer(function SessionComposerDock({
       ) : (
         <section className={composerStyles.surface}>
           {!edit && session.proxy && (
-            <div className={styles.proxy_takeover_hint}>当前由主控代理；发送消息后将由你接管并退出代理。</div>
+            <div className={styles.proxy_takeover_hint}>当前由助理代理；发送消息后将由你接管并退出代理。</div>
           )}
           <SlashCommandMenu
             active_index={slash_active_index}
@@ -1925,7 +1925,7 @@ function slashDisabledReason(
     if (!session_commands_available) return '当前 Runtime 不支持会话控制指令';
     return null;
   }
-  if (command_name === '/title' && view?.session.role === 'controller') return '主控标题固定';
+  if (command_name === '/title' && view?.session.role === 'controller') return '助理会话标题固定';
   if (command_name !== '/goal') return null;
   if (view?.goal) return '当前会话已有目标，请先继续或退出现有目标';
   return null;

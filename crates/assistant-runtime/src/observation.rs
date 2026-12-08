@@ -354,7 +354,9 @@ impl ObservationState {
             | AssistantChanged { .. }
             | AssistantChannelsChanged { .. }
             | AssistantContactsChanged { .. }
-            | AssistantConfirmationsChanged { .. } => (None, false),
+            | AssistantConfirmationsChanged { .. }
+            | AssistantGroupsChanged
+            | AssistantGroupChatChanged { .. } => (None, false),
             SidebarOrderChanged => (None, true),
             WorkspaceChanged { workspace_id } => {
                 if let Some(scope) = self.workspaces.get_mut(workspace_id) {

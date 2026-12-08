@@ -11,6 +11,7 @@ import { failureMessage } from '../../AssistantStore';
 import dialogStyles from '../../assistant.module.scss';
 import panelStyles from '../index.module.scss';
 import { ConnectChannelDialog } from '../ConnectChannelDialog';
+import { GroupPermissionDialog } from '../GroupPermissionDialog';
 import { PairingDialog } from '../PairingDialog';
 import { ReceptionDialog, receptionModes } from '../ReceptionDialog';
 import { ScanFeishuDialog } from '../ScanFeishuDialog';
@@ -53,6 +54,7 @@ export const ChannelsSection = observer(function ChannelsSection({ item }: { ite
   const [pairing, setPairing] = useState<PairingView | null>(null);
   const [reception, setReception] = useState<AssistantChannelSnapshot | null>(null);
   const [menu, setMenu] = useState<{ channel: AssistantChannelSnapshot; location: ContextMenuLocation } | null>(null);
+  const [group_guide, setGroupGuide] = useState(false);
   const [busy, setBusy] = useState(false);
   const [action_error, setActionError] = useState('');
   const request = useRef(0);
@@ -255,6 +257,10 @@ export const ChannelsSection = observer(function ChannelsSection({ item }: { ite
                     ? [{ label: '解除主人', disabled: !client, on_select: () => setConfirm({ kind: 'clear_owner' as const, channel: menu.channel }) }]
                     : []),
                   { label: '接待设置', disabled: !client, on_select: () => setReception(menu.channel) },
+                  // 早先接入的飞书应用没有群权限，补开之前不会出现任何群。
+                  ...(menu.channel.platform === 'feishu'
+                    ? [{ label: '群聊权限', on_select: () => setGroupGuide(true) }]
+                    : []),
                   { label: '断开', disabled: !client, on_select: () => setConfirm({ kind: 'disconnect' as const, channel: menu.channel }) },
                 ]
           }
@@ -272,15 +278,23 @@ export const ChannelsSection = observer(function ChannelsSection({ item }: { ite
       )}
       {reception && (
         <ReceptionDialog
-          channel={reception}
+          initial={reception.reception}
+          platform={reception.platform}
           capabilities={item.capabilities}
           on_close={() => setReception(null)}
-          on_saved={(next) => {
-            setChannels(next);
-            setReception(null);
+          save={async (next) => {
+            const result = await client?.assistantChannelCommand({
+              type: 'update_reception',
+              payload: { channel_id: reception.channel_id, reception: next },
+            });
+            if (result?.type === 'update_reception') {
+              setChannels(result.payload.channels);
+              setReception(null);
+            }
           }}
         />
       )}
+      {group_guide && <GroupPermissionDialog on_close={() => setGroupGuide(false)} />}
       {connecting?.scan && (
         <ScanFeishuDialog
           assistant_id={id}

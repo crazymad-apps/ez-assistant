@@ -15,14 +15,17 @@ use assistant_protocol::{
 
 use super::*;
 use crate::{
-    ChannelSendOutcome, ChannelSendRequest, ChatChannelPort, ChatDeliveryState, ChatDeliveryUpdate,
-    ChatPartKind, OutboundPart, PlannedFragment, RuntimeStore, StoredChatDelivery,
+    ChannelRecipient, ChannelSendOutcome, ChannelSendRequest, ChatChannelPort, ChatDeliveryState,
+    ChatDeliveryUpdate, ChatPartKind, OutboundPart, PlannedFragment, RuntimeStore,
+    StoredChatDelivery,
 };
 
 /// 一个分段的最大发送次数（含首次）。
 const MAX_SEND_ATTEMPTS: u32 = 3;
 /// 引用摘要的最大字符数。
 const QUOTE_SUMMARY_CHARS: usize = 40;
+/// 来信引用的原文以此开头。
+const QUOTE_MARK: &str = "「引用」";
 /// 在 Runtime 最近的私聊中查找主人最近来信来源时的扫描范围。
 const SOURCE_SCAN_LIMIT: u32 = 50;
 
@@ -458,12 +461,22 @@ impl AssistantRuntime {
                     channels
                         .into_iter()
                         .find(|c| c.channel_id == contact.channel_id && c.platform == platform)
-                        .map(|c| (c, contact.account))
+                        .map(|c| {
+                            let recipient = if contact.group_reception.is_some() {
+                                ChannelRecipient::Group(contact.account)
+                            } else {
+                                ChannelRecipient::User(contact.account)
+                            };
+                            (c, recipient)
+                        })
                 }),
             None => channels
                 .into_iter()
                 .find(|c| c.platform == platform)
-                .and_then(|c| c.owner.clone().map(|owner| (c, owner.account))),
+                .and_then(|c| {
+                    let owner = c.owner.clone()?;
+                    Some((c, ChannelRecipient::User(owner.account)))
+                }),
         };
         let Some((channel, recipient)) = target.filter(|(c, _)| c.stopped_at_ms.is_none()) else {
             return Ok(Err("channel_removed".to_owned()));
@@ -548,13 +561,21 @@ impl AssistantRuntime {
     }
 }
 
-/// 引用摘要：文字原样，图片与文件以标记代替，超长截断。
+/// 引用摘要：文字原样，图片与文件以标记代替，超长截断。来信自己引用的原文只在没有其他内容时使用。
 fn excerpt(message: &AssistantChatMessage) -> String {
+    let quoted = |part: &AssistantChatPart| match part {
+        AssistantChatPart::Text { text } => text.starts_with(QUOTE_MARK),
+        _ => false,
+    };
+    let only_quote = message.parts.iter().all(quoted);
     let joined = message
         .parts
         .iter()
+        .filter(|part| only_quote || !quoted(part))
         .map(|part| match part {
-            AssistantChatPart::Text { text } => text.clone(),
+            AssistantChatPart::Text { text } => {
+                text.strip_prefix(QUOTE_MARK).unwrap_or(text).to_owned()
+            }
             AssistantChatPart::Image { .. } => "[图片]".to_owned(),
             AssistantChatPart::File { file } => format!("[文件] {}", file.original_name),
         })

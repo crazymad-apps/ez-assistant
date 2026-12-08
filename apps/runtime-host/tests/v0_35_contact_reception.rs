@@ -24,7 +24,6 @@ const OWNER: &str = "064907000000000001";
 const ZHANG: &str = "064907000000000002";
 const LI: &str = "064907000000000003";
 const WAIT: Duration = Duration::from_secs(30);
-const PERSONA: &str = "PERSONA-SECRET 主人的私人习惯";
 
 /// 假模型：每个新输入取出一条预置的答复文字发起 `publish_message`，收到工具结果后以 NO_REPLY
 /// 结束；记录全部请求供断言。
@@ -197,10 +196,10 @@ fn contacts_are_received_only_when_enabled_isolated_and_answered_by_their_own_re
     );
     let mut client = host.connect();
     client.runtime("reload_config", json!({}));
-    // 主人的人设不能进入接待会话。
+    // 主人的记忆不能进入接待会话。
     client.runtime(
-        "set_persona",
-        json!({"expected_revision": 0, "enabled": true, "content": PERSONA}),
+        "create_pinned_memory",
+        json!({"expected_collection_revision":0,"category":"偏好","content":"MEMORY-SECRET","attributes":{}}),
     );
     let assistant = client.runtime(
         "create_assistant",
@@ -277,13 +276,22 @@ fn contacts_are_received_only_when_enabled_isolated_and_answered_by_their_own_re
         "the assistant list previews only the owner's chat"
     );
 
-    // B3：接待会话只有答复与读附件两个工具，提示面向联系人，不带主人的人设。
+    // B3：接待会话只有答复、读附件、换地方继续与记录／查看事项的工具，提示面向联系人，不带主人的记忆。
     let reception = request_with(&script, "ZHANG-ASK");
-    assert_eq!(tool_names(&reception), vec!["publish_message", "read_file"]);
+    assert_eq!(
+        tool_names(&reception),
+        vec![
+            "continue_in_chat",
+            "list_matters",
+            "publish_message",
+            "read_file",
+            "record_matter"
+        ]
+    );
     let prompt = reception["messages"].to_string();
-    assert!(prompt.contains("reception desk"), "{prompt}");
+    assert!(prompt.contains("This chat is with the contact"), "{prompt}");
     assert!(prompt.contains("联系人"), "{prompt}");
-    assert!(!prompt.contains("PERSONA-SECRET"), "owner persona leaked");
+    assert!(!prompt.contains("MEMORY-SECRET"), "owner memory leaked");
 
     // B9：第二位联系人有自己的接待会话，看不到张三的往来。
     script
@@ -320,8 +328,8 @@ fn contacts_are_received_only_when_enabled_isolated_and_answered_by_their_own_re
     let owner_context = owner_request["messages"].to_string();
     assert!(!owner_context.contains("ZHANG-ASK") && !owner_context.contains("LI-ASK"));
     assert!(
-        owner_context.contains("PERSONA-SECRET"),
-        "the persona check above is meaningful: the owner's controller does carry it"
+        owner_context.contains("MEMORY-SECRET"),
+        "the memory check above is meaningful: the owner's controller does carry it"
     );
     assert!(
         tool_names(&owner_request).len() > 2,

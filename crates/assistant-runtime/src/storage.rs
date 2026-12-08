@@ -21,7 +21,19 @@ mod custom_agent;
 mod error;
 mod execution;
 mod goal;
+mod group;
+pub use group::{
+    GROUP_MEMBER_MISSING, GROUP_MESSAGE_ID_PREFIX, GROUP_MISSING, GroupChange, GroupFileLink,
+    GroupHandoff, GroupLookup, GroupRead, GroupReceipt, NewGroupFile, NewGroupMessage,
+    PendingGroupHandoff, StoredGroup, StoredGroupMember,
+};
 mod history;
+mod matter;
+pub use matter::{
+    MATTER_ASSISTANT_MISSING, MATTER_LIMIT_REACHED, MATTER_MISSING, MAX_MATTER_DETAIL_BYTES,
+    MAX_MATTER_SUMMARY_BYTES, MAX_OPEN_MATTERS, MatterChange, MatterDigestCommit,
+    MatterDigestState, MatterFilter, MatterQuery, MatterStatus, StoredMatter,
+};
 mod model_management;
 mod plugin;
 mod schedule;

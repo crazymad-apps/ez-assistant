@@ -270,7 +270,7 @@ struct FrozenWorkspacePromptFactory;
 impl SessionEnvironmentFactory for FrozenWorkspacePromptFactory {
     fn create_environment(
         &self,
-        request: SessionEnvironmentFactoryRequest<'_>,
+        request: crate::SessionEnvironmentFactoryRequest<'_>,
     ) -> Result<PreparedSessionEnvironment, SessionEnvironmentFactoryError> {
         let kind = request.workspace.as_ref().map_or("unbound", |workspace| {
             if workspace.user_directory.is_some() {
@@ -515,7 +515,7 @@ async fn workspace_form_rejects_invalid_labels_and_directory_sets_before_storage
 impl SessionEnvironmentFactory for WorkspacePromptFactory {
     fn create_environment(
         &self,
-        request: SessionEnvironmentFactoryRequest<'_>,
+        request: crate::SessionEnvironmentFactoryRequest<'_>,
     ) -> Result<PreparedSessionEnvironment, SessionEnvironmentFactoryError> {
         let description = request.workspace.as_ref().map_or_else(
             || "unbound".to_owned(),

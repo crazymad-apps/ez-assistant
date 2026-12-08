@@ -6,8 +6,8 @@ use super::{
 };
 use crate::http::{HttpState, ReadyServices};
 use assistant_protocol::{
-    AssistantChatFile, AssistantConfirmationId, AssistantFileId, AssistantId, RuntimeErrorCode,
-    RuntimeErrorInfo,
+    AssistantChatFile, AssistantConfirmationId, AssistantFileId, AssistantGroupId, AssistantId,
+    RuntimeErrorCode, RuntimeErrorInfo,
 };
 use axum::{
     Extension,
@@ -33,6 +33,29 @@ async fn open(
         .resolve_chat_file(id, file)
         .await
         .map_err(|e| e.to_protocol_info())?;
+    open_stored(state, stored).await
+}
+
+async fn open_group(
+    state: &HttpState,
+    services: &ReadyServices,
+    (group, file): (String, String),
+) -> Result<(File, AssistantChatFile, OwnedSemaphorePermit), RuntimeErrorInfo> {
+    let id = AssistantGroupId::new(group).map_err(|_| invalid_request("invalid group identity"))?;
+    let file =
+        AssistantFileId::new(file).map_err(|_| invalid_request("invalid group file identity"))?;
+    let stored = services
+        .runtime
+        .resolve_group_file(id, file)
+        .await
+        .map_err(|e| e.to_protocol_info())?;
+    open_stored(state, stored).await
+}
+
+async fn open_stored(
+    state: &HttpState,
+    stored: assistant_runtime::StoredChatFile,
+) -> Result<(File, AssistantChatFile, OwnedSemaphorePermit), RuntimeErrorInfo> {
     let permit = host::permit(state)?;
     host::read(move || {
         let file = files::open_resolved(Path::new(&stored.blob_path), false)?;
@@ -44,24 +67,17 @@ async fn open(
     .await
 }
 
-pub(in crate::http) async fn download_assistant_chat_file(
-    State(state): State<HttpState>,
-    Extension(services): Extension<Arc<ReadyServices>>,
-    RoutePath(ids): RoutePath<(String, String)>,
-) -> Response {
-    match open(&state, &services, ids).await {
+type Opened = Result<(File, AssistantChatFile, OwnedSemaphorePermit), RuntimeErrorInfo>;
+
+fn download_opened(opened: Opened) -> Response {
+    match opened {
         Ok((file, info, permit)) => host::download(file, Path::new(&info.original_name), permit),
         Err(e) => resource_error(e),
     }
 }
 
-pub(in crate::http) async fn preview_assistant_chat_file(
-    State(state): State<HttpState>,
-    Extension(services): Extension<Arc<ReadyServices>>,
-    RoutePath(ids): RoutePath<(String, String)>,
-    headers: HeaderMap,
-) -> Response {
-    let (file, info, permit) = match open(&state, &services, ids).await {
+async fn preview_opened(opened: Opened, headers: HeaderMap) -> Response {
+    let (file, info, permit) = match opened {
         Ok(result) => result,
         Err(e) => return resource_error(e),
     };
@@ -74,6 +90,40 @@ pub(in crate::http) async fn preview_assistant_chat_file(
         headers,
     )
     .await
+}
+
+pub(in crate::http) async fn download_assistant_chat_file(
+    State(state): State<HttpState>,
+    Extension(services): Extension<Arc<ReadyServices>>,
+    RoutePath(ids): RoutePath<(String, String)>,
+) -> Response {
+    download_opened(open(&state, &services, ids).await)
+}
+
+pub(in crate::http) async fn preview_assistant_chat_file(
+    State(state): State<HttpState>,
+    Extension(services): Extension<Arc<ReadyServices>>,
+    RoutePath(ids): RoutePath<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    preview_opened(open(&state, &services, ids).await, headers).await
+}
+
+pub(in crate::http) async fn download_assistant_group_file(
+    State(state): State<HttpState>,
+    Extension(services): Extension<Arc<ReadyServices>>,
+    RoutePath(ids): RoutePath<(String, String)>,
+) -> Response {
+    download_opened(open_group(&state, &services, ids).await)
+}
+
+pub(in crate::http) async fn preview_assistant_group_file(
+    State(state): State<HttpState>,
+    Extension(services): Extension<Arc<ReadyServices>>,
+    RoutePath(ids): RoutePath<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    preview_opened(open_group(&state, &services, ids).await, headers).await
 }
 
 async fn open_confirmation(

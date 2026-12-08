@@ -747,3 +747,45 @@ $on-image-icon: #fff;
 .hits li[aria-selected="true"] .hit_locate {
   display: block;
 }
+
+// 群成员：头像、名称与移出按钮；移出按钮在悬停或聚焦时出现。
+.members {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  li {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    min-height: var(--ez-control-height-default);
+  }
+  li > span:nth-child(2) {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  li > button { opacity: 0; }
+  li:hover > button,
+  li > button:focus-visible { opacity: 1; }
+}
+.member_face {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--ez-surface-muted);
+  color: var(--ez-text-secondary);
+  overflow: hidden;
+
+  > * { width: 100%; height: 100%; }
+}
+.identity input { flex: 1; min-width: 0; }

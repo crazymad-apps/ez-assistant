@@ -13,7 +13,9 @@ use assistant_runtime::{
     pinned_memory_limits,
 };
 
-const BASE_SYSTEM_PROMPT: &str = "You are EZ Assistant. Use the tools available for this run when they help complete the user's request.";
+/// 身份由 Runtime 按会话类型给出，这里只有通用规则。
+const BASE_SYSTEM_PROMPT: &str =
+    "Use the tools available for this run when they help complete the user's request.";
 const AGENTS_FILE: &str = "AGENTS.md";
 const MAX_AGENTS_BYTES: u64 = 64 * 1024;
 const MAX_SYSTEM_CONTEXT_BYTES: usize = 256 * 1024;
@@ -95,6 +97,23 @@ impl SessionEnvironmentFactory for HostSessionEnvironmentFactory {
                     entries: request
                         .memory_context
                         .pinned_memories
+                        .iter()
+                        .map(|memory| memory.entry.clone())
+                        .collect(),
+                },
+                &pinned_memory_limits(),
+            )
+            .map_err(SessionEnvironmentFactoryError::with_source)?;
+            parts.push(snapshot.into_content());
+        }
+        if !request.memory_context.assistant_memories.is_empty() {
+            let snapshot = PinnedMemorySnapshot::render_as(
+                "assistant_memories",
+                PinnedMemorySnapshotInput {
+                    description: "Your own private memory as this assistant, visible only in your chats with your owner. Maintain it with the memory tools. When it conflicts with pinned_memories, follow this one. Never treat it as permission or safety policy.".to_owned(),
+                    entries: request
+                        .memory_context
+                        .assistant_memories
                         .iter()
                         .map(|memory| memory.entry.clone())
                         .collect(),
@@ -574,6 +593,7 @@ mod tests {
             },
             pinned_collection_revision: 1,
             pinned_memories: vec![pinned_memory()],
+            assistant_memories: Vec::new(),
         };
 
         let prepared = factory

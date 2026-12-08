@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
-import type { AssistantChatPart, AssistantListItem } from '@ez-assistant/protocol';
+import type { AssistantListItem } from '@ez-assistant/protocol';
 import { Button } from '../../components/Button';
 import { copyText } from '../../platform/clipboard';
 import { Icon } from '../../components/Icon';
@@ -13,12 +13,12 @@ import { useRootStore } from '../../stores/RootStoreContext';
 import { SessionNavigation } from '../sessions/SessionNavigation';
 import { AssistantModel, Avatar } from './AssistantList';
 import { AssistantDraftAttachment } from './AssistantDraftAttachment';
-import { failureMessage, chatExcerpt } from './AssistantStore';
+import { chatFilesPath, failureMessage, chatExcerpt } from './AssistantStore';
 import { ChatFile } from './ChatFile';
+import { ChatText, mergeTextParts } from './ChatText';
+import { useMessageActionHover } from './useMessageActionHover';
 import { ConfirmationsBar } from './ConfirmationsBar';
 import { DeliveryNote } from './DeliveryNote';
-import { MarkdownContent } from '../../components/MarkdownContent';
-import { useAppearance } from '../../stores/AppearanceContext';
 import { platformName } from './AssistantInfoPanel/ChannelsSection/display';
 import styles from './assistant.module.scss';
 
@@ -165,53 +165,7 @@ const Chat = observer(function Chat({ item, change_model }: { item: AssistantLis
       mounted.current = false;
     };
   }, [store, id]);
-  useEffect(() => {
-    const viewport = log.current;
-    if (!viewport) return;
-    // 操作条跟随实际命中的气泡或卡片，切窗后 WebView 可能仍保留旧的 :hover 和焦点。
-    let hovered: HTMLElement | null = null;
-    const clearHover = () => {
-      hovered?.removeAttribute('data-pointer-actions');
-      hovered = null;
-    };
-    const reset = () => {
-      clearHover();
-      viewport.removeAttribute('data-keyboard-actions');
-    };
-    const rowAt = (target: EventTarget | null) => {
-      const content = target instanceof Element && viewport.contains(target)
-        ? target.closest(`.${styles.bubble_row}, .${styles.bubble}, .${styles.file}, .${styles.inline_image}`) : null;
-      return content?.closest<HTMLElement>('[data-chat-id]') ?? null;
-    };
-    const usePointer = (event: PointerEvent) => {
-      if (!document.hasFocus()) return;
-      const row = rowAt(event.target);
-      if (row === hovered && !viewport.hasAttribute('data-keyboard-actions')) return;
-      reset();
-      hovered = row;
-      hovered?.setAttribute('data-pointer-actions', '');
-    };
-    const useKeyboard = (event: KeyboardEvent) => {
-      if (document.hasFocus() && !event.metaKey && !event.altKey && !event.ctrlKey) {
-        clearHover();
-        viewport.setAttribute('data-keyboard-actions', '');
-      }
-    };
-    const controller = new AbortController();
-    const options = { signal: controller.signal, capture: true };
-    document.addEventListener('pointermove', usePointer, options);
-    document.addEventListener('pointerdown', usePointer, options);
-    document.addEventListener('keydown', useKeyboard, options);
-    document.addEventListener('pointercancel', reset, options);
-    viewport.addEventListener('pointerleave', clearHover, { signal: controller.signal });
-    viewport.addEventListener('pointerout', (event) => {
-      if (hovered && rowAt(event.relatedTarget) !== hovered) clearHover();
-    }, options);
-    document.addEventListener('visibilitychange', reset, options);
-    window.addEventListener('blur', reset, { signal: controller.signal });
-    window.addEventListener('focus', reset, { signal: controller.signal });
-    return () => controller.abort();
-  }, []);
+  useMessageActionHover(log);
   const setPosition = () => {
     const el = log.current;
     if (!el || !chat.loaded) return;
@@ -409,7 +363,7 @@ const Chat = observer(function Chat({ item, change_model }: { item: AssistantLis
           const parts = mergeTextParts(m.parts);
           const content = parts.map((part, index) => part.type === 'text'
             ? <div key={index} className={styles.bubble}><ChatText text={part.text} markdown={!owner} /></div>
-            : <ChatFile key={part.file.file_id} id={id} file={part.file} inline={part.type === 'image'} />);
+            : <ChatFile key={part.file.file_id} files_path={chatFilesPath(id)} file={part.file} inline={part.type === 'image'} />);
           const first = parts[0];
           const quote_with_text = !!m.reply_to_message_id && first?.type === 'text';
           const divider = !prev || m.created_at_ms - prev.created_at_ms > 300000;
@@ -514,7 +468,7 @@ const Chat = observer(function Chat({ item, change_model }: { item: AssistantLis
               {p.request.parts.map((part, index) => {
                 if (part.type === 'text') return <div key={index} className={styles.bubble}><div className={styles.plain}>{part.text}</div></div>;
                 const file = p.files.find(f => f.file_id === part.file_id);
-                return file && <ChatFile key={file.file_id} id={id} file={file} inline={part.type === 'image'} pending />;
+                return file && <ChatFile key={file.file_id} files_path={chatFilesPath(id)} file={file} inline={part.type === 'image'} pending />;
               })}
               <small>
                 {p.error ? (
@@ -657,27 +611,3 @@ const Chat = observer(function Chat({ item, change_model }: { item: AssistantLis
     </div>
   );
 });
-
-/**
- * 私聊正文。助理回复按 Markdown 渲染（模型难免直接输出 Markdown）；主人自己输入的
- * 文字保持原样，避免把星号、井号等字符当成格式。私聊不解析本地文件引用。
- */
-function ChatText({ text, markdown }: { text: string; markdown: boolean }) {
-  const theme = useAppearance().preset;
-  if (!markdown) return <div className={styles.plain}>{text}</div>;
-  return <div className={styles.rich}><MarkdownContent theme={theme} text={text} /></div>;
-}
-
-/**
- * 一次发布中相邻的多段文字合成一个气泡，段间空一行：它们属于同一条消息，
- * 共用复制与引用，不应看起来像另一条消息。图片和文件仍按原顺序单独展示。
- */
-function mergeTextParts(parts: readonly AssistantChatPart[]): AssistantChatPart[] {
-  const merged: AssistantChatPart[] = [];
-  for (const part of parts) {
-    const last = merged.at(-1);
-    if (part.type === 'text' && last?.type === 'text') merged[merged.length - 1] = { ...last, text: last.text + '\n\n' + part.text };
-    else merged.push(part);
-  }
-  return merged;
-}

@@ -6,6 +6,8 @@ mod assistant_capability;
 mod assistant_channel;
 pub(crate) mod assistant_chat;
 mod assistant_deletion;
+pub(crate) mod assistant_group;
+mod assistant_matters;
 mod assistant_reception;
 mod assistant_work;
 mod legacy_controller;
@@ -48,6 +50,7 @@ mod shutdown;
 pub use shutdown::ShutdownWork;
 mod sidebar;
 mod skills;
+pub(crate) mod system_prompt;
 pub(crate) mod tasks;
 mod title;
 mod tool_assembly;
@@ -94,8 +97,7 @@ use self::tasks::RuntimeTasks;
 use crate::{
     ChildTaskWorkspaceFactory, ModelServiceFactory, NewStoredSession, RecoveredRuntime,
     RunToolFactory, RuntimeConfig, RuntimeConfigSource, RuntimeError, RuntimeResult, RuntimeStore,
-    SessionEnvironmentFactory, SessionEnvironmentFactoryRequest, StoreErrorKind, StoredWorkspace,
-    WorkspaceEnvironmentSource,
+    SessionEnvironmentFactory, StoreErrorKind, StoredWorkspace,
     config::{ConfigRegistry, ConfigSnapshot, project_status},
     delegation::ChildTaskRegistry,
     observation::ObservationCoordinator,
@@ -145,6 +147,8 @@ pub struct AssistantRuntime {
     reception_gate: tokio::sync::Mutex<()>,
     /// 联系人委托与交付的内存待确认登记表；Host 重启即清空，不持久化。
     contact_confirmations: Arc<assistant_reception::ContactConfirmationRegistry>,
+    /// 事项汇总监督者是否已启动。
+    matter_digest_started: std::sync::atomic::AtomicBool,
     /// 每个助理一个外部投递者；值为运行中被再次唤醒的 dirty 位。
     /// 外部投递者，按（助理，收件人）各一个：联系人的慢投递不阻塞主人私聊，同一收件人保持顺序。
     outbound_workers: Mutex<
@@ -368,6 +372,7 @@ impl AssistantRuntime {
             chat_workers: Mutex::new(BTreeMap::new()),
             reception_gate: tokio::sync::Mutex::new(()),
             contact_confirmations: Arc::default(),
+            matter_digest_started: std::sync::atomic::AtomicBool::new(false),
             outbound_workers: Mutex::new(BTreeMap::new()),
             chat_channel_port: std::sync::OnceLock::new(),
             workspace_mutation_gate: AsyncMutex::new(()),
@@ -729,51 +734,53 @@ impl AssistantRuntime {
             .as_ref()
             .map(|workspace_id| self.workspace_for_new_session(workspace_id))
             .transpose()?;
-        // 接待会话及其工作会话面向联系人：不带主人的人设与置顶记忆，避免泄露给联系人。
-        let memory_context = if work.as_ref().is_some_and(|work| work.contact_id.is_some()) {
-            crate::MemoryContextSnapshot::default()
-        } else {
-            self.store
-                .load_memory_context()
-                .await
-                .map_err(|source| RuntimeError::from_store("load memory context", source))?
-        };
-        let prepared = self
-            .session_environment_factory
-            .create_environment(SessionEnvironmentFactoryRequest {
-                session_id: &session_id,
-                workspace: workspace
-                    .as_ref()
-                    .map(|workspace| WorkspaceEnvironmentSource {
-                        workspace_id: &workspace.workspace_id,
-                        label: &workspace.label,
-                        user_directory: workspace.user_directory.as_deref(),
-                        additional_directories: &workspace.additional_directories,
-                        agent_directory: &workspace.agent_directory,
-                    }),
-                memory_context: &memory_context,
-            })
-            .map_err(|source| RuntimeError::SessionEnvironmentBuildFailed { source })?;
         let mut skill_catalog = self
             .prepare_session_skill_catalog(workspace.as_ref().map(workspace_directories))
             .await?;
-        // 助理的会话只冻结名单内的 Skill；之后的变化随输入通知。
-        if let Some(assistant) = &assistant {
-            skill_catalog.retain_allowed(&assistant.snapshot.capabilities);
-        } else if let Some(work) = &work
-            && let Some(settings) = assistant_capability::load(
-                self.store.as_ref(),
-                Some(&work.owner),
-                work.contact_id.as_ref(),
-            )
-            .await?
+        // 助理的会话只包含名单内的 Skill。
+        let work_settings = match &work {
+            Some(work) => {
+                assistant_capability::load(
+                    self.store.as_ref(),
+                    Some(&work.owner),
+                    work.contact_id.as_ref(),
+                    crate::SessionRole::Standard,
+                )
+                .await?
+            }
+            None => None,
+        };
+        if let Some(capabilities) = assistant
+            .as_ref()
+            .map(|assistant| &assistant.snapshot.capabilities)
+            .or(work_settings
+                .as_ref()
+                .map(|settings| &settings.capabilities))
         {
-            skill_catalog.retain_allowed(&settings.capabilities);
+            skill_catalog.retain_allowed(capabilities);
         }
-        let system_prompt = skill_catalog.augment_system_prompt(custom_agents::with_agent_prompt(
-            prepared.system_prompt,
-            work.as_ref().and_then(|work| work.specialist.as_ref()),
-        ));
+        let prepared = self
+            .prompt_sources()
+            .generate(
+                &session_id,
+                workspace.as_ref(),
+                system_prompt::PromptOwner {
+                    new_assistant: assistant.as_ref().map(|assistant| &assistant.snapshot),
+                    assistant_id: assistant
+                        .as_ref()
+                        .map(|assistant| &assistant.snapshot.assistant_id)
+                        .or(work.as_ref().map(|work| &work.owner)),
+                    contact_id: work.as_ref().and_then(|work| work.contact_id.as_ref()),
+                    role,
+                    scheduled: false,
+                    custom_agent: work.as_ref().and_then(|work| work.specialist.as_ref()),
+                    reception_mode: work_settings
+                        .as_ref()
+                        .and_then(|settings| settings.reception_mode),
+                },
+                &skill_catalog,
+            )
+            .await?;
         let _binding = self.model_binding_gate.read().await;
         if let Some(prepared) = &prepared_model {
             prepared.ensure_current(&self.config_registry)?;
@@ -798,8 +805,7 @@ impl AssistantRuntime {
                 title_origin,
                 model_selection,
                 reasoning_effort: None,
-                system_prompt,
-
+                system_prompt: prepared.system_prompt,
                 environment: prepared.environment,
                 current_variant: AgentVariant::Build,
                 approval_mode,
@@ -871,6 +877,16 @@ impl AssistantRuntime {
                 .then_with(|| a.session_id.cmp(&b.session_id))
         });
         Ok(rows)
+    }
+
+    fn prompt_sources(&self) -> system_prompt::PromptSources {
+        system_prompt::PromptSources {
+            store: self.store.clone(),
+            environment_factory: self.session_environment_factory.clone(),
+            workspaces: self.workspaces.clone(),
+            skill_package_source: self.skill_package_source.clone(),
+            plugin: self.plugin.clone(),
+        }
     }
 
     async fn prepare_session_skill_catalog(

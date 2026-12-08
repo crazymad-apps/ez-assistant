@@ -37,6 +37,8 @@ pub use ui::*;
 mod assistant;
 mod assistant_channel;
 pub use assistant_channel::*;
+mod assistant_group;
+pub use assistant_group::*;
 mod memory;
 mod model_management;
 mod permission;
@@ -45,8 +47,8 @@ mod product;
 mod resource;
 pub use assistant::*;
 pub use id::{
-    AssistantChannelId, AssistantConfirmationId, AssistantContactId, AssistantFileId, AssistantId,
-    AssistantMessageId,
+    AssistantChannelId, AssistantConfirmationId, AssistantContactId, AssistantFileId,
+    AssistantGroupId, AssistantId, AssistantMessageId,
 };
 mod sidebar;
 mod skill;
@@ -113,40 +115,39 @@ pub use command::{
     DeleteSessionImpact, DeleteSessionRequest, DeleteSessionResult, ForkSessionRequest,
     ForkSessionResult, GenerateSessionTitleRequest, GenerateSessionTitleResult,
     GetAttachmentRequest, GetAttachmentResult, GetChildTaskRequest, GetChildTaskResult,
-    GetConfigStatusRequest, GetConfigStatusResult, GetControllerPromptRequest,
-    GetControllerPromptResult, GetMemoryCapabilitiesRequest, GetMemoryCapabilitiesResult,
-    GetPermissionDocumentRequest, GetPermissionDocumentResult, GetPersonaRequest, GetPersonaResult,
-    GetRunRequest, GetRunResult, GetSessionMaterializationRequest, GetSessionMaterializationResult,
-    GetSessionRequest, GetSessionResult, GetSkillDetailRequest, GetSkillDetailResult,
-    GetSystemContextRequest, GetSystemContextResult, GetUserMessageEditRequest,
-    GetUserMessageEditResult, GetWorkspaceRequest, GetWorkspaceResult, InputDelivery,
-    InterveneQueuedInputRequest, InterventionNotExecuted, ListArtifactsRequest,
-    ListArtifactsResult, ListAttachmentsRequest, ListAttachmentsResult, ListChildTasksRequest,
-    ListChildTasksResult, ListPendingApprovalsRequest, ListPendingApprovalsResult,
-    ListPinnedMemoriesRequest, ListPinnedMemoriesResult, ListRunsRequest, ListRunsResult,
-    ListSessionsRequest, ListSessionsResult, ListSkillsRequest, ListSkillsResult,
-    ListWorkspacesRequest, ListWorkspacesResult, PinnedMemoryMutationResult,
-    PrepareDeleteSessionRequest, PrepareDeleteSessionResult, ReenterFromUserMessageRequest,
-    ReenterFromUserMessageResult, RegisterWorkspaceRequest, RegisterWorkspaceResult,
-    ReloadConfigRequest, ReloadConfigResult, ReloadControllerPermissionsRequest,
-    ReloadControllerPermissionsResult, ReloadPermissionsRequest, ReloadPermissionsResult,
-    RemoveWorkspaceRequest, RemoveWorkspaceResult, RenameSessionRequest, RenameSessionResult,
+    GetConfigStatusRequest, GetConfigStatusResult, GetMemoryCapabilitiesRequest,
+    GetMemoryCapabilitiesResult, GetPermissionDocumentRequest, GetPermissionDocumentResult,
+    GetPersonaRequest, GetPersonaResult, GetRunRequest, GetRunResult,
+    GetSessionMaterializationRequest, GetSessionMaterializationResult, GetSessionRequest,
+    GetSessionResult, GetSkillDetailRequest, GetSkillDetailResult, GetSystemContextRequest,
+    GetSystemContextResult, GetUserMessageEditRequest, GetUserMessageEditResult,
+    GetWorkspaceRequest, GetWorkspaceResult, InputDelivery, InterveneQueuedInputRequest,
+    InterventionNotExecuted, ListArtifactsRequest, ListArtifactsResult, ListAttachmentsRequest,
+    ListAttachmentsResult, ListChildTasksRequest, ListChildTasksResult,
+    ListPendingApprovalsRequest, ListPendingApprovalsResult, ListPinnedMemoriesRequest,
+    ListPinnedMemoriesResult, ListRunsRequest, ListRunsResult, ListSessionsRequest,
+    ListSessionsResult, ListSkillsRequest, ListSkillsResult, ListWorkspacesRequest,
+    ListWorkspacesResult, PinnedMemoryMutationResult, PrepareDeleteSessionRequest,
+    PrepareDeleteSessionResult, ReenterFromUserMessageRequest, ReenterFromUserMessageResult,
+    RegisterWorkspaceRequest, RegisterWorkspaceResult, ReloadConfigRequest, ReloadConfigResult,
+    ReloadControllerPermissionsRequest, ReloadControllerPermissionsResult,
+    ReloadPermissionsRequest, ReloadPermissionsResult, RemoveWorkspaceRequest,
+    RemoveWorkspaceResult, RenameSessionRequest, RenameSessionResult,
     ReplacePermissionDocumentRequest, ReplacePermissionDocumentResult, RestoreSessionRequest,
     RestoreSessionResult, RestoreWorkspaceRequest, RestoreWorkspaceResult, ResumeGoalRequest,
     ResumeGoalResult, ResumeSessionRequest, ResumeSessionResult, RetryRunRequest, RetryRunResult,
     RuntimeCommand, RuntimeCommandResult, SecretValue, SessionHistoryCleanupStatus,
-    SetAuxiliaryVisionModelRequest, SetControllerPromptRequest, SetControllerPromptResult,
-    SetDefaultModelRequest, SetMessageFeedbackRequest, SetMessageFeedbackResult, SetPersonaRequest,
-    SetPersonaResult, SetSessionApprovalModeRequest, SetSessionApprovalModeResult,
-    SetSessionModelRequest, SetSessionModelResult, SetSessionPinnedRequest, SetSessionPinnedResult,
-    SetSessionReasoningEffortRequest, SetSessionReasoningEffortResult, SetSessionVariantRequest,
-    SetSessionVariantResult, SetSkillEnabledRequest, SetSkillEnabledResult, ShutdownRuntimeRequest,
-    ShutdownRuntimeResult, StopGoalRequest, StopGoalResult, SubmitInputMode, SubmitInputRequest,
-    SubmitInputResult, TestProviderConnectionRequest, TestProviderConnectionResult,
-    UpdatePinnedMemoryRequest, UpdateWorkspaceRequest, UpdateWorkspaceResult,
-    UploadAttachmentResult, UserMessageEditBlockedReason, UserMessageEditPreparation,
-    UserMessageMcpEdit, UserMessageSkillEdit, ValidateModelConnectionRequest,
-    ValidateModelConnectionResult,
+    SetAuxiliaryVisionModelRequest, SetDefaultModelRequest, SetMessageFeedbackRequest,
+    SetMessageFeedbackResult, SetPersonaRequest, SetPersonaResult, SetSessionApprovalModeRequest,
+    SetSessionApprovalModeResult, SetSessionModelRequest, SetSessionModelResult,
+    SetSessionPinnedRequest, SetSessionPinnedResult, SetSessionReasoningEffortRequest,
+    SetSessionReasoningEffortResult, SetSessionVariantRequest, SetSessionVariantResult,
+    SetSkillEnabledRequest, SetSkillEnabledResult, ShutdownRuntimeRequest, ShutdownRuntimeResult,
+    StopGoalRequest, StopGoalResult, SubmitInputMode, SubmitInputRequest, SubmitInputResult,
+    TestProviderConnectionRequest, TestProviderConnectionResult, UpdatePinnedMemoryRequest,
+    UpdateWorkspaceRequest, UpdateWorkspaceResult, UploadAttachmentResult,
+    UserMessageEditBlockedReason, UserMessageEditPreparation, UserMessageMcpEdit,
+    UserMessageSkillEdit, ValidateModelConnectionRequest, ValidateModelConnectionResult,
 };
 pub use config::{
     ConfigurationIssue, ConfigurationIssueCode, ConfigurationState, ConfigurationStatus,
@@ -209,9 +210,8 @@ pub use mcp::{
     TestMcpServerResult,
 };
 pub use memory::{
-    ControllerPromptSnapshot, MemoryAttributeValue, MemoryCapabilities, PersonaSnapshot,
-    PinnedMemoryCollectionSnapshot, PinnedMemoryCreatedBy, PinnedMemorySnapshot,
-    SystemContextSnapshot,
+    MemoryAttributeValue, MemoryCapabilities, PersonaSnapshot, PinnedMemoryCollectionSnapshot,
+    PinnedMemoryCreatedBy, PinnedMemorySnapshot, SystemContextSnapshot,
 };
 pub use permission::{
     CreatePermissionGrantRequest, CreatePermissionGrantResult, ListPermissionGrantsRequest,

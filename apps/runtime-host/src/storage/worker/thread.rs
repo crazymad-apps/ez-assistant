@@ -188,9 +188,6 @@ pub(super) fn run_worker(
             Command::InvalidateServerHistoryBindings { key, reply } => {
                 let _ = reply.send(engine.invalidate_server_history_bindings(key));
             }
-            Command::InvalidateControllerServerHistoryBindings { key, reply } => {
-                let _ = reply.send(engine.invalidate_controller_server_history_bindings(key));
-            }
             Command::GetModelFixedConfig { selection, reply } => {
                 let _ = reply.send(engine.get_model_fixed_config(selection));
             }
@@ -294,17 +291,61 @@ pub(super) fn run_worker(
             Command::SetPersona { mutation, reply } => {
                 let _ = reply.send(engine.set_persona(mutation));
             }
-            Command::GetControllerPrompt { reply } => {
-                let _ = reply.send(engine.get_controller_prompt());
+            Command::AssistantGroups { lookup, reply } => {
+                let _ = reply.send(engine.assistant_groups(lookup));
             }
-            Command::SetControllerPrompt { mutation, reply } => {
-                let _ = reply.send(engine.set_controller_prompt(mutation));
+            Command::SaveAssistantGroup { change, reply } => {
+                let _ = reply.send(engine.save_assistant_group(change));
             }
-            Command::ListPinnedMemories { reply } => {
-                let _ = reply.send(engine.list_pinned_memories());
+            Command::GroupMessages { read, reply } => {
+                let _ = reply.send(engine.group_messages(read));
             }
-            Command::MutatePinnedMemory { mutation, reply } => {
-                let _ = reply.send(engine.mutate_pinned_memory(mutation));
+            Command::AppendGroupMessage { message, reply } => {
+                let _ = reply.send(engine.append_group_message(message));
+            }
+            Command::SaveGroupFile { file, reply } => {
+                let _ = reply.send(engine.save_group_file(file));
+            }
+            Command::GetGroupFile {
+                group_id,
+                file_id,
+                reply,
+            } => {
+                let _ = reply.send(engine.get_group_file(group_id, file_id));
+            }
+            Command::LinkGroupFile { link, reply } => {
+                let _ = reply.send(engine.link_group_file(link));
+            }
+            Command::PendingGroupHandoffs {
+                assistant_id,
+                reply,
+            } => {
+                let _ = reply.send(engine.pending_group_handoffs(assistant_id));
+            }
+            Command::RecordGroupHandoff { handoff, reply } => {
+                let _ = reply.send(engine.record_group_handoff(handoff));
+            }
+            Command::AssistantMatters { query, reply } => {
+                let _ = reply.send(engine.assistant_matters(query));
+            }
+            Command::SaveMatter { change, reply } => {
+                let _ = reply.send(engine.save_matter(change));
+            }
+            Command::MatterDigestStates { reply } => {
+                let _ = reply.send(engine.matter_digest_states());
+            }
+            Command::CommitMatterDigest { commit, reply } => {
+                let _ = reply.send(engine.commit_matter_digest(commit));
+            }
+            Command::LoadPinnedCollection { scope, reply } => {
+                let _ = reply.send(engine.load_pinned_collection(&scope));
+            }
+            Command::MutatePinnedMemory {
+                scope,
+                mutation,
+                reply,
+            } => {
+                let _ = reply.send(engine.mutate_pinned_memory(&scope, mutation));
             }
             Command::RegisterWorkspace {
                 registration,
@@ -378,6 +419,15 @@ pub(super) fn run_worker(
             } => {
                 let _ =
                     reply.send(engine.set_channel_reception(channel_id, reception, updated_at_ms));
+            }
+            Command::SetGroupReception {
+                contact_id,
+                reception,
+                updated_at_ms,
+                reply,
+            } => {
+                let _ =
+                    reply.send(engine.set_group_reception(contact_id, reception, updated_at_ms));
             }
             Command::UpsertAssistantContact { contact, reply } => {
                 let _ = reply.send(engine.upsert_assistant_contact(contact));

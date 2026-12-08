@@ -1,6 +1,9 @@
 //! 父 Run 编译时取一份助理设置，子任务、私聊发布和工具网关共用同一执行边界。
 use super::assistant::lookup_assistant;
-use crate::{AssistantLookup, RuntimeError, RuntimeResult, RuntimeStore};
+use crate::{
+    AssistantLookup, RuntimeError, RuntimeResult, RuntimeStore, SessionRole,
+    session::SessionController,
+};
 use agent_tools::ToolSetSnapshot;
 use assistant_protocol::{
     AssistantCapabilities, AssistantContactId, AssistantId, AssistantReceptionMode,
@@ -13,7 +16,7 @@ pub(super) struct ExecutionSettings {
     pub(super) reception_mode: Option<AssistantReceptionMode>,
 }
 
-/// 非自行办理接待会话的有效能力：全部禁止、三项白名单为空。
+/// 仅答复与委托办理的接待聊天（及仅答复下的工作会话）的有效能力：全部禁止、三项白名单为空。
 pub(super) fn restricted_reception_capabilities() -> AssistantCapabilities {
     AssistantCapabilities {
         deny_shell: true,
@@ -44,38 +47,57 @@ fn intersect_names(assistant: &[String], reception: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// 读取会话当前适用的助理设置；协作模式的会话没有。
+pub(super) async fn for_session(
+    store: &dyn RuntimeStore,
+    session: &SessionController,
+) -> RuntimeResult<Option<ExecutionSettings>> {
+    load(
+        store,
+        session.assistant_id.as_ref(),
+        session.contact_id.as_ref(),
+        session.role()?,
+    )
+    .await
+}
+
 pub(super) async fn load(
     store: &dyn RuntimeStore,
     id: Option<&AssistantId>,
     contact_id: Option<&AssistantContactId>,
+    role: SessionRole,
 ) -> RuntimeResult<Option<ExecutionSettings>> {
     let Some(id) = id else { return Ok(None) };
     let assistant = lookup_assistant(store, AssistantLookup::Id(id.clone()))
         .await?
         .ok_or(RuntimeError::AssistantNotFound)?;
     let settings = assistant.item.assistant;
+    // 工作会话和助理的定时任务使用工作模型，聊天使用聊天模型。
+    let model = settings
+        .work_model_selection
+        .filter(|_| role != SessionRole::Controller)
+        .or(settings.model_selection);
     let Some(contact_id) = contact_id else {
         return Ok(Some(ExecutionSettings {
-            model: settings.model_selection,
+            model,
             capabilities: settings.capabilities,
             reception_mode: None,
         }));
     };
-    let channel_id = store
+    let contact = store
         .assistant_contacts(id.clone())
         .await
         .map_err(|source| RuntimeError::from_store("load assistant contacts", source))?
         .into_iter()
-        .find(|item| &item.contact_id == contact_id)
-        .map(|item| item.channel_id);
-    let reception = if let Some(channel_id) = channel_id {
+        .find(|item| &item.contact_id == contact_id);
+    let reception = if let Some(contact) = contact {
         store
             .assistant_channels()
             .await
             .map_err(|source| RuntimeError::from_store("load assistant channels", source))?
             .into_iter()
-            .find(|channel| channel.channel_id == channel_id)
-            .map(|channel| channel.reception)
+            .find(|channel| channel.channel_id == contact.channel_id)
+            .map(|channel| contact.reception(&channel).clone())
     } else {
         None
     };
@@ -84,6 +106,13 @@ pub(super) async fn load(
             AssistantReceptionMode::SelfService,
             intersect_capabilities(&settings.capabilities, &reception.permissions),
         ),
+        // 委托办理时为同事做的后台工作按助理自身设置执行；接待聊天本身仍全部禁止。
+        Some(reception)
+            if reception.mode == AssistantReceptionMode::Delegate
+                && role != SessionRole::Controller =>
+        {
+            (AssistantReceptionMode::Delegate, settings.capabilities)
+        }
         Some(reception) => (reception.mode, restricted_reception_capabilities()),
         None => (
             AssistantReceptionMode::ReplyOnly,
@@ -91,7 +120,7 @@ pub(super) async fn load(
         ),
     };
     Ok(Some(ExecutionSettings {
-        model: settings.model_selection,
+        model,
         capabilities,
         reception_mode: Some(reception_mode),
     }))
@@ -107,6 +136,14 @@ pub(super) fn strip_contact_unsafe_tools(mut tools: ToolSetSnapshot) -> ToolSetS
         "recall_memory",
         "submit_feedback",
     ] {
+        tools = tools.without_tool(name);
+    }
+    tools
+}
+
+/// 助理的工作会话只读全局记忆：保留列出，移除写入工具。需要记住的事由工作汇报带回助理。
+pub(super) fn strip_memory_writes(mut tools: ToolSetSnapshot) -> ToolSetSnapshot {
+    for name in ["pin_memory", "update_pinned_memory", "unpin_memory"] {
         tools = tools.without_tool(name);
     }
     tools

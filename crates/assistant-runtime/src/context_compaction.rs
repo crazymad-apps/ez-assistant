@@ -27,6 +27,7 @@ use crate::{
     ContextReplacement, ContextReplacementResult, ContextReplacementTarget, RuntimeError,
     RuntimeResult, RuntimeStore, StoreError, StoreErrorKind,
     observation::ObservationCoordinator,
+    runtime::system_prompt::{self, PromptSources},
     session::{ActiveSessionCompaction, SessionController},
 };
 
@@ -58,12 +59,16 @@ pub(crate) struct AutomaticCompactionInput {
 }
 
 /// 父、子 Agent 共用的冻结压缩能力；它复用本 Run 的模型服务和 System Prompt。
+#[derive(Clone)]
 pub(crate) struct RuntimeContextCompactor {
     model: Arc<dyn ModelService>,
     system_prompt: SystemPromptSnapshot,
     strategy: RollingSummarySameModel,
     manual_request: Option<ModelRequestConfig>,
     restored_context: Vec<agent_types::UserMessage>,
+    /// 只有会话的压缩会重建系统提示词；子任务为空。
+    prompt_sources: Option<PromptSources>,
+    rebuilt_prompt: Option<SystemPromptSnapshot>,
 }
 
 impl RuntimeContextCompactor {
@@ -104,6 +109,8 @@ impl RuntimeContextCompactor {
             strategy: RollingSummarySameModel::new(policy),
             manual_request,
             restored_context: Vec::new(),
+            prompt_sources: None,
+            rebuilt_prompt: None,
         }
     }
 
@@ -117,6 +124,41 @@ impl RuntimeContextCompactor {
         self
     }
 
+    pub(crate) fn with_prompt_sources(mut self, sources: PromptSources) -> Self {
+        self.prompt_sources = Some(sources);
+        self
+    }
+
+    /// 按当前内容生成新的系统提示词，供本次压缩使用；随压缩结果一起提交后才生效。
+    pub(crate) async fn with_rebuilt_prompt(
+        &self,
+        session: &SessionController,
+    ) -> RuntimeResult<Self> {
+        let mut compactor = self.clone();
+        if let Some(sources) = &self.prompt_sources {
+            let prompt = sources.rebuild(session).await?.system_prompt;
+            let capabilities = self.restored_context.iter().flat_map(|context| {
+                context.parts.iter().filter_map(|part| match part {
+                    agent_types::UserPart::InternalContext(part)
+                        if part.kind != "mcp_server_selection" =>
+                    {
+                        Some(part.text.clone())
+                    }
+                    _ => None,
+                })
+            });
+            compactor.rebuilt_prompt = Some(system_prompt::insert_before_directories(
+                prompt,
+                capabilities,
+            ));
+        }
+        Ok(compactor)
+    }
+
+    pub(crate) fn rebuilt_prompt(&self) -> Option<SystemPromptSnapshot> {
+        self.rebuilt_prompt.clone()
+    }
+
     fn restore_context(
         &self,
         replacement: &mut ConversationSnapshot,
@@ -125,13 +167,20 @@ impl RuntimeContextCompactor {
             InternalBoundaryCoordinator, InternalBoundaryRequest, InternalBoundarySource,
         };
         use agent_types::UserPart;
-        let mut restored: Option<agent_types::UserMessage> = None;
+        // 新提示词已包含的内容不再补回；保留的最近消息中若有过时内容，用最新内容覆盖它。
+        let (known, mut restored) = match &self.rebuilt_prompt {
+            Some(prompt) => (
+                system_prompt::with_prompt_context(replacement.clone(), prompt),
+                system_prompt::updates(replacement, prompt, prompt)?,
+            ),
+            None => (replacement.clone(), None),
+        };
         for context in &self.restored_context {
             for part in &context.parts {
                 let UserPart::InternalContext(expected) = part else {
                     continue;
                 };
-                let actual = replacement.messages.iter().rev().find_map(|message| {
+                let actual = known.messages.iter().rev().find_map(|message| {
                     let ConversationMessage::User(user) = message else {
                         return None;
                     };
@@ -259,10 +308,7 @@ impl RuntimeContextCompactor {
     pub(crate) fn with_model(&self, model: Arc<dyn ModelService>) -> Self {
         Self {
             model,
-            system_prompt: self.system_prompt.clone(),
-            strategy: self.strategy.clone(),
-            manual_request: self.manual_request.clone(),
-            restored_context: self.restored_context.clone(),
+            ..self.clone()
         }
     }
 
@@ -344,7 +390,11 @@ impl RuntimeContextCompactor {
         let StrategyOutcome::Candidate(mut candidate) = outcome else {
             return Ok(outcome);
         };
-        let programmatic_context = memory::derive_pinned_memory_context(&product_history)?;
+        // 重建的系统提示词已包含最新记忆。
+        let programmatic_context = match &self.rebuilt_prompt {
+            Some(_) => None,
+            None => memory::derive_pinned_memory_context(&product_history)?,
+        };
         let summary = candidate
             .replacement
             .messages
@@ -749,6 +799,7 @@ pub(crate) fn validate_session_replacement(
 pub(crate) fn install_session_replacement(
     session: &SessionController,
     conversation: ConversationSnapshot,
+    system_prompt: Option<SystemPromptSnapshot>,
     committed: &ContextReplacementResult,
     events: &ObservationCoordinator,
 ) -> RuntimeResult<()> {
@@ -769,6 +820,9 @@ pub(crate) fn install_session_replacement(
         state.message_count = committed.product_message_count;
         state.body_generation = committed.result_generation;
         state.context_measurements.clear();
+        if let Some(prompt) = system_prompt {
+            session.replace_system_prompt(prompt)?;
+        }
         Ok((
             (),
             Some(RuntimeEvent::ConversationCommitted {
@@ -832,6 +886,7 @@ pub(crate) async fn compact_parent_context(
         None,
     )?;
     let outcome: Result<ConversationSnapshot, RuntimeCompactionError> = async {
+        let compactor = compactor.with_rebuilt_prompt(&session).await?;
         let product_history = store.load_conversation(session.id()).await?;
         let replacement = compactor
             .compact(
@@ -852,6 +907,7 @@ pub(crate) async fn compact_parent_context(
             ContextReplacement {
                 target: target.clone(),
                 conversation: replacement.clone(),
+                system_prompt: compactor.rebuilt_prompt(),
                 changed_at_ms: crate::runtime::now_ms()?,
             },
             source_generation,
@@ -867,7 +923,13 @@ pub(crate) async fn compact_parent_context(
                 )
             },
             |committed| {
-                install_session_replacement(&session, replacement.clone(), committed, &events)?;
+                install_session_replacement(
+                    &session,
+                    replacement.clone(),
+                    compactor.rebuilt_prompt(),
+                    committed,
+                    &events,
+                )?;
                 guard.finish(SessionCompactionFinishedOutcome::Compacted {
                     source_generation: committed.source_generation,
                     result_generation: committed.result_generation,
@@ -929,6 +991,7 @@ pub(crate) async fn compact_child_context(
                 child_task_id: task.id().clone(),
             },
             conversation: replacement.clone(),
+            system_prompt: None,
             changed_at_ms: crate::runtime::now_ms()?,
         },
         source_generation,

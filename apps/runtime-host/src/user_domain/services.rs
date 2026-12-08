@@ -303,6 +303,8 @@ pub(super) async fn initialize(
     {
         eprintln!("event=assistant_restart_notification_scan_failed error={error}");
     }
+    // v0.36.0：定时把同事和群里有变化的事项交给各助理。
+    runtime.start_matter_digests();
     let (speech_service, speech) = SpeechService::with_slots(source, &owner.speech_slots);
     let (gateway, gateway_handle) = DeviceGatewayService::new(
         user_home.to_path_buf(),

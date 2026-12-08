@@ -5,7 +5,7 @@
 
 use assistant_protocol::{AssistantChannelPlatform, SecretValue};
 use assistant_runtime::{
-    ChatFragmentKind, ChatPartKind, OutboundPart, OutboundQuote, PlannedFragment,
+    ChannelRecipient, ChatFragmentKind, ChatPartKind, OutboundPart, OutboundQuote, PlannedFragment,
 };
 
 use super::{dingtalk, feishu};
@@ -69,7 +69,8 @@ impl SendFailure {
 #[derive(Debug, Eq, PartialEq)]
 pub(super) struct Incoming {
     pub(super) message_id: String,
-    pub(super) single_chat: bool,
+    /// 群来信所在的群；单聊为空。
+    pub(super) group: Option<IncomingGroup>,
     /// 本组织成员的账号；组织外账号和机器人没有。
     pub(super) sender_account: Option<String>,
     /// 平台随来信提供的昵称；没有时为空。
@@ -77,6 +78,17 @@ pub(super) struct Incoming {
     pub(super) items: Vec<Item>,
     /// 被引用消息的平台 ID 与平台给出的原文。
     pub(super) quote: Option<(String, String)>,
+    /// 群来信自带的被引用内容；平台不提供时为空，另行读取。
+    pub(super) quoted: Option<Vec<Item>>,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub(super) struct IncomingGroup {
+    pub(super) account: String,
+    /// 平台随来信提供的群名；没有时为空。
+    pub(super) name: String,
+    /// 是否 @ 了本机器人；`@所有人` 不算。
+    pub(super) mentioned: bool,
 }
 
 /// 来信中的一项内容，保持平台给出的顺序。`resource` 是平台自行解释的附件标识。
@@ -154,6 +166,13 @@ impl PlatformClient {
         }
     }
 
+    pub(super) fn platform(&self) -> AssistantChannelPlatform {
+        match self {
+            Self::DingTalk(_) => AssistantChannelPlatform::DingTalk,
+            Self::Feishu(_) => AssistantChannelPlatform::Feishu,
+        }
+    }
+
     /// 连接前的真实校验：令牌与长连接地址都能取得才认为凭据可用。
     pub(super) async fn verify(&mut self) -> Result<(), ApiError> {
         match self {
@@ -162,17 +181,26 @@ impl PlatformClient {
         }
     }
 
-    pub(super) fn parse(&self, data: &str) -> Option<Incoming> {
+    pub(super) async fn parse(&mut self, data: &str) -> Option<Incoming> {
         match self {
             Self::DingTalk(_) => dingtalk::inbound::parse(data),
-            Self::Feishu(_) => feishu::inbound::parse(data),
+            Self::Feishu(client) => {
+                let event = serde_json::from_str(data).ok()?;
+                // 只有群来信需要识别是否 @ 了本机器人。
+                let bot_id = if feishu::inbound::is_group(&event) {
+                    client.bot_id().await
+                } else {
+                    None
+                };
+                feishu::inbound::parse(&event, bot_id.as_deref())
+            }
         }
     }
 
     /// 发送一个分段，返回平台回执。
     pub(super) async fn send(
         &mut self,
-        recipient: &str,
+        recipient: &ChannelRecipient,
         kind: ChatFragmentKind,
         content: Vec<OutboundPart>,
         quote: Option<OutboundQuote>,
@@ -188,13 +216,9 @@ impl PlatformClient {
     }
 
     /// 发送一段不入 IM 的文本，如配对结果和待确认提醒。
-    pub(super) async fn send_text(
-        &mut self,
-        recipient: &str,
-        text: &str,
-    ) -> Result<(), SendFailure> {
+    pub(super) async fn send_text(&mut self, account: &str, text: &str) -> Result<(), SendFailure> {
         self.send(
-            recipient,
+            &ChannelRecipient::User(account.to_owned()),
             ChatFragmentKind::Text,
             vec![OutboundPart::Text(text.to_owned())],
             None,
@@ -226,6 +250,24 @@ impl PlatformClient {
         match self {
             Self::DingTalk(_) => None,
             Self::Feishu(client) => client.union_id(open_id).await,
+        }
+    }
+
+    /// 来信不带群名的平台按群标识查询；查不到时返回 `None`。
+    pub(super) async fn group_name(&mut self, account: &str) -> Option<String> {
+        match self {
+            Self::DingTalk(_) => None,
+            Self::Feishu(client) => client.group_name(account).await,
+        }
+    }
+
+    /// 读取群里被引用的一条消息；读取不到时返回 `None`。
+    pub(super) async fn quoted_items(&mut self, message_id: &str) -> Option<Vec<Item>> {
+        match self {
+            Self::DingTalk(_) => None,
+            Self::Feishu(client) => {
+                feishu::inbound::quoted_items(&client.message(message_id).await?)
+            }
         }
     }
 

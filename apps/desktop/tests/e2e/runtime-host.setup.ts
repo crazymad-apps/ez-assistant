@@ -207,8 +207,8 @@ async function startFakeProvider(): Promise<FakeProvider> {
       if (!Array.isArray(message.content)) return "";
       return message.content.map((part: { text?: string }) => part.text ?? "").join("\n");
     }).findLast((text) => text.startsWith("F05_RESOURCES\n"));
-    const schedule_summary = body.messages?.some((message) => message.role === "system"
-      && JSON.stringify(message.content).includes("The current input is the result of a scheduled task."));
+    const schedule_summary = JSON.stringify(body.messages?.findLast((message) => message.role === "user") ?? "")
+      .includes("The current input is the result of a scheduled task.");
     const im_test = can_publish && JSON.stringify(body.messages ?? []).includes("F01_IM_CHECK");
     const purchase = purchaseFixture(body.messages ?? []);
     if (typeof purchase === 'string') {

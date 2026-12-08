@@ -313,6 +313,9 @@ async fn reception_modes_enforce_tool_whitelists_intersection_and_mcp_management
 
     let assistant = runtime
         .create_assistant(CreateAssistantRequest {
+            work_model_selection: None,
+            work_instructions: String::new(),
+            digest_interval_minutes: None,
             name: "客服".into(),
             model_selection: None,
             specialist_agents: vec![],
@@ -352,6 +355,7 @@ async fn reception_modes_enforce_tool_whitelists_intersection_and_mcp_management
                 remote_message_id: msg_id,
                 sender_account: "zhang-1".into(),
                 sender_name: "张三".into(),
+                group_account: None,
                 parts: vec![assistant_protocol::AssistantChatInputPart::Text { text }],
                 quote: None,
             })
@@ -436,6 +440,9 @@ async fn reception_modes_enforce_tool_whitelists_intersection_and_mcp_management
     // 2. 助理收紧 deny_file_access=true（接待仍为 false）→ 下一轮立刻生效，文件写工具消失。
     runtime
         .update_assistant(UpdateAssistantRequest {
+            work_model_selection: None,
+            work_instructions: None,
+            digest_interval_minutes: None,
             assistant_id: assistant.assistant_id.clone(),
             name: None,
             model_selection: None,
@@ -491,9 +498,17 @@ async fn reception_modes_enforce_tool_whitelists_intersection_and_mcp_management
     assert_eq!(
         delegate_tools,
         vec![
+            "answer_work_session_question".to_owned(),
+            "archive_work_session".to_owned(),
+            "continue_in_chat".to_owned(),
+            "create_work_session".to_owned(),
             "delegate_to_owner_assistant".to_owned(),
+            "list_matters".to_owned(),
+            "list_work_sessions".to_owned(),
             "publish_message".to_owned(),
             "read_file".to_owned(),
+            "record_matter".to_owned(),
+            "send_to_work_session".to_owned(),
         ]
     );
 
@@ -522,7 +537,13 @@ async fn reception_modes_enforce_tool_whitelists_intersection_and_mcp_management
     .await;
     assert_eq!(
         reply_tools,
-        vec!["publish_message".to_owned(), "read_file".to_owned()]
+        vec![
+            "continue_in_chat".to_owned(),
+            "list_matters".to_owned(),
+            "publish_message".to_owned(),
+            "read_file".to_owned(),
+            "record_matter".to_owned(),
+        ]
     );
 }
 
@@ -578,6 +599,9 @@ async fn controller_permission_grants_are_never_consumed_by_reception_sessions()
 
     let assistant = runtime
         .create_assistant(CreateAssistantRequest {
+            work_model_selection: None,
+            work_instructions: String::new(),
+            digest_interval_minutes: None,
             name: "有授权".into(),
             model_selection: None,
             specialist_agents: vec![],
@@ -645,6 +669,7 @@ async fn controller_permission_grants_are_never_consumed_by_reception_sessions()
             remote_message_id: "grant-msg-1".into(),
             sender_account: "zhang-1".into(),
             sender_name: "张三".into(),
+            group_account: None,
             parts: vec![assistant_protocol::AssistantChatInputPart::Text {
                 text: "请读取主人目录".into(),
             }],
@@ -771,6 +796,9 @@ async fn volatile_store_isolates_contact_work_sessions_and_enforces_independent_
             owner_ctrl.clone(),
             Some(crate::NewAssistant {
                 snapshot: assistant_protocol::AssistantSnapshot {
+                    work_model_selection: None,
+                    work_instructions: String::new(),
+                    digest_interval_minutes: 60,
                     assistant_id: assistant_id.clone(),
                     name: "测试".into(),
                     avatar_hash: None,

@@ -153,7 +153,7 @@ export const SessionHeader = observer(function SessionHeader({ session, sidebar_
         )}
         {store.remote_device && <span className={styles.session_role_badge}>{store.network.label(store.navigation.target_device)}</span>}
         {session && is_controller && (
-          <span className={styles.session_role_badge}>主控</span>
+          <span className={styles.session_role_badge}>助理</span>
         )}
         {session?.custom_agent && <span className={styles.session_role_badge} title="创建会话时冻结的智能体配置">
           {session.custom_agent.name} · {session.custom_agent.source.type === "center" ? "企业" : "个人"}

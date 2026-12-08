@@ -140,6 +140,8 @@ pub enum ContextReplacementTarget {
 pub struct ContextReplacement {
     pub target: ContextReplacementTarget,
     pub conversation: ConversationSnapshot,
+    /// 会话压缩时重建的系统提示词；子任务为空。
+    pub system_prompt: Option<agent_model::SystemPromptSnapshot>,
     pub changed_at_ms: i64,
 }
 
@@ -383,11 +385,10 @@ pub fn merge_context_replacement_with_product_history(
         && user.origin == agent_types::UserMessageOrigin::Runtime
         && user.transcript_visibility == agent_types::TranscriptVisibility::Hidden
         && !user.parts.is_empty()
-        && user.parts.len() <= 2
         && user.parts.iter().all(|part| {
             matches!(part,
             agent_types::UserPart::InternalContext(part) if matches!(part.kind.as_str(),
-                "mcp_server_directory" | "mcp_server_selection" | "shell_environment"))
+                "mcp_server_directory" | "mcp_server_selection" | "shell_environment" | "system_prompt_update"))
         })
     {
         retained = &retained[..retained.len() - 1];

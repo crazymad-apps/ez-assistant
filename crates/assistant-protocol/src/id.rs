@@ -111,6 +111,11 @@ define_identifier!(AssistantId, "assistant_id");
 define_identifier!(AssistantMessageId, "assistant_message_id");
 define_identifier!(AssistantFileId, "assistant_file_id");
 define_identifier!(
+    /// 主人建的内置群。
+    AssistantGroupId,
+    "assistant_group_id"
+);
+define_identifier!(
     /// 助理在一个外部平台上的机器人连接。
     AssistantChannelId,
     "assistant_channel_id"

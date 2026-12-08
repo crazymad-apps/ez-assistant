@@ -13,7 +13,54 @@ use super::{
 };
 
 impl StorageEngine {
+    /// 先写入重建的系统提示词，再切换正文；正文失败时还原提示词。
+    /// 两步之间退出也安全：会话下次输入会把聊天中过时的内容重新告知。
     pub(super) fn replace_context(
+        &mut self,
+        mut replacement: ContextReplacement,
+    ) -> StorageResult<ContextReplacementResult> {
+        let (ContextReplacementTarget::Run { session_id, .. }
+        | ContextReplacementTarget::IdleSession { session_id, .. }) = &replacement.target
+        else {
+            return self.replace_conversation(replacement);
+        };
+        let Some(prompt) = replacement.system_prompt.take() else {
+            return self.replace_conversation(replacement);
+        };
+        let session_id = session_id.clone();
+        let prompt = serde_json::to_string(&prompt)
+            .map_err(|source| internal_error("system prompt could not be serialized", source))?;
+        let previous: String = self
+            .connection
+            .query_row(
+                "SELECT system_prompt_json FROM sessions WHERE session_id = ?1",
+                [session_id.as_str()],
+                |row| row.get(0),
+            )
+            .map_err(|source| internal_error("system prompt could not be loaded", source))?;
+        self.write_system_prompt(&session_id, &prompt)?;
+        let result = self.replace_conversation(replacement);
+        if result.is_err() {
+            self.write_system_prompt(&session_id, &previous)?;
+        }
+        result
+    }
+
+    fn write_system_prompt(
+        &self,
+        session_id: &assistant_protocol::SessionId,
+        prompt: &str,
+    ) -> StorageResult<()> {
+        self.connection
+            .execute(
+                "UPDATE sessions SET system_prompt_json = ?1 WHERE session_id = ?2",
+                params![prompt, session_id.as_str()],
+            )
+            .map(drop)
+            .map_err(|source| database_write_error("system prompt could not be saved", source))
+    }
+
+    fn replace_conversation(
         &mut self,
         replacement: ContextReplacement,
     ) -> StorageResult<ContextReplacementResult> {

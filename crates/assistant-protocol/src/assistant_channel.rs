@@ -6,7 +6,9 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{AssistantChannelId, AssistantId, SecretValue};
+use crate::{
+    AssistantChannelId, AssistantContactId, AssistantId, ListAssistantContactsResult, SecretValue,
+};
 
 /// 外部渠道平台。
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize, TS)]
@@ -190,6 +192,14 @@ pub struct UpdateAssistantChannelReceptionRequest {
     pub reception: AssistantChannelReception,
 }
 
+/// 替换一个群的接待设置，`enabled` 表示是否启用该群；已在等待主人确认的事项不受影响。
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[ts(export_to = "assistant-protocol.ts")]
+pub struct UpdateAssistantGroupReceptionRequest {
+    pub contact_id: AssistantContactId,
+    pub reception: AssistantChannelReception,
+}
+
 /// 生成主人配对码；配对码只在 Host 内存，有效期内用本人账号私聊机器人发送即完成绑定。
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
 #[ts(export_to = "assistant-protocol.ts")]
@@ -247,13 +257,14 @@ pub enum AssistantChannelCommand {
     Disconnect(DisconnectAssistantChannelRequest),
     Reconnect(ReconnectAssistantChannelRequest),
     UpdateReception(UpdateAssistantChannelReceptionRequest),
+    UpdateGroupReception(UpdateAssistantGroupReceptionRequest),
     StartPairing(StartAssistantChannelPairingRequest),
     StartRegistration(AssistantChannelRegistrationRequest),
     PollRegistration(AssistantChannelRegistrationRequest),
     ClearOwner(ClearAssistantChannelOwnerRequest),
 }
 
-/// 与 [`AssistantChannelCommand`] 一一对应的结果；写操作返回该助理的最新连接列表。
+/// 与 [`AssistantChannelCommand`] 一一对应的结果；写操作返回该助理的最新列表。
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
 #[ts(export_to = "assistant-protocol.ts")]
 #[serde(tag = "type", content = "payload", rename_all = "snake_case")]
@@ -263,6 +274,8 @@ pub enum AssistantChannelCommandResult {
     Disconnect(ListAssistantChannelsResult),
     Reconnect(ListAssistantChannelsResult),
     UpdateReception(ListAssistantChannelsResult),
+    /// 返回该助理的最新联系人与群列表。
+    UpdateGroupReception(ListAssistantContactsResult),
     StartPairing(StartAssistantChannelPairingResult),
     StartRegistration(StartAssistantChannelRegistrationResult),
     PollRegistration(PollAssistantChannelRegistrationResult),

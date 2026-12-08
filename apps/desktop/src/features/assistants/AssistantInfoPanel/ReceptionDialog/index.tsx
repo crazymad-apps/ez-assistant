@@ -2,8 +2,8 @@ import { useEffect, useId, useState, type FormEvent } from 'react';
 import { observer } from 'mobx-react-lite';
 import type {
   AssistantCapabilities,
+  AssistantChannelPlatform,
   AssistantChannelReception,
-  AssistantChannelSnapshot,
   AssistantReceptionMode,
   InstalledPluginSnapshot,
   McpServerOptionSnapshot,
@@ -22,26 +22,32 @@ import styles from './index.module.scss';
 
 export const receptionModes: { mode: AssistantReceptionMode; label: string; detail: string }[] = [
   { mode: 'reply_only', label: '仅答复', detail: '只答复和澄清问题，不办理事务，也不动用助理能力。' },
-  { mode: 'delegate', label: '委托办理', detail: '需要办事时委托给本助理办理，结果返回后再答复对方。' },
+  { mode: 'delegate', label: '委托办理', detail: '需要办事时，经你确认后由助理办理，结果经你确认后再答复对方。' },
   { mode: 'self_service', label: '自行办理', detail: '按接待权限直接办理，只使用独立私有目录，不访问主人的工作区。' },
 ];
 
-/** 一条渠道连接的接待设置；保存后从下一轮执行起生效，已在等待确认的事项不受影响。 */
+/** 接待设置，渠道连接与群共用；保存后从下一轮执行起生效，已在等待确认的事项不受影响。 */
 export const ReceptionDialog = observer(function ReceptionDialog({
-  channel,
-  capabilities,
+  initial,
+  platform: platform_id,
+  group_name,
+  capabilities: effective_caps,
   on_close,
-  on_saved,
+  save,
 }: {
-  channel: AssistantChannelSnapshot;
-  capabilities?: AssistantCapabilities;
+  initial: AssistantChannelReception;
+  platform: AssistantChannelPlatform;
+  /** 设置单个群时的群名；缺省为设置整条渠道。 */
+  group_name?: string;
+  capabilities: AssistantCapabilities;
   on_close(): void;
-  on_saved(channels: AssistantChannelSnapshot[]): void;
+  /** 保存并由调用方关闭弹窗；失败时抛出，原因显示在弹窗内。 */
+  save(reception: AssistantChannelReception): Promise<void>;
 }) {
   const { assistants: store } = useRootStore();
   const client = store.client;
   const field_id = useId();
-  const [reception, setReception] = useState<AssistantChannelReception>(channel.reception);
+  const [reception, setReception] = useState(initial);
   const [mcps, setMcps] = useState<McpServerOptionSnapshot[]>([]);
   const [skills, setSkills] = useState<SkillSummarySnapshot[]>([]);
   const [plugins, setPlugins] = useState<InstalledPluginSnapshot[]>([]);
@@ -50,18 +56,16 @@ export const ReceptionDialog = observer(function ReceptionDialog({
   const [reload_catalog, setReloadCatalog] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const changed = JSON.stringify(reception) !== JSON.stringify(channel.reception);
-  const effective_caps =
-    capabilities ?? store.items?.find((entry) => entry.assistant_id === channel.assistant_id)?.capabilities;
+  const changed = JSON.stringify(reception) !== JSON.stringify(initial);
   const delegate_active = reception.enabled && reception.mode === 'delegate';
   const self_service_active = reception.enabled && reception.mode === 'self_service';
   const unguarded_controller =
     delegate_active &&
     !reception.confirm_delegation &&
-    !effective_caps?.deny_shell &&
-    !effective_caps?.deny_file_access;
-  const assistant_deny_shell = Boolean(effective_caps?.deny_shell);
-  const assistant_deny_file = Boolean(effective_caps?.deny_file_access);
+    !effective_caps.deny_shell &&
+    !effective_caps.deny_file_access;
+  const assistant_deny_shell = Boolean(effective_caps.deny_shell);
+  const assistant_deny_file = Boolean(effective_caps.deny_file_access);
   const effective_deny_shell = assistant_deny_shell || reception.permissions.deny_shell;
   const effective_deny_file = assistant_deny_file || reception.permissions.deny_file_access;
   const direct_local_risk = self_service_active && (!effective_deny_shell || !effective_deny_file);
@@ -112,7 +116,7 @@ export const ReceptionDialog = observer(function ReceptionDialog({
       title: '可用的 MCP 服务',
       empty: loading_catalog ? '正在读取 MCP 服务…' : '暂无独立安装的 MCP 服务',
       selected: reception.permissions.mcp_allowlist,
-      permitted: effective_caps?.mcp_allowlist,
+      permitted: effective_caps.mcp_allowlist,
       options: mcps
         .filter((m) => !m.plugin_name)
         .map((m) => ({ name: m.server_key, label: m.display_name || m.server_key })),
@@ -122,7 +126,7 @@ export const ReceptionDialog = observer(function ReceptionDialog({
       title: '可用的 Skill',
       empty: loading_catalog ? '正在读取 Skill…' : '暂无独立安装的 Skill',
       selected: reception.permissions.skill_allowlist,
-      permitted: effective_caps?.skill_allowlist,
+      permitted: effective_caps.skill_allowlist,
       options: skills
         .filter((s) => !s.plugin_name)
         .map((s) => ({ name: s.name, label: s.name, note: s.enabled ? '' : '已停用' })),
@@ -132,7 +136,7 @@ export const ReceptionDialog = observer(function ReceptionDialog({
       title: '可用的插件',
       empty: loading_catalog ? '正在读取插件…' : '暂无已安装的插件',
       selected: reception.permissions.plugin_allowlist,
-      permitted: effective_caps?.plugin_allowlist,
+      permitted: effective_caps.plugin_allowlist,
       options: plugins.map((p) => ({
         name: p.name,
         label: p.display_name || p.name,
@@ -148,18 +152,16 @@ export const ReceptionDialog = observer(function ReceptionDialog({
     setBusy(true);
     setError('');
     try {
-      const result = await client.assistantChannelCommand({
-        type: 'update_reception',
-        payload: { channel_id: channel.channel_id, reception },
-      });
-      if (result.type === 'update_reception') on_saved(result.payload.channels);
+      await save(reception);
     } catch (cause) {
       setError(failureMessage(cause));
     } finally {
       setBusy(false);
     }
   }
-  const platform = platformName[channel.platform];
+  const platform = platformName[platform_id];
+  const is_group = group_name !== undefined;
+  const group_risk = '群内任何本组织成员都可以使用这些能力';
   return (
     <Dialog
       aria_label="接待设置"
@@ -168,13 +170,17 @@ export const ReceptionDialog = observer(function ReceptionDialog({
       on_close={() => !busy && on_close()}
       dismissible={!busy}
     >
-      <h2>接待设置 · {platform}</h2>
+      <h2>接待设置 · {group_name ?? platform}</h2>
       <form className={styles.form} onSubmit={(event) => void submit(event)}>
         <label className={styles.switch_row} htmlFor={field_id}>
           <span className={styles.copy}>
-            <span>接待其他联系人</span>
-            <small>开启后，本组织成员私聊这个{platform}机器人时，助理会为每人单独接待；主人可以只读查看记录。</small>
-            {channel.platform === 'feishu' && (
+            <span>{is_group ? '启用这个群' : '接待其他联系人'}</span>
+            <small>
+              {is_group
+                ? '启用后，本组织成员在群里 @ 助理会得到回复；主人可以只读查看记录。'
+                : `开启后，本组织成员私聊这个${platform}机器人时，助理会为每人单独接待；主人可以只读查看记录。`}
+            </small>
+            {!is_group && platform_id === 'feishu' && (
               <small>同事要先在飞书后台被加入应用的可用范围，才能找到机器人。</small>
             )}
           </span>
@@ -239,7 +245,7 @@ export const ReceptionDialog = observer(function ReceptionDialog({
             {unguarded_controller && (
               <p role="status" className={styles.risk_warning}>
                 <Icon name="shield" size={15} />
-                <span>联系人可以间接使用本助理的本机能力</span>
+                <span>{is_group ? group_risk : '联系人可以间接使用本助理的本机能力'}</span>
               </p>
             )}
           </fieldset>
@@ -310,7 +316,7 @@ export const ReceptionDialog = observer(function ReceptionDialog({
             {direct_local_risk && (
               <p role="status" className={styles.risk_warning}>
                 <Icon name="shield" size={15} />
-                <span>联系人可以直接使用这些本机能力</span>
+                <span>{is_group ? group_risk : '联系人可以直接使用这些本机能力'}</span>
               </p>
             )}
           </fieldset>

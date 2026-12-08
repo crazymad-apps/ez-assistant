@@ -97,7 +97,7 @@ impl Tool for AskUserTool {
     }
     fn description(&self) -> String {
         if self.work.is_some() {
-            return "Ask your assistant controller for a decision. Call this tool alone. Use wait for an immediate answer in this Run or end_turn to report your questions and continue in a later Run. Supply 1–4 questions and optionally 2–4 choices per question.".into();
+            return "Ask the assistant who assigned this work for a decision. Call this tool alone. Use wait for an immediate answer in this Run or end_turn to report your questions and continue in a later Run. Supply 1–4 questions and optionally 2–4 choices per question.".into();
         }
         "Ask the user for missing information, preferences, or feedback needed to proceed. Prefer one complete question in the user's language; ask up to four related questions together. Omit options for text, or provide 2–4 concise choices. Users can always type their own answer and supplement selected choices. Set multiple=true only when several choices can apply. Do not add an Other option or invent answers. mode=wait (default): wait for answers as this tool's result, then continue. mode=end_turn: present questions and end this turn; the reply starts a new turn as a user message. Use end_turn when handing work back for later feedback. Call this tool alone, without other tool calls in the same response. Do not use it to bypass tool permissions or runtime approval.".into()
     }

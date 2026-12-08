@@ -224,6 +224,8 @@ fn media_routes() -> Router<HttpState> {
         .route("/assistants/{assistant_id}/avatar",get(attachments::get_assistant_avatar))
         .route("/assistants/{assistant_id}/chat/files/{file_id}/preview",get(resources::preview_assistant_chat_file))
         .route("/assistants/{assistant_id}/chat/files/{file_id}/download",get(resources::download_assistant_chat_file))
+        .route("/assistant-groups/{group_id}/files/{file_id}/preview",get(resources::preview_assistant_group_file))
+        .route("/assistant-groups/{group_id}/files/{file_id}/download",get(resources::download_assistant_group_file))
         .route("/assistants/{assistant_id}/confirmations/{confirmation_id}/files/{file_index}/preview",get(resources::preview_assistant_confirmation_file))
         .route("/assistants/{assistant_id}/confirmations/{confirmation_id}/files/{file_index}/download",get(resources::download_assistant_confirmation_file))
         .route("/sessions/{session_id}/attachments/{attachment_id}/download", get(resources::download_attachment))
@@ -271,6 +273,10 @@ fn file_routes() -> Router<HttpState> {
         .route(
             "/assistants/{assistant_id}/chat/files",
             post(attachments::upload_assistant_chat_file).layer(DefaultBodyLimit::disable()),
+        )
+        .route(
+            "/assistant-groups/{group_id}/files",
+            post(attachments::upload_assistant_group_file).layer(DefaultBodyLimit::disable()),
         )
         .route(
             "/sessions/{session_id}/attachments",

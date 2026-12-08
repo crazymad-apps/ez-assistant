@@ -213,6 +213,7 @@ fn fork_replacement_and_backfill_charge_only_the_new_local_summary() {
                         retained_message_count: 1,
                     },
                     conversation: replacement,
+                    system_prompt: None,
                     changed_at_ms: 3100,
                 })
                 .unwrap();

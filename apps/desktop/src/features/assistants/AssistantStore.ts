@@ -3,6 +3,7 @@ import type {
   AssistantChatFile,
   AssistantChatMessage,
   AssistantChatInputPart,
+  AssistantChatPart,
   AssistantListItem,
   CustomAgentSelection,
   RuntimeEvent,
@@ -10,19 +11,24 @@ import type {
 } from '@ez-assistant/protocol';
 import type { NavigationStore } from '../../stores/NavigationStore';
 import type { RuntimeClient } from '../../runtime-client/RuntimeClient';
+import { GroupStore } from './GroupStore';
 
+export type AssistantSettingsTarget = { kind: 'create'; agent?: CustomAgentSelection } | { kind: 'edit'; id: string };
 export type AssistantDialog =
-  { kind: 'create'; agent?: CustomAgentSelection } | { kind: 'edit' | 'delete'; id: string };
+  | { kind: 'delete'; id: string }
+  | { kind: 'create_group' }
+  | { kind: 'dissolve_group'; id: string };
 type ReadingPosition = { top: number; following?: boolean; anchor?: string; offset?: number };
 
-export type PendingMessage = {
-  request: SendAssistantMessageRequest;
+/** 私聊与内置群共用的待确认消息：请求带幂等键，用正式历史核销。 */
+export type PendingMessage<R extends { idempotency_key: string } = SendAssistantMessageRequest> = {
+  request: R;
   files: AssistantChatFile[];
   originals: File[];
   time: number;
   error: string | null;
 };
-export function chatExcerpt(message: AssistantChatMessage, separator = ' · ') {
+export function chatExcerpt(message: { parts: readonly AssistantChatPart[] }, separator = ' · ') {
   return message.parts.map((part) => part.type === 'text' ? part.text
     : (part.type === 'image' ? '[图片] ' : '[文件] ') + part.file.original_name).join(separator);
 }
@@ -36,13 +42,32 @@ function failureCode(error: unknown) {
 export function assistantPath(id: string) {
   return '/assistants/' + encodeURIComponent(id);
 }
+/** 私聊文件的资源前缀。 */
+export function chatFilesPath(id: string) {
+  return assistantPath(id) + '/chat/files';
+}
+/** 内置群文件的资源前缀。 */
+export function groupFilesPath(group_id: string) {
+  return '/assistant-groups/' + encodeURIComponent(group_id) + '/files';
+}
 
-export class AssistantChat {
-  messages: AssistantChatMessage[] = [];
-  pending: PendingMessage[] = [];
+type ChatMessageShape = {
+  message_id: string;
+  sequence: number;
+  client_idempotency_key?: string | null;
+  parts: AssistantChatPart[];
+};
+
+/** 一条聊天（私聊或内置群）的已读消息、待确认消息与输入草稿；消息按序号合并。 */
+export class AssistantChat<
+  M extends ChatMessageShape = AssistantChatMessage,
+  R extends { idempotency_key: string } = SendAssistantMessageRequest,
+> {
+  messages: M[] = [];
+  pending: PendingMessage<R>[] = [];
   files: DraftFile[] = [];
   text = '';
-  quote: AssistantChatMessage | null = null;
+  quote: M | null = null;
   typing = false;
   loaded = false;
   older_loading = false;
@@ -55,7 +80,7 @@ export class AssistantChat {
     return new Map(this.messages.map((message) => [message.message_id, message]));
   }
 
-  merge(messages: AssistantChatMessage[]) {
+  merge(messages: M[]) {
     if (this.pending.length) {
       const receipts = new Set(messages.map((message) => message.client_idempotency_key));
       this.pending = this.pending.filter((p) => !receipts.has(p.request.idempotency_key));
@@ -75,12 +100,20 @@ export class AssistantStore {
   notice = '';
   deleted: string | null = null;
   dialog: AssistantDialog | null = null;
+  /** 当前打开的设置页；打开时占用左栏和中栏。 */
+  settings: AssistantSettingsTarget | null = null;
+  settings_dirty = false;
+  /** 设置页有未保存的修改时，待主人确认后再继续的操作。 */
+  pending_leave: (() => void) | null = null;
   get mode() {
     return this.navigation.mode;
   }
   get selected() {
     return this.navigation.selected_assistant_id;
   }
+  /** 内置群；选中群时中栏与右侧栏显示该群，与选中助理互斥。 */
+  readonly groups = new GroupStore(() => this.client);
+  selected_group: string | null = null;
   navigation_revision = 0;
   positions: Record<string, ReadingPosition> = {};
   /** 外部渠道连接的变化计数；连接列表由右侧栏按此重读，不在 Store 保存 Runtime 投影副本。 */
@@ -105,17 +138,22 @@ export class AssistantStore {
   ) {
     makeAutoObservable(
       this,
-      { client: observableRef, items: observableShallow, dialog: observableRef, navigation: false, save: false },
+      { client: observableRef, items: observableShallow, dialog: observableRef, settings: observableRef, pending_leave: observableRef, navigation: false, save: false, groups: false },
       { autoBind: true },
     );
   }
   get active() {
     return this.items.find((item) => item.assistant_id === this.selected);
   }
+  /** 当前打开的群；群已解散或尚未读到列表时为空。 */
+  get active_group() {
+    return this.groups.find(this.selected_group);
+  }
   get preference() {
     return {
       mode: this.mode,
       selected: this.selected,
+      group: this.selected_group,
       positions: { ...this.positions },
       panel_open: this.navigation.assistant_panel_open,
     };
@@ -125,6 +163,7 @@ export class AssistantStore {
     this.navigation.mode = value.mode === 'assistant' ? 'assistant' : 'collaboration';
     this.navigation.selected_assistant_id =
       'selected' in value && typeof value.selected === 'string' ? value.selected : null;
+    this.selected_group = 'group' in value && typeof value.group === 'string' ? value.group : null;
     // 右侧栏展开状态：只在助理模式内记忆，切换助理时保持不变，首次进入默认收起。
     this.navigation.assistant_panel_open = 'panel_open' in value && value.panel_open === true;
     if ('positions' in value && value.positions && typeof value.positions === 'object') {
@@ -148,8 +187,41 @@ export class AssistantStore {
     this.positions[id] = value;
     this.save();
   }
-  openDialog(dialog: AssistantDialog | null) {
-    this.dialog = dialog;
+  openDialog(dialog: AssistantDialog | AssistantSettingsTarget | null) {
+    if (!dialog || dialog.kind === 'delete' || dialog.kind === 'create_group' || dialog.kind === 'dissolve_group') {
+      this.dialog = dialog;
+      return;
+    }
+    if (dialog.kind === 'edit' && this.settings?.kind === 'edit' && this.settings.id === dialog.id) return;
+    this.leaveSettings(() => {
+      // 右侧栏跟随选中的助理，编辑时一并选中，避免两处显示不同的助理。
+      if (dialog.kind === 'edit') this.select(dialog.id);
+      this.settings = dialog;
+    });
+  }
+  setSettingsDirty(dirty: boolean) {
+    this.settings_dirty = dirty;
+  }
+  /** 离开设置页的统一检查：没有未保存的修改时立即继续，否则等主人确认。 */
+  leaveSettings(next: () => void = () => {}) {
+    if (this.settings && this.settings_dirty) {
+      this.pending_leave = next;
+      return;
+    }
+    this.closeSettings();
+    next();
+  }
+  resolveLeave(discard: boolean) {
+    const next = this.pending_leave;
+    this.pending_leave = null;
+    if (!discard) return;
+    this.closeSettings();
+    next?.();
+  }
+  closeSettings() {
+    this.settings = null;
+    this.settings_dirty = false;
+    this.pending_leave = null;
   }
   get panel_open() {
     return this.navigation.assistant_panel_open;
@@ -165,18 +237,40 @@ export class AssistantStore {
     if (this.jump_request?.revision === revision) this.jump_request = null;
   }
   setMode(mode: typeof this.mode) {
-    this.navigation.mode = mode;
-    this.save();
-    if (mode === 'assistant' && this.selected) void this.refresh(this.selected);
+    this.leaveSettings(() => {
+      this.navigation.mode = mode;
+      this.save();
+      if (mode === 'assistant' && this.selected) void this.refresh(this.selected);
+    });
   }
   select(id: string | null) {
-    this.navigation_revision += 1;
-    this.navigation.selected_assistant_id = id;
-    this.deleted = null;
-    this.notice = '';
-    this.navigation.mode = 'assistant';
+    this.leaveSettings(() => {
+      this.navigation_revision += 1;
+      this.navigation.selected_assistant_id = id;
+      this.selected_group = null;
+      this.deleted = null;
+      this.notice = '';
+      this.navigation.mode = 'assistant';
+      this.save();
+      if (id) void this.refresh(id);
+    });
+  }
+  /** 打开内置群；保留选中的助理，回到助理时仍是原来那位。 */
+  selectGroup(id: string) {
+    this.leaveSettings(() => {
+      this.navigation_revision += 1;
+      this.selected_group = id;
+      this.deleted = null;
+      this.notice = '';
+      this.navigation.mode = 'assistant';
+      this.save();
+      void this.groups.refresh(id);
+    });
+  }
+  /** 离开已解散的群，回到之前的助理。 */
+  closeGroup() {
+    this.selected_group = null;
     this.save();
-    if (id) void this.refresh(id);
   }
   chat(id: string) {
     let chat = this.chats.get(id);
@@ -187,7 +281,8 @@ export class AssistantStore {
     return chat;
   }
   connect(client: RuntimeClient | null) {
-    if (this.client !== client) {
+    const changed = this.client !== client;
+    if (changed) {
       for (const upload of this.#transfers.values()) upload.abort();
       for (const chat of this.chats.values()) {
         chat.files = chat.files.map((file) =>
@@ -198,6 +293,7 @@ export class AssistantStore {
       this.#transfers.clear();
     }
     this.client = client;
+    this.groups.connect(client, changed);
     if (!client) return;
     for (const [id, chat] of this.chats) {
       void this.refresh(id, false, true);
@@ -219,6 +315,8 @@ export class AssistantStore {
     this.chats.clear();
     this.items = [];
     this.dialog = null;
+    this.closeSettings();
+    this.groups.dispose();
     this.#older_reads.clear();
     this.#typing_events.clear();
     this.#reads.clear();
@@ -324,7 +422,8 @@ export class AssistantStore {
     this.#typing_events.delete(id);
     delete this.positions[id];
     delete this.confirmation_revisions[id];
-    if (this.dialog && 'id' in this.dialog && this.dialog.id === id) this.dialog = null;
+    if (this.dialog?.kind === 'delete' && this.dialog.id === id) this.dialog = null;
+    if (this.settings?.kind === 'edit' && this.settings.id === id) this.closeSettings();
     if (this.navigation.selected_assistant_id === id) {
       if (external) this.deleted = id;
       else this.select(this.items[0]?.assistant_id ?? null);
@@ -332,6 +431,7 @@ export class AssistantStore {
     this.save();
   }
   observe(event: RuntimeEvent) {
+    this.groups.observe(event);
     if (
       (event.type === 'assistant_typing' || event.type === 'assistant_chat_changed') &&
       event.contact_id

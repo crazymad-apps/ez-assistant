@@ -1172,6 +1172,9 @@ async fn assistant_creation_is_atomic_idempotent_and_separate_from_legacy_contro
         source: CustomAgentSource::Personal,
     };
     let create = CreateAssistantRequest {
+        work_model_selection: None,
+        work_instructions: String::new(),
+        digest_interval_minutes: None,
         name: "  助理  ".into(),
         model_selection: None,
         specialist_agents: vec![expert.clone()],

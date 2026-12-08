@@ -39,7 +39,8 @@ pub(crate) struct SessionController {
     pub(crate) feedback_changed: tokio::sync::Notify,
     custom_agent: Option<assistant_protocol::CustomAgentSnapshot>,
     created_at_ms: i64,
-    system_prompt: SystemPromptSnapshot,
+    /// 只在压缩提交后替换；与正文状态分锁，便于同时读取。
+    system_prompt: Mutex<SystemPromptSnapshot>,
     environment: SessionExecutionEnvironment,
     mutation_gate: AsyncMutex<()>,
     /// 只在介入请求间串行。队列执行与结算不取得此锁。
@@ -240,7 +241,7 @@ impl SessionController {
             feedback_changed: tokio::sync::Notify::new(),
             custom_agent: stored.custom_agent,
             created_at_ms: stored.created_at_ms,
-            system_prompt: stored.system_prompt,
+            system_prompt: Mutex::new(stored.system_prompt),
             environment: stored.environment,
             mutation_gate: AsyncMutex::new(()),
             intervention_gate: AsyncMutex::new(()),
@@ -416,7 +417,7 @@ impl SessionController {
             feedback_changed: tokio::sync::Notify::new(),
             custom_agent: stored.custom_agent,
             created_at_ms: stored.created_at_ms,
-            system_prompt: stored.system_prompt,
+            system_prompt: Mutex::new(stored.system_prompt),
             environment: stored.environment,
             mutation_gate: AsyncMutex::new(()),
             intervention_gate: AsyncMutex::new(()),
@@ -474,14 +475,13 @@ impl SessionController {
     }
 
     pub(crate) fn install_prepared_state(&self, prepared: Self) -> RuntimeResult<()> {
-        if self.id != prepared.id
-            || self.system_prompt != prepared.system_prompt
-            || self.environment != prepared.environment
-        {
+        if self.id != prepared.id || self.environment != prepared.environment {
             return Err(RuntimeError::InternalStateUnavailable {
                 component: "prepared session identity",
             });
         }
+        // Store 中的提示词是权威值。
+        self.replace_system_prompt(prepared.current_system_prompt()?)?;
         let mut state =
             prepared
                 .state
@@ -700,7 +700,20 @@ impl SessionController {
     }
 
     pub(crate) fn current_system_prompt(&self) -> RuntimeResult<SystemPromptSnapshot> {
-        Ok(self.system_prompt.clone())
+        Ok(self.lock_system_prompt()?.clone())
+    }
+
+    pub(crate) fn replace_system_prompt(&self, prompt: SystemPromptSnapshot) -> RuntimeResult<()> {
+        *self.lock_system_prompt()? = prompt;
+        Ok(())
+    }
+
+    fn lock_system_prompt(&self) -> RuntimeResult<std::sync::MutexGuard<'_, SystemPromptSnapshot>> {
+        self.system_prompt
+            .lock()
+            .map_err(|_| RuntimeError::InternalStateUnavailable {
+                component: "session system prompt",
+            })
     }
 
     pub(crate) fn custom_agent(&self) -> Option<&assistant_protocol::CustomAgentSnapshot> {

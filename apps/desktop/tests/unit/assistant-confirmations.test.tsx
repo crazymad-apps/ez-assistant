@@ -3,7 +3,6 @@ import { observable, runInAction } from 'mobx';
 import { afterEach, expect, it, vi } from 'vitest';
 import type {
   AssistantCapabilities,
-  AssistantChannelCommand,
   AssistantChannelSnapshot,
   AssistantConfirmationSnapshot,
   AssistantListItem,
@@ -74,19 +73,10 @@ function capabilities(patch: Partial<AssistantCapabilities> = {}): AssistantCapa
 }
 
 it('shows Gate 1 and Gate 2 switches in delegate mode and warns when Gate 1 is off without assistant restrictions (B6)', async () => {
-  const assistantChannelCommand = vi.fn(async (command: AssistantChannelCommand) => {
-    if (command.type === 'update_reception') {
-      return {
-        type: 'update_reception',
-        payload: { channels: [makeChannel({ reception: command.payload.reception })] },
-      };
-    }
-    throw new Error('unexpected command');
-  });
-  const on_saved = vi.fn();
+  const save = vi.fn(async () => {});
   const store = {
     assistants: observable({
-      client: { assistantChannelCommand },
+      client: {},
       items: [],
     }),
   } as unknown as RootStore;
@@ -94,10 +84,11 @@ it('shows Gate 1 and Gate 2 switches in delegate mode and warns when Gate 1 is o
   const { rerender } = render(
     <RootStoreProvider store={store}>
       <ReceptionDialog
-        channel={makeChannel()}
+        initial={makeChannel().reception}
+        platform="dingtalk"
         capabilities={capabilities()}
         on_close={vi.fn()}
-        on_saved={on_saved}
+        save={save}
       />
     </RootStoreProvider>,
   );
@@ -118,10 +109,11 @@ it('shows Gate 1 and Gate 2 switches in delegate mode and warns when Gate 1 is o
   rerender(
     <RootStoreProvider store={store}>
       <ReceptionDialog
-        channel={makeChannel()}
+        initial={makeChannel().reception}
+        platform="dingtalk"
         capabilities={capabilities({ deny_shell: true })}
         on_close={vi.fn()}
-        on_saved={on_saved}
+        save={save}
       />
     </RootStoreProvider>,
   );
@@ -130,19 +122,15 @@ it('shows Gate 1 and Gate 2 switches in delegate mode and warns when Gate 1 is o
   // 关闭关卡二并保存，检查提交载荷。
   fireEvent.click(screen.getByRole('switch', { name: /交付前确认/ }));
   fireEvent.click(screen.getByRole('button', { name: '保存' }));
-  await waitFor(() => expect(on_saved).toHaveBeenCalledTimes(1));
-  expect(assistantChannelCommand).toHaveBeenCalledWith({
-    type: 'update_reception',
-    payload: {
-      channel_id: 'channel-1',
-      reception: expect.objectContaining({
-        enabled: true,
-        mode: 'delegate',
-        confirm_delegation: false,
-        confirm_delivery: false,
-      }),
-    },
-  });
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  expect(save).toHaveBeenCalledWith(
+    expect.objectContaining({
+      enabled: true,
+      mode: 'delegate',
+      confirm_delegation: false,
+      confirm_delivery: false,
+    }),
+  );
 });
 
 it('expands ConfirmationsBar to approve delegation with note, edit/send or reject delivery, preview/download files, and report attachment_changed', async () => {
@@ -308,15 +296,6 @@ it('shows contact_count and confirmation_count in the assistant deletion confirm
 });
 
 it('shows reception permissions in self_service mode, disables assistant-restricted items, warns on direct local capabilities, and saves permissions', async () => {
-  const assistantChannelCommand = vi.fn(async (command: AssistantChannelCommand) => {
-    if (command.type === 'update_reception') {
-      return {
-        type: 'update_reception',
-        payload: { channels: [makeChannel({ reception: command.payload.reception })] },
-      };
-    }
-    throw new Error('unexpected channel command');
-  });
   const command = vi.fn(async (cmd: RuntimeCommand) => {
     if (cmd.type === 'list_mcp_server_options') {
       return {
@@ -357,10 +336,10 @@ it('shows reception permissions in self_service mode, disables assistant-restric
     }
     throw new Error(`unexpected command ${cmd.type}`);
   });
-  const on_saved = vi.fn();
+  const save = vi.fn(async () => {});
   const store = {
     assistants: observable({
-      client: { assistantChannelCommand, command },
+      client: { command },
       items: [],
     }),
   } as unknown as RootStore;
@@ -384,7 +363,8 @@ it('shows reception permissions in self_service mode, disables assistant-restric
   render(
     <RootStoreProvider store={store}>
       <ReceptionDialog
-        channel={initialChannel}
+        initial={initialChannel.reception}
+        platform="dingtalk"
         capabilities={capabilities({
           deny_shell: true,
           deny_file_access: false,
@@ -393,7 +373,7 @@ it('shows reception permissions in self_service mode, disables assistant-restric
           plugin_allowlist: ['crm'],
         })}
         on_close={vi.fn()}
-        on_saved={on_saved}
+        save={save}
       />
     </RootStoreProvider>,
   );
@@ -435,22 +415,52 @@ it('shows reception permissions in self_service mode, disables assistant-restric
   fireEvent.click(crmPlugin);
 
   fireEvent.click(screen.getByRole('button', { name: '保存' }));
-  await waitFor(() => expect(on_saved).toHaveBeenCalledTimes(1));
-  expect(assistantChannelCommand).toHaveBeenCalledWith({
-    type: 'update_reception',
-    payload: {
-      channel_id: 'channel-1',
-      reception: expect.objectContaining({
-        enabled: true,
-        mode: 'self_service',
-        permissions: {
-          deny_shell: true,
-          deny_file_access: false,
-          mcp_allowlist: ['docs-mcp'],
-          skill_allowlist: ['faq-skill'],
-          plugin_allowlist: ['crm'],
-        },
-      }),
-    },
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  expect(save).toHaveBeenCalledWith(
+    expect.objectContaining({
+      enabled: true,
+      mode: 'self_service',
+      permissions: {
+        deny_shell: true,
+        deny_file_access: false,
+        mcp_allowlist: ['docs-mcp'],
+        skill_allowlist: ['faq-skill'],
+        plugin_allowlist: ['crm'],
+      },
+    }),
+  );
+});
+
+it('labels confirmations by purpose and keeps the old labels when the runtime sends none', async () => {
+  const list: AssistantConfirmationSnapshot[] = [
+    makeConfirmation({ confirmation_id: 'c-work', kind: 'delegation', purpose: 'work', message: '整理报价' }),
+    makeConfirmation({ confirmation_id: 'c-ask', kind: 'delegation', purpose: 'ask', message: '能否延期' }),
+    makeConfirmation({ confirmation_id: 'c-result', kind: 'delivery', purpose: 'work_result', message: '报价已整理' }),
+    makeConfirmation({ confirmation_id: 'c-reply', kind: 'delivery', purpose: 'owner_reply', message: '可以延期' }),
+    makeConfirmation({ confirmation_id: 'c-old', kind: 'delivery', message: '旧版交付' }),
+  ];
+  const command = vi.fn(async (cmd: RuntimeCommand) => {
+    if (cmd.type === 'list_assistant_confirmations') {
+      return { type: 'list_assistant_confirmations', payload: { confirmations: list } };
+    }
+    throw new Error('unexpected runtime command');
   });
+  const store = {
+    assistants: observable({ client: { command }, confirmation_revisions: {} as Record<string, number> }),
+    local_files: { download: vi.fn() },
+  } as unknown as RootStore;
+  render(
+    <RootStoreProvider store={store}>
+      <ConfirmationsBar assistant_id="assistant-1" />
+    </RootStoreProvider>,
+  );
+  fireEvent.click(await screen.findByRole('button', { name: /待确认/ }));
+  const tag = (text: string) => screen.getByText(text).closest('article')?.querySelector('header span')?.textContent;
+  await screen.findByText('整理报价');
+  expect(tag('整理报价')).toBe('要办理');
+  expect(tag('能否延期')).toBe('要询问你');
+  expect(tag('报价已整理')).toBe('后台工作');
+  expect(tag('可以延期')).toBe('你的答复');
+  expect(tag('旧版交付')).toBe('交付');
+  for (const text of ['主控', '分身']) expect(document.body.textContent).not.toContain(text);
 });

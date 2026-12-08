@@ -1,4 +1,5 @@
 import { AssistantList, ModePicker } from "../../assistants/AssistantList";
+import { GroupList } from "../../assistants/GroupList";
 import { PINS, WORKSPACES, sessionScope } from "../../../stores/SidebarOrderStore";
 import type { ResetSidebarOrderRequest } from "@ez-assistant/protocol";
 import { ResetOrderDialog } from "./ResetOrderDialog";
@@ -107,7 +108,7 @@ export const SessionSidebar = observer(function SessionSidebar({ hidden = false,
       {!assistant_mode && order.visibleError && <p role="alert" className={styles.order_error}>{order.visibleError}</p>}
       {/* 拖拽监听只在挂载时注册一次，两种模式都要挂上；助理列表没有拖拽把手，不会触发排序。 */}
       <div className={styles.session_scroll} ref={scroll_ref}>
-          {assistant_mode ? <AssistantList on_select={() => on_conversation?.()} /> : <>
+          {assistant_mode ? <><GroupList on_select={() => on_conversation?.()} /><AssistantList on_select={() => on_conversation?.()} /></> : <>
             {(store.local_files.desktop ? store.pins.value.items.length > 0 || !!store.pins.error : pinned.length > 0) && <section aria-label="置顶会话" className={styles.pinned_section}>
               <div className={styles.section_header}>
                 <button

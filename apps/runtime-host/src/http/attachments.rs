@@ -200,6 +200,35 @@ pub(super) async fn upload_assistant_chat_file(
     }
 }
 
+pub(super) async fn upload_assistant_group_file(
+    Extension(services): Extension<std::sync::Arc<super::ReadyServices>>,
+    Path(id): Path<String>,
+    Extension(permit): Extension<AccessPermit>,
+    multipart: Multipart,
+) -> Response {
+    let Ok(id) = assistant_protocol::AssistantGroupId::new(id) else {
+        return upload_error(invalid_upload("invalid group id"));
+    };
+    if let Err(e) = services.runtime.begin_group_upload(&id).await {
+        return runtime_error(e);
+    }
+    let (_guard, upload) = match receive_file(
+        &services.paths.user_root,
+        permit,
+        multipart,
+        MAX_ATTACHMENT_BYTES,
+    )
+    .await
+    {
+        Ok(value) => value,
+        Err(e) => return upload_error(e),
+    };
+    match services.runtime.upload_group_file(id, upload).await {
+        Ok(file) => Json(file).into_response(),
+        Err(e) => runtime_error(e),
+    }
+}
+
 /// TempPath 由上传 future 持有：取消时只清理 staging，不删除 Runtime 已搬走的提交结果。
 pub(super) async fn create_staging_file(
     user_root: &std::path::Path,

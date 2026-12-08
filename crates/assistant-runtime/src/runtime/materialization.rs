@@ -20,10 +20,9 @@ use super::{
 };
 use crate::{
     InputChannelSource, InputOrigin, NewAttachmentUpload, NewStoredInput, NewStoredSession,
-    NewStoredSessionMaterialization, RuntimeError, RuntimeResult, SessionEnvironmentFactoryRequest,
-    SkillActivationOwner, SkillActivationResolveError, SkillActivationTrigger, SkillName,
-    StoredMcpSelection, StoredSkillActivation, WorkspaceEnvironmentSource,
-    attachment_stable_view_path, id,
+    NewStoredSessionMaterialization, RuntimeError, RuntimeResult, SkillActivationOwner,
+    SkillActivationResolveError, SkillActivationTrigger, SkillName, StoredMcpSelection,
+    StoredSkillActivation, attachment_stable_view_path, id,
     internal_boundary::{
         InternalBoundaryCoordinator, InternalBoundaryRequest, InternalBoundarySource,
     },
@@ -246,42 +245,26 @@ impl AssistantRuntime {
                 Ok((server_key.clone(), server.display_name))
             })
             .transpose()?;
-        let memory_context = self
-            .store
-            .load_memory_context()
-            .await
-            .map_err(|source| RuntimeError::from_store("load memory context", source))?;
-        let prepared_environment = self
-            .session_environment_factory
-            .create_environment(SessionEnvironmentFactoryRequest {
-                session_id: &session_id,
-                workspace: workspace
-                    .as_ref()
-                    .map(|workspace| WorkspaceEnvironmentSource {
-                        workspace_id: &workspace.workspace_id,
-                        label: &workspace.label,
-                        user_directory: workspace.user_directory.as_deref(),
-                        additional_directories: &workspace.additional_directories,
-                        agent_directory: &workspace.agent_directory,
-                    }),
-                memory_context: &memory_context,
-            })
-            .map_err(|source| RuntimeError::SessionEnvironmentBuildFailed { source })?;
         let skill_catalog = self
             .prepare_session_skill_catalog(workspace.as_ref().map(super::workspace_directories))
             .await?;
-        let system_prompt =
-            skill_catalog.augment_system_prompt(super::custom_agents::with_agent_prompt(
-                prepared_environment.system_prompt,
-                selected_agent.as_ref(),
-            ));
-        let system_prompt = if scheduled.is_some() {
-            let mut parts = system_prompt.parts().to_vec();
-            parts.push("This is an unattended scheduled task. Complete the requested work using available inputs and permissions. If required inputs or permissions are missing, explain the failure in your final report. Write the report in the final assistant message. Use declare_artifact for files to include with the report.".to_owned());
-            agent_model::SystemPromptSnapshot::new(parts)
-        } else {
-            system_prompt
-        };
+        let prepared_environment = self
+            .prompt_sources()
+            .generate(
+                &session_id,
+                workspace.as_ref(),
+                super::system_prompt::PromptOwner {
+                    new_assistant: None,
+                    assistant_id: scheduled.as_ref().and_then(|plan| plan.owner.as_ref()),
+                    contact_id: None,
+                    role: crate::SessionRole::Standard,
+                    scheduled: scheduled.is_some(),
+                    custom_agent: selected_agent.as_ref(),
+                    reception_mode: None,
+                },
+                &skill_catalog,
+            )
+            .await?;
         let created_at_ms = super::now_ms()?;
         let (agent_shell_kind, agent_shell_environment) = self.initial_agent_shell().await?;
         let new_session = NewStoredSession {
@@ -297,8 +280,7 @@ impl AssistantRuntime {
             title_origin: SessionTitleOrigin::Generated,
             model_selection,
             reasoning_effort: manifest.reasoning_effort,
-            system_prompt,
-
+            system_prompt: prepared_environment.system_prompt,
             environment: prepared_environment.environment,
             current_variant: manifest.variant,
             approval_mode: manifest.approval_mode,

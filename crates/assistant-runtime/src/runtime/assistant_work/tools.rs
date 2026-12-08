@@ -255,10 +255,22 @@ impl Tool for Archive {
         })
     }
 }
+/// 送达结果；委托办理开启关卡一时为等待主人确认。
+#[derive(Serialize)]
+#[serde(untagged)]
+enum SendOutcome {
+    Delivered(super::super::controller::DeliveryReceipt),
+    Pending {
+        status: &'static str,
+        confirmation_id: assistant_protocol::AssistantConfirmationId,
+        note: &'static str,
+    },
+}
+
 impl Tool for SendTask {
     type Input = SendInput;
     type ResolvedInput = SendResolved;
-    type Output = super::super::controller::DeliveryReceipt;
+    type Output = SendOutcome;
     fn name(&self) -> ToolName {
         ToolName::new("send_to_work_session").expect("static tool name")
     }
@@ -315,15 +327,50 @@ impl Tool for SendTask {
                 .target(&runtime, &input.session)
                 .await
                 .map_err(tool_error)?;
+            let key = receipt(&self.controller, &context, "send_to_work_session")?;
+            let call = call_id(&context)?;
+            // 委托办理开启关卡一时，任务先等主人确认，放行后才送达工作会话。
+            if let Some(contact) = &self.controller.session.contact_id
+                && let Some(gates) = runtime
+                    .delegate_gates(&self.controller.owner, contact)
+                    .await
+                    .map_err(tool_error)?
+                && gates.confirm_task
+            {
+                if input.start_goal {
+                    return Err(ToolError::invalid_input(
+                        "start_goal is unavailable while tasks wait for the owner's confirmation; send the task without it",
+                    ));
+                }
+                let confirmation_id = runtime
+                    .hold_work_task(super::super::assistant_reception::HeldWorkTask {
+                        reception: self.controller.session.clone(),
+                        context: self.controller.reception_context(),
+                        gates,
+                        work_session_id: target.id().clone(),
+                        key,
+                        call,
+                        chain: self.controller.chain.clone(),
+                        message: input.message,
+                        files: input.files,
+                        resources: self.resources.clone(),
+                    })
+                    .await
+                    .map_err(tool_error)?;
+                return Ok(SendOutcome::Pending {
+                    status: "pending_owner_confirmation",
+                    confirmation_id,
+                    note: "The task waits for the owner's confirmation and is not running yet. You receive a receipt when the owner decides.",
+                });
+            }
             let delivery = super::super::controller::WorkDelivery {
-                key: receipt(&self.controller, &context, "send_to_work_session")?,
+                key,
                 controller: &self.controller,
                 runtime: &runtime,
                 files: input.files,
                 resources: self.resources.as_deref(),
                 interrupt: input.interrupt,
             };
-            let call = call_id(&context)?;
             runtime
                 .controller_tool_coordinator()
                 .deliver_to(
@@ -338,6 +385,7 @@ impl Tool for SendTask {
                     Some(delivery),
                 )
                 .await
+                .map(SendOutcome::Delivered)
                 .map_err(tool_error)
         })
     }

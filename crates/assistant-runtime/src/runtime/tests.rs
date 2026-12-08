@@ -253,7 +253,7 @@ impl CountingSystemPromptFactory {
 impl SessionEnvironmentFactory for CountingSystemPromptFactory {
     fn create_environment(
         &self,
-        request: SessionEnvironmentFactoryRequest<'_>,
+        request: crate::SessionEnvironmentFactoryRequest<'_>,
     ) -> Result<PreparedSessionEnvironment, SessionEnvironmentFactoryError> {
         let sequence = self.created.fetch_add(1, Ordering::Relaxed) + 1;
         Ok(test_environment(
@@ -288,7 +288,7 @@ impl FailingClearSystemPromptFactory {
 impl SessionEnvironmentFactory for FailingClearSystemPromptFactory {
     fn create_environment(
         &self,
-        request: SessionEnvironmentFactoryRequest<'_>,
+        request: crate::SessionEnvironmentFactoryRequest<'_>,
     ) -> Result<PreparedSessionEnvironment, SessionEnvironmentFactoryError> {
         if self.created.fetch_add(1, Ordering::Relaxed) == 0 {
             Ok(test_environment(
@@ -311,7 +311,7 @@ impl SessionEnvironmentFactory for FailingClearSystemPromptFactory {
 impl SessionEnvironmentFactory for StaticSystemPromptFactory {
     fn create_environment(
         &self,
-        request: SessionEnvironmentFactoryRequest<'_>,
+        request: crate::SessionEnvironmentFactoryRequest<'_>,
     ) -> Result<PreparedSessionEnvironment, SessionEnvironmentFactoryError> {
         Ok(test_environment(
             request,
@@ -393,7 +393,7 @@ fn test_fork_environment(
 }
 
 fn test_environment(
-    request: SessionEnvironmentFactoryRequest<'_>,
+    request: crate::SessionEnvironmentFactoryRequest<'_>,
     system_prompt: SystemPromptSnapshot,
 ) -> PreparedSessionEnvironment {
     let private = format!(
@@ -977,12 +977,16 @@ async fn wait_for_pending_approval(
 }
 
 mod approval;
+mod assistant_groups;
+mod assistant_matters;
+mod assistant_memory;
 mod attachment;
 mod compaction;
 mod concurrency;
 mod config;
 mod connection_validation;
 mod controller;
+mod delegate_work;
 mod delegation;
 mod device;
 mod failures;
@@ -1003,6 +1007,7 @@ mod session_management;
 mod sessions;
 mod shell;
 mod store;
+mod system_prompt;
 mod work_plan;
 mod workspace;
 

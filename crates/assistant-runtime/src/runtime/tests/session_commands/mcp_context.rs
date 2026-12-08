@@ -3,7 +3,7 @@
 use super::*;
 
 #[tokio::test]
-async fn mcp_directory_is_persisted_once_and_restored_by_compaction() {
+async fn mcp_directory_is_persisted_once_and_moves_into_the_rebuilt_prompt() {
     let model = Arc::new(ScriptedModelService::new(
         model_capabilities(true),
         8_192,
@@ -70,7 +70,7 @@ async fn mcp_directory_is_persisted_once_and_restored_by_compaction() {
             .unwrap()
             .matches("MCP_SERVER_DIRECTORY_V1")
             .count(),
-        1
+        0
     );
     let input = runtime
         .submit_started_input(input_request(&session_id, "third"))
@@ -89,7 +89,15 @@ async fn mcp_directory_is_persisted_once_and_restored_by_compaction() {
             .unwrap()
             .matches("MCP_SERVER_DIRECTORY_V1")
             .count(),
-        1
+        0
+    );
+    assert!(
+        requests[1]
+            .system
+            .parts()
+            .iter()
+            .any(|part| part.contains("MCP_SERVER_DIRECTORY_V1")),
+        "compaction writes the directory into the rebuilt prompt"
     );
     let current = runtime.conversation_snapshot(&session_id).await.unwrap();
     assert_eq!(
@@ -110,25 +118,7 @@ async fn mcp_directory_is_persisted_once_and_restored_by_compaction() {
             .unwrap()
             .matches("MCP_SERVER_DIRECTORY_V1")
             .count(),
-        1
-    );
-    let history = runtime.store.load_conversation(&session_id).await.unwrap();
-    let restored_ids = history
-        .messages
-        .iter()
-        .filter_map(|message| match message {
-            ConversationMessage::User(user)
-                if user.transcript_visibility == agent_types::TranscriptVisibility::Hidden =>
-            {
-                Some(user.id.clone())
-            }
-            _ => None,
-        })
-        .collect::<std::collections::HashSet<_>>();
-    assert_eq!(
-        restored_ids.len(),
-        2,
-        "each compaction restoration has its own persistent identity"
+        0
     );
 }
 
@@ -269,13 +259,8 @@ async fn mcp_directory_survives_automatic_compaction_and_overflow_without_new_ru
             last.messages[0],
             ConversationMessage::ContextSummary(_)
         ));
-        assert_eq!(
-            serde_json::to_string(last)
-                .unwrap()
-                .matches("MCP_SERVER_DIRECTORY_V1")
-                .count(),
-            1
-        );
+        let system = requests.last().unwrap().system.parts().join("\n");
+        assert_eq!(system.matches("MCP_SERVER_DIRECTORY_V1").count(), 1);
         let stored = runtime.store.load_conversation(&session_id).await.unwrap();
         let projected = crate::execution_context_from_product_history(&stored);
         assert_eq!(

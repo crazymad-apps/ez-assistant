@@ -26,7 +26,7 @@ export const platformSetup: Record<
   },
   feishu: {
     console_url: 'https://open.feishu.cn/app',
-    guide: '创建企业自建应用并添加机器人，开通私聊消息、发送消息、消息资源和用户基本信息权限，填入应用凭证。连接后回到后台，把事件订阅方式设为长连接，并订阅接收消息事件。',
+    guide: '创建企业自建应用并添加机器人，开通私聊消息、群聊 @ 消息、群信息、发送消息、消息资源和用户基本信息权限，填入应用凭证。连接后回到后台，把事件订阅方式设为长连接，并订阅接收消息事件。',
     id_label: 'App ID',
     secret_label: 'App Secret',
   },

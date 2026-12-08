@@ -25,12 +25,11 @@ use crate::{
     SessionTitleGenerationCommit, SessionTitleGenerationCommitResult, SkillNameState,
     SkillNameStateChange, StoreError, StoreErrorKind, StoreFuture, StoredAttachment,
     StoredChildTask, StoredChildTaskSettlement, StoredConversationMessageLocation,
-    StoredConversationRawWindow, StoredConversationWindow, StoredMessageFeedback,
-    StoredPinnedMemory, StoredRun, StoredRunContinuation, StoredRunContinuationResult,
-    StoredRunSettlement, StoredSession, StoredSessionFork, StoredSessionMaterialization,
-    StoredSessionUsage, StoredWorkPlan, StoredWorkspace, UserMessageCommit, VariantChange,
-    WorkPlanClear, WorkPlanMutation, WorkPlanMutationResult, WorkspaceRemoval,
-    WorkspaceRestoration, WorkspaceUpdate,
+    StoredConversationRawWindow, StoredConversationWindow, StoredMessageFeedback, StoredRun,
+    StoredRunContinuation, StoredRunContinuationResult, StoredRunSettlement, StoredSession,
+    StoredSessionFork, StoredSessionMaterialization, StoredSessionUsage, StoredWorkPlan,
+    StoredWorkspace, UserMessageCommit, VariantChange, WorkPlanClear, WorkPlanMutation,
+    WorkPlanMutationResult, WorkspaceRemoval, WorkspaceRestoration, WorkspaceUpdate,
     storage::{ToolExecutionStart, VolatileRuntimeStore},
 };
 
@@ -521,19 +520,6 @@ impl RuntimeStore for FaultInjectingStore {
         self.inner.invalidate_server_history_bindings(key)
     }
 
-    fn invalidate_controller_server_history_bindings(&self, key: String) -> StoreFuture<'_, ()> {
-        if self.fail_next_history_binding.swap(false, Ordering::SeqCst) {
-            return Box::pin(async {
-                Err(StoreError::new(
-                    StoreErrorKind::Unavailable,
-                    "fixture history binding write failed",
-                ))
-            });
-        }
-        self.inner
-            .invalidate_controller_server_history_bindings(key)
-    }
-
     fn get_model_fixed_config(
         &self,
         selection: assistant_protocol::ModelSelection,
@@ -895,6 +881,15 @@ impl RuntimeStore for FaultInjectingStore {
         self.inner
             .set_channel_reception(channel_id, reception, updated_at_ms)
     }
+    fn set_group_reception(
+        &self,
+        contact_id: assistant_protocol::AssistantContactId,
+        reception: assistant_protocol::AssistantChannelReception,
+        updated_at_ms: i64,
+    ) -> StoreFuture<'_, Option<crate::StoredAssistantContact>> {
+        self.inner
+            .set_group_reception(contact_id, reception, updated_at_ms)
+    }
     fn upsert_assistant_contact(
         &self,
         contact: crate::NewAssistantContact,
@@ -977,17 +972,6 @@ impl RuntimeStore for FaultInjectingStore {
         self.inner.set_persona(mutation)
     }
 
-    fn get_controller_prompt(&self) -> StoreFuture<'_, crate::ControllerPromptSnapshot> {
-        self.inner.get_controller_prompt()
-    }
-
-    fn set_controller_prompt(
-        &self,
-        mutation: crate::ControllerPromptMutation,
-    ) -> StoreFuture<'_, crate::ControllerPromptSnapshot> {
-        self.inner.set_controller_prompt(mutation)
-    }
-
     fn list_permission_grants(
         &self,
         include_exhausted: bool,
@@ -1015,15 +999,102 @@ impl RuntimeStore for FaultInjectingStore {
         self.inner.revoke_permission_grant(grant_id)
     }
 
-    fn list_pinned_memories(&self) -> StoreFuture<'_, Vec<StoredPinnedMemory>> {
-        self.inner.list_pinned_memories()
+    fn assistant_groups(
+        &self,
+        lookup: crate::GroupLookup,
+    ) -> StoreFuture<'_, Vec<crate::StoredGroup>> {
+        self.inner.assistant_groups(lookup)
+    }
+
+    fn save_assistant_group(
+        &self,
+        change: crate::GroupChange,
+    ) -> StoreFuture<'_, Option<crate::StoredGroup>> {
+        self.inner.save_assistant_group(change)
+    }
+
+    fn group_messages(
+        &self,
+        read: crate::GroupRead,
+    ) -> StoreFuture<'_, Vec<assistant_protocol::AssistantGroupMessage>> {
+        self.inner.group_messages(read)
+    }
+
+    fn append_group_message(
+        &self,
+        message: crate::NewGroupMessage,
+    ) -> StoreFuture<'_, assistant_protocol::AssistantGroupMessage> {
+        self.inner.append_group_message(message)
+    }
+
+    fn save_group_file(
+        &self,
+        file: crate::NewGroupFile,
+    ) -> StoreFuture<'_, assistant_protocol::AssistantChatFile> {
+        self.inner.save_group_file(file)
+    }
+
+    fn get_group_file(
+        &self,
+        group_id: assistant_protocol::AssistantGroupId,
+        file_id: assistant_protocol::AssistantFileId,
+    ) -> StoreFuture<'_, Option<crate::StoredChatFile>> {
+        self.inner.get_group_file(group_id, file_id)
+    }
+
+    fn link_group_file(
+        &self,
+        link: crate::GroupFileLink,
+    ) -> StoreFuture<'_, crate::StoredAttachment> {
+        self.inner.link_group_file(link)
+    }
+
+    fn pending_group_handoffs(
+        &self,
+        assistant_id: assistant_protocol::AssistantId,
+    ) -> StoreFuture<'_, Vec<crate::PendingGroupHandoff>> {
+        self.inner.pending_group_handoffs(assistant_id)
+    }
+
+    fn record_group_handoff(&self, handoff: crate::GroupHandoff) -> StoreFuture<'_, ()> {
+        self.inner.record_group_handoff(handoff)
+    }
+
+    fn assistant_matters(
+        &self,
+        query: crate::MatterQuery,
+    ) -> StoreFuture<'_, Vec<crate::StoredMatter>> {
+        self.inner.assistant_matters(query)
+    }
+
+    fn save_matter(&self, change: crate::MatterChange) -> StoreFuture<'_, crate::StoredMatter> {
+        self.inner.save_matter(change)
+    }
+
+    fn matter_digest_states(&self) -> StoreFuture<'_, Vec<crate::MatterDigestState>> {
+        self.inner.matter_digest_states()
+    }
+
+    fn commit_matter_digest(
+        &self,
+        commit: crate::MatterDigestCommit,
+    ) -> StoreFuture<'_, Option<crate::AcceptedInput>> {
+        self.inner.commit_matter_digest(commit)
+    }
+
+    fn load_pinned_collection(
+        &self,
+        scope: crate::PinnedMemoryScope,
+    ) -> StoreFuture<'_, crate::PinnedMemoryCollection> {
+        self.inner.load_pinned_collection(scope)
     }
 
     fn mutate_pinned_memory(
         &self,
+        scope: crate::PinnedMemoryScope,
         mutation: PinnedMemoryMutation,
     ) -> StoreFuture<'_, PinnedMemoryMutationResult> {
-        self.inner.mutate_pinned_memory(mutation)
+        self.inner.mutate_pinned_memory(scope, mutation)
     }
 
     fn register_workspace(

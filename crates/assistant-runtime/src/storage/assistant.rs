@@ -59,6 +59,11 @@ pub enum ChatRead {
         remote_message_id: String,
         contact: Option<assistant_protocol::AssistantContactId>,
     },
+    /// 某人在某个群里最近的一条发言，用于确认此人在该群 @ 过助理。
+    Spoken {
+        group: assistant_protocol::AssistantContactId,
+        speaker: assistant_protocol::AssistantContactId,
+    },
 }
 
 /// 一条 IM 消息与外部渠道的关系：主人来信为来源平台与平台消息 ID，助理发布为冻结的目标平台。
@@ -120,6 +125,8 @@ pub struct NewChatMessage {
     pub created_at_ms: i64,
     /// 联系人私聊所属的联系人；`Owner` 回执配联系人即发送方为联系人。主人私聊为空。
     pub contact_id: Option<assistant_protocol::AssistantContactId>,
+    /// 群来信的发言人；主人发言和非群消息为空。
+    pub speaker_id: Option<assistant_protocol::AssistantContactId>,
     /// 缺省为内置 IM。
     pub channel: Option<ChatChannel>,
     /// 外部目标的投递分段，与消息在同一事务中保存；内置 IM 为空。

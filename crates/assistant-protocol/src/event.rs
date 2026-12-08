@@ -242,6 +242,12 @@ pub enum RuntimeEvent {
     AssistantDeleted {
         assistant_id: crate::AssistantId,
     },
+    /// 内置群的列表、名称或成员变化，客户端重读群列表。
+    AssistantGroupsChanged,
+    AssistantGroupChatChanged {
+        group_id: crate::AssistantGroupId,
+        sequence: i64,
+    },
     /// 助理资料变更，客户端按助理 ID 重读。
     AssistantChanged {
         assistant_id: crate::AssistantId,

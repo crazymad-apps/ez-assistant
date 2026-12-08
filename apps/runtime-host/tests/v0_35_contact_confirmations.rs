@@ -415,7 +415,7 @@ fn gates_delegation_delivery_reminders_and_proactive_contact() {
                     json!({"message": "张三申请特批折扣"}),
                 );
             }
-            if last_text.contains("Internal delivery from the owner's main assistant")
+            if last_text.contains("Result or notice from your own work outside this chat")
                 && last_text.contains("华东区最终报价 9000 元")
             {
                 return support::named_tool_response(
@@ -443,7 +443,7 @@ fn gates_delegation_delivery_reminders_and_proactive_contact() {
                     json!({"parts": [{"type": "text", "text": "抱歉，这件事暂时无法处理"}]}),
                 );
             }
-            if last_text.contains("Internal delivery from the owner's main assistant")
+            if last_text.contains("Result or notice from your own work outside this chat")
                 && last_text.contains("明天上午十点开会")
             {
                 return support::named_tool_response(
@@ -573,7 +573,7 @@ fn gates_delegation_delivery_reminders_and_proactive_contact() {
             .expect("owner controller saw delegation");
         let text = all_messages_text(owner_req);
         assert!(text.contains("优先处理，预算上限5000"));
-        assert!(text.contains("Delegation from the reception desk"));
+        assert!(text.contains("Request from your chat with contact"));
     }
     wait_until("Owner DingTalk delivery reminder", || {
         sent_to(&fake, OWNER)
@@ -720,7 +720,7 @@ fn gates_off_direct_delivery_and_restricted_front_desk() {
                     json!({"message": "请整理会议要点"}),
                 );
             }
-            if last_text.contains("Internal delivery from the owner's main assistant")
+            if last_text.contains("Result or notice from your own work outside this chat")
                 && last_text.contains("会议要点已整理")
             {
                 return support::named_tool_response(

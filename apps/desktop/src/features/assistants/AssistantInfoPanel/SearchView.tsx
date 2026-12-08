@@ -6,7 +6,7 @@ import { Icon } from '../../../components/Icon';
 import { InlineIconButton } from '../../../components/InlineIconButton';
 import { useRootStore } from '../../../stores/RootStoreContext';
 import { Avatar } from '../AssistantList';
-import { failureMessage } from '../AssistantStore';
+import { chatFilesPath, failureMessage } from '../AssistantStore';
 import { isChatImage, useChatThumbnail } from '../ChatFile';
 import styles from './index.module.scss';
 
@@ -42,7 +42,7 @@ function timeLabel(ms: number) {
 /** 命中的附件：图片显示缩略图，其他文件显示文件卡片；文件名中的关键字同样标出。 */
 function HitFile({ id, file, query }: { id: string; file: AssistantChatFile; query: string }) {
   const image = isChatImage(file);
-  const [thumbnail] = useChatThumbnail(id, file, image);
+  const [thumbnail] = useChatThumbnail(chatFilesPath(id), file, image);
   if (image) {
     return (
       <span className={styles.hit_image}>

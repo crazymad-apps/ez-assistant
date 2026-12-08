@@ -34,7 +34,7 @@ pub(super) struct File {
     bound: bool,
     created_at: i64,
 }
-fn invalid_ref() -> StoreError {
+pub(super) fn invalid_ref() -> StoreError {
     StoreError::new(
         StoreErrorKind::InvalidInput,
         "invalid assistant chat reference",
@@ -42,6 +42,83 @@ fn invalid_ref() -> StoreError {
 }
 
 impl State {
+    /// 解析聊天或群文件的来源：上传、已打开的文件，或 `session` 中已就绪的附件。
+    pub(super) fn file_source(
+        &self,
+        session: Option<&SessionId>,
+        source: ChatFileSource,
+    ) -> Result<(String, u64, Option<String>, String, String), StoreError> {
+        Ok(match source {
+            ChatFileSource::ImportReceiptOnly => return Err(invalid_ref()),
+            ChatFileSource::Upload(u) => (
+                u.original_name,
+                u.size_bytes,
+                u.media_type,
+                u.blob_hash,
+                u.staging_path,
+            ),
+            ChatFileSource::SessionAttachment(id) => {
+                let a = self
+                    .attachments
+                    .get(&id)
+                    .filter(|a| Some(&a.session_id) == session)
+                    .ok_or_else(invalid_ref)?;
+                (
+                    a.original_name.clone(),
+                    a.size_bytes,
+                    a.media_type.clone(),
+                    a.blob_hash.clone(),
+                    a.agent_readable_path.clone(),
+                )
+            }
+            ChatFileSource::Opened {
+                original_name,
+                mut file,
+            } => {
+                let (hash, size, media) =
+                    super::attachment_import::opened_hash(&original_name, &mut file)?;
+                (original_name, size, media, hash, String::new())
+            }
+        })
+    }
+
+    /// 在会话里登记文件的附件视图；同一内容已登记时返回原附件。
+    pub(super) fn link_attachment(
+        &mut self,
+        session_id: &SessionId,
+        file: &StoredChatFile,
+        attachment_id: assistant_protocol::AttachmentId,
+        created_at_ms: i64,
+    ) -> Result<StoredAttachment, StoreError> {
+        if let Some(a) = self
+            .attachments
+            .values()
+            .find(|a| &a.session_id == session_id && a.blob_hash == file.blob_hash)
+        {
+            return Ok(a.clone());
+        }
+        let session = self.sessions.get(session_id).ok_or_else(invalid_ref)?;
+        let attachment = StoredAttachment {
+            agent_readable_path: format!(
+                "{}/{}/{}",
+                session.environment.session_attachment_directory,
+                attachment_id,
+                file.file.original_name
+            ),
+            attachment_id,
+            session_id: session_id.clone(),
+            original_name: file.file.original_name.clone(),
+            size_bytes: file.file.size_bytes,
+            media_type: file.file.media_type.clone(),
+            blob_hash: file.blob_hash.clone(),
+            state: crate::StoredAttachmentState::Ready,
+            created_at_ms,
+        };
+        self.attachments
+            .insert(attachment.attachment_id.clone(), attachment.clone());
+        Ok(attachment)
+    }
+
     /// 读取时由分段状态派生投递汇总，与 Host Store 的读取语义一致。
     fn with_delivery(&self, mut message: AssistantChatMessage) -> AssistantChatMessage {
         let fragments: Vec<_> = self
@@ -244,6 +321,14 @@ impl VolatileRuntimeStore {
                         && r.remote_message_id.as_deref() == Some(remote_message_id.as_str())
                 })
                 .collect(),
+            ChatRead::Spoken { group, speaker } => rows
+                .rev()
+                .filter(|r| {
+                    r.message.contact_id.as_ref() == Some(&group)
+                        && r.message.speaker.as_ref().map(|s| &s.contact_id) == Some(&speaker)
+                })
+                .take(1)
+                .collect(),
             ChatRead::Pending { after, limit } => rows
                 .filter(|r| {
                     matches!(r.receipt, ChatReceipt::Owner(_))
@@ -319,6 +404,14 @@ impl VolatileRuntimeStore {
             state.chat_files.get_mut(id).expect("validated file").bound = true;
         }
         let owner = matches!(new.receipt, ChatReceipt::Owner(_));
+        let speaker = new
+            .speaker_id
+            .as_ref()
+            .and_then(|id| state.contacts.get(id))
+            .map(|contact| assistant_protocol::AssistantChatSpeaker {
+                contact_id: contact.contact_id.clone(),
+                display_name: contact.display_name.clone(),
+            });
         let message = AssistantChatMessage {
             message_id: new.message_id,
             client_idempotency_key: match &new.receipt {
@@ -332,6 +425,7 @@ impl VolatileRuntimeStore {
                 (false, _) => AssistantChatSender::Assistant,
             },
             contact_id: new.contact_id.clone(),
+            speaker,
             parts,
             reply_to_message_id: new.reply_to,
             created_at_ms: new.created_at_ms,
@@ -439,38 +533,7 @@ impl VolatileRuntimeStore {
                 .map(|s| s.session_id.clone())
                 .ok_or_else(invalid_ref)?,
         };
-        let (name, size, media, hash, path) = match new.source {
-            ChatFileSource::ImportReceiptOnly => return Err(invalid_ref()),
-            ChatFileSource::Upload(u) => (
-                u.original_name,
-                u.size_bytes,
-                u.media_type,
-                u.blob_hash,
-                u.staging_path,
-            ),
-            ChatFileSource::SessionAttachment(id) => {
-                let a = state
-                    .attachments
-                    .get(&id)
-                    .filter(|a| &a.session_id == controller)
-                    .ok_or_else(invalid_ref)?;
-                (
-                    a.original_name.clone(),
-                    a.size_bytes,
-                    a.media_type.clone(),
-                    a.blob_hash.clone(),
-                    a.agent_readable_path.clone(),
-                )
-            }
-            ChatFileSource::Opened {
-                original_name,
-                mut file,
-            } => {
-                let (hash, size, media) =
-                    super::attachment_import::opened_hash(&original_name, &mut file)?;
-                (original_name, size, media, hash, String::new())
-            }
-        };
+        let (name, size, media, hash, path) = state.file_source(Some(controller), new.source)?;
         let file = AssistantChatFile {
             file_id: new.file_id.clone(),
             original_name: name,
@@ -497,7 +560,7 @@ impl VolatileRuntimeStore {
         link: ChatFileLink,
     ) -> Result<StoredAttachment, StoreError> {
         let mut state = self.lock()?;
-        let session = state
+        state
             .sessions
             .get(&link.session_id)
             .filter(|s| {
@@ -505,44 +568,26 @@ impl VolatileRuntimeStore {
                     && s.role == SessionRole::Controller
             })
             .ok_or_else(invalid_ref)?;
-        let f = &state
+        let file = state
             .chat_files
             .get(&link.file_id)
             .filter(|f| f.assistant == link.assistant_id)
             .ok_or_else(invalid_ref)?
-            .stored;
-        if let Some(a) = state
-            .attachments
-            .values()
-            .find(|a| a.session_id == link.session_id && a.blob_hash == f.blob_hash)
-        {
-            return Ok(a.clone());
-        }
-        let attachment = StoredAttachment {
-            agent_readable_path: format!(
-                "{}/{}/{}",
-                session.environment.session_attachment_directory,
-                link.attachment_id,
-                f.file.original_name
-            ),
-            attachment_id: link.attachment_id,
-            session_id: link.session_id,
-            original_name: f.file.original_name.clone(),
-            size_bytes: f.file.size_bytes,
-            media_type: f.file.media_type.clone(),
-            blob_hash: f.blob_hash.clone(),
-            state: crate::StoredAttachmentState::Ready,
-            created_at_ms: link.created_at_ms,
-        };
-        state
-            .attachments
-            .insert(attachment.attachment_id.clone(), attachment.clone());
-        Ok(attachment)
+            .stored
+            .clone();
+        state.link_attachment(
+            &link.session_id,
+            &file,
+            link.attachment_id,
+            link.created_at_ms,
+        )
     }
     pub(super) fn expire_chat_files_inner(&self, cutoff: i64) -> Result<(), StoreError> {
-        self.lock()?
+        let mut state = self.lock()?;
+        state
             .chat_files
             .retain(|_, f| f.bound || f.created_at > cutoff);
+        state.expire_group_files(cutoff);
         Ok(())
     }
 }

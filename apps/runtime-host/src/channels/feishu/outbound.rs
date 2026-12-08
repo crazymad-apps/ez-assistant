@@ -1,6 +1,6 @@
-//! 飞书单聊投递：按分段形态选择消息类型；引用使用平台原生回复。
+//! 飞书投递：按分段形态选择消息类型；引用使用平台原生回复。
 
-use assistant_runtime::{ChatFragmentKind, OutboundPart, OutboundQuote};
+use assistant_runtime::{ChannelRecipient, ChatFragmentKind, OutboundPart, OutboundQuote};
 use serde_json::{Value, json};
 
 use super::api::Client;
@@ -12,7 +12,7 @@ const MAX_FILE_BYTES: u64 = 30 * 1024 * 1024;
 /// 发送一个分段，返回平台消息 ID。
 pub(in crate::channels) async fn send(
     client: &mut Client,
-    recipient: &str,
+    recipient: &ChannelRecipient,
     kind: ChatFragmentKind,
     content: Vec<OutboundPart>,
     quote: Option<OutboundQuote>,

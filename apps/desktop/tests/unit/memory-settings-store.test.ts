@@ -54,7 +54,7 @@ describe("MemorySettingsStore", () => {
     const store = memoryStore(clientWithCommand(command));
     store.persona = persona();
 
-    const saved = await store.savePersona(true, "新的偏好");
+    const saved = await store.savePersona("新的偏好");
 
     expect(saved).toBe(false);
     expect(store.persona?.content).toBe("远端偏好");
@@ -84,7 +84,7 @@ describe("MemorySettingsStore", () => {
 
     expect(saved).toBe(true);
     expect(store.collection?.revision).toBe(8);
-    expect(store.notice_message).toBe("Pinned Memory 已添加。");
+    expect(store.notice_message).toBe("记忆已添加。");
   });
 
   it("uses the entry revision when updating and deleting a Pinned Memory", async () => {
@@ -129,6 +129,40 @@ describe("MemorySettingsStore", () => {
       },
     ]);
     expect(store.collection?.items).toEqual([]);
+  });
+
+  it("scopes every command to the assistant and skips the global identity", async () => {
+    const requests: RuntimeCommand[] = [];
+    const command = vi.fn(async (request: RuntimeCommand) => {
+      requests.push(request);
+      if (request.type === "list_pinned_memories") {
+        return { type: request.type, payload: { collection: collection() } };
+      }
+      return {
+        type: request.type,
+        payload: { applied: true, memory: null, collection: collection({ revision: 8 }) },
+      };
+    });
+    const client = clientWithCommand(command);
+    const store = new MemorySettingsStore({ get_client: () => client, assistant_id: "assistant-1" });
+
+    await store.load();
+    const memory = store.collection!.items[0];
+    await store.createPinnedMemory("偏好", "先报价");
+    await store.updatePinnedMemory(memory, "偏好", "先报价后下单");
+    await store.deletePinnedMemory(memory);
+
+    expect(store.persona).toBeNull();
+    expect(store.capabilities).toEqual(capabilities);
+    expect(requests.map((request) => request.type)).toEqual([
+      "list_pinned_memories",
+      "create_pinned_memory",
+      "update_pinned_memory",
+      "delete_pinned_memory",
+    ]);
+    for (const request of requests) {
+      expect(request).toMatchObject({ payload: { assistant_id: "assistant-1" } });
+    }
   });
 });
 

@@ -23,6 +23,30 @@ type OrganizationSwitchState =
 
 const SWITCH_POLL_MS = 400;
 const PENDING_ORGANIZATION_SWITCH = "ez-assistant:organization-switch";
+const LAST_ORGANIZATIONS = "ez-assistant:last-organizations";
+
+/** 本机记住每个账号上次进入的组织，只是登录便利，读写失败时按未记住处理。 */
+function lastOrganizations(): Record<string, string> {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(LAST_ORGANIZATIONS) ?? "{}");
+    return value && typeof value === "object" ? value as Record<string, string> : {};
+  } catch { return {}; }
+}
+
+function rememberOrganization(username: string, organization_id: string | null): void {
+  const saved = lastOrganizations();
+  if (organization_id) saved[username] = organization_id;
+  else delete saved[username];
+  try { localStorage.setItem(LAST_ORGANIZATIONS, JSON.stringify(saved)); }
+  catch { /* 下次登录照常选择组织。 */ }
+}
+
+/** 记住的组织仍在列表中，或只有一个组织时，登录后直接进入。 */
+export function automaticOrganization(selection: HostOrganizationSelection, username: string): string | undefined {
+  const remembered = lastOrganizations()[username.trim()];
+  if (selection.organizations.some((organization) => organization.id === remembered)) return remembered;
+  return selection.organizations.length === 1 ? selection.organizations[0].id : undefined;
+}
 
 /** 入口只管理身份和连接。身份改变时重建 Store，业务代码始终只看到本人的 Runtime。 */
 export class ApplicationConnectionStore {
@@ -35,6 +59,7 @@ export class ApplicationConnectionStore {
   organization_switch: OrganizationSwitchState | null = null;
   organization_switch_visible = false;
   #organization_target: { binding: string; origin: string | null } | null = null;
+  #organization_username = "";
   mode: HostMode = "personal";
   error: string | null = null;
   pending = false;
@@ -392,6 +417,7 @@ export class ApplicationConnectionStore {
     this.#update_selection += 1;
     this.#clear();
     const generation = this.#generation;
+    let automatic: string | undefined;
     runInAction(() => {
       this.pending = true; this.error = null; this.target = origin === null ? "local" : "remote";
       this.address = origin ?? ""; this.progress = "正在验证 Host 与账号…"; this.phase = "entry";
@@ -411,32 +437,40 @@ export class ApplicationConnectionStore {
       if (generation !== this.#generation) return;
       if (result.organization_selection) {
         this.#organization_target = { binding, origin };
-        runInAction(() => { this.organization_selection = result.organization_selection ?? null; });
-        return;
+        automatic = this.#offerOrganizations(result.organization_selection, username);
+      } else {
+        if (!result.bootstrap) throw new Error("Host 未返回登录状态。");
+        runInAction(() => { this.warning = result.warning; });
+        await this.#enter(result.bootstrap, generation);
       }
-      if (!result.bootstrap) throw new Error("Host 未返回登录状态。");
-      runInAction(() => { this.warning = result.warning; });
-      await this.#enter(result.bootstrap, generation);
     } catch (error) { if (generation === this.#generation) this.#connectionError(error); }
     finally { if (generation === this.#generation) runInAction(() => { this.pending = false; }); }
+    if (automatic && generation === this.#generation) await this.selectOrganization(automatic, true);
   }
 
   async login(password: string, username = ""): Promise<void> {
     if (this.pending || this.update_required) return;
     const generation = ++this.#generation;
+    let automatic: string | undefined;
     runInAction(() => { this.pending = true; this.error = null; });
     try {
       const reply = await loginWeb(this.mode === "enterprise" ? { method: "enterprise", username, password, native: false } : { method: "password", password, native: false });
       if (generation !== this.#generation) return;
-      if (reply?.organization_selection) {
-        runInAction(() => { this.organization_selection = reply.organization_selection ?? null; });
-        return;
+      if (reply?.organization_selection) automatic = this.#offerOrganizations(reply.organization_selection, username);
+      else {
+        this.#channel?.postMessage("changed");
+        const bootstrap = await bootstrapWebRuntime();
+        if (generation === this.#generation) await this.#enter(bootstrap, generation);
       }
-      this.#channel?.postMessage("changed");
-      const bootstrap = await bootstrapWebRuntime();
-      if (generation === this.#generation) await this.#enter(bootstrap, generation);
     } catch (error) { if (generation === this.#generation) this.#connectionError(error); }
     finally { if (generation === this.#generation) runInAction(() => { this.pending = false; }); }
+    if (automatic && generation === this.#generation) await this.selectOrganization(automatic, true);
+  }
+
+  #offerOrganizations(selection: HostOrganizationSelection, username: string): string | undefined {
+    this.#organization_username = username;
+    runInAction(() => { this.organization_selection = selection; });
+    return automaticOrganization(selection, username);
   }
 
   cancelOrganizationSelection(): void {
@@ -444,7 +478,8 @@ export class ApplicationConnectionStore {
     this.#organization_target = null;
   }
 
-  async selectOrganization(organization_id: string): Promise<void> {
+  /** `automatic` 为登录后自动进入；失败时忘掉记住的组织，下次登录改为手动选择。 */
+  async selectOrganization(organization_id: string, automatic = false): Promise<void> {
     const selection = this.organization_selection;
     if (this.pending || !selection?.organizations.some((org) => org.id === organization_id)) return;
     const generation = this.#generation;
@@ -469,6 +504,7 @@ export class ApplicationConnectionStore {
       await this.#enter(bootstrap, generation);
     } catch (error) {
       if (generation === this.#generation) {
+        if (automatic) rememberOrganization(this.#organization_username, null);
         this.cancelOrganizationSelection();
         this.#connectionError(error);
       }
@@ -860,6 +896,8 @@ export class ApplicationConnectionStore {
     if (generation !== this.#generation || this.update_required) return;
     runInAction(() => { this.session = session; });
     const user = session.identity;
+    // 登录选择和账号菜单切换都会到这里，统一记下当前组织。
+    if (user) rememberOrganization(user.username, user.organization_id);
     const namespace = user ? `${bootstrap.base_url}/users/${user.center_id}/${user.organization_id}/${user.user_id}` : bootstrap.target_kind === "remote" ? bootstrap.base_url : undefined;
     const store = this.#initial && !user ? this.#initial : new RootStore({ flush_application_preferences: this.flush_application_preferences, target_kind: bootstrap.target_kind, target_address: namespace, restore_resources: this.desktop });
     // 原生刷新恢复个人连接时可以复用尚未连接的初始 Store，不能先销毁再连接。

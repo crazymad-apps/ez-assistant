@@ -206,8 +206,7 @@ impl StorageEngine {
         reception: assistant_protocol::AssistantChannelReception,
         updated_at_ms: i64,
     ) -> StorageResult<Option<StoredAssistantChannel>> {
-        let json = serde_json::to_string(&reception)
-            .map_err(|_| invalid_data("invalid assistant channel reception"))?;
+        let json = reception_json(&reception)?;
         let tx = self.connection.transaction().map_err(sql_error)?;
         let changed = tx
             .execute(
@@ -229,7 +228,7 @@ impl StorageEngine {
         row.into_stored().map(Some)
     }
 
-    /// 同连接同账号只有一位联系人；已存在时更新展示名，返回原 ID。
+    /// 同连接同账号只有一位联系人；已存在时只更新展示名，返回原记录。
     pub(super) fn upsert_assistant_contact(
         &mut self,
         new: NewAssistantContact,
@@ -238,8 +237,8 @@ impl StorageEngine {
         let changed = tx
             .execute(
                 "INSERT INTO assistant_contacts(contact_id, channel_id, assistant_id, account,
-                    display_name, created_at_ms, updated_at_ms)
-                 SELECT ?1, channel_id, assistant_id, ?3, ?4, ?5, ?5 FROM assistant_channels
+                    display_name, created_at_ms, updated_at_ms, group_reception_json)
+                 SELECT ?1, channel_id, assistant_id, ?3, ?4, ?5, ?5, ?6 FROM assistant_channels
                  WHERE channel_id=?2
                  ON CONFLICT(channel_id, account) DO UPDATE SET display_name=excluded.display_name,
                     updated_at_ms=excluded.updated_at_ms",
@@ -248,7 +247,11 @@ impl StorageEngine {
                     new.channel_id.as_str(),
                     new.account,
                     new.display_name,
-                    new.at_ms
+                    new.at_ms,
+                    new.group_reception
+                        .as_ref()
+                        .map(reception_json)
+                        .transpose()?,
                 ],
             )
             .map_err(sql_error)?;
@@ -267,6 +270,32 @@ impl StorageEngine {
         .ok_or_else(|| invalid_data("assistant contact was not saved"))?;
         tx.commit().map_err(sql_error)?;
         Ok(contact)
+    }
+
+    /// 替换群的接待设置；个人联系人没有自己的设置，返回空。
+    pub(super) fn set_group_reception(
+        &mut self,
+        contact_id: assistant_protocol::AssistantContactId,
+        reception: assistant_protocol::AssistantChannelReception,
+        updated_at_ms: i64,
+    ) -> StorageResult<Option<StoredAssistantContact>> {
+        self.connection
+            .execute(
+                "UPDATE assistant_contacts SET group_reception_json=?2, updated_at_ms=?3
+                 WHERE contact_id=?1 AND group_reception_json IS NOT NULL",
+                params![
+                    contact_id.as_str(),
+                    reception_json(&reception)?,
+                    updated_at_ms
+                ],
+            )
+            .map_err(sql_error)?;
+        Ok(read_contacts(
+            &self.connection,
+            "c.contact_id=?1 AND c.group_reception_json IS NOT NULL",
+            params![contact_id.as_str()],
+        )?
+        .pop())
     }
 
     pub(super) fn assistant_contacts(
@@ -345,6 +374,12 @@ impl StorageEngine {
     }
 }
 
+fn reception_json(
+    reception: &assistant_protocol::AssistantChannelReception,
+) -> StorageResult<String> {
+    serde_json::to_string(reception).map_err(|_| invalid_data("invalid assistant reception"))
+}
+
 /// 联系人连同其私聊的最近消息时间，最近来信在前。
 fn read_contacts(
     db: &rusqlite::Connection,
@@ -360,7 +395,8 @@ fn read_contacts(
                     (SELECT s.session_id FROM sessions s
                      WHERE s.assistant_id = c.assistant_id AND s.role = 'controller'
                        AND s.contact_id = c.contact_id
-                     LIMIT 1)
+                     LIMIT 1),
+                    c.group_reception_json
              FROM assistant_contacts c WHERE {predicate}
              ORDER BY COALESCE((SELECT MAX(m.created_at_ms) FROM assistant_chat_messages m
                                 WHERE m.contact_id = c.contact_id), c.created_at_ms) DESC,
@@ -379,6 +415,7 @@ fn read_contacts(
                 row.get::<_, i64>(6)?,
                 row.get::<_, Option<i64>>(7)?,
                 row.get::<_, Option<String>>(8)?,
+                row.get::<_, Option<String>>(9)?,
             ))
         })
         .map_err(sql_error)?
@@ -396,6 +433,7 @@ fn read_contacts(
                 updated,
                 last,
                 reception_session_id,
+                group_reception,
             )| {
                 Ok(StoredAssistantContact {
                     contact_id: assistant_protocol::AssistantContactId::new(contact)
@@ -413,6 +451,10 @@ fn read_contacts(
                         .map(assistant_protocol::SessionId::new)
                         .transpose()
                         .map_err(|_| invalid_data("invalid reception session id"))?,
+                    group_reception: group_reception
+                        .map(|json| serde_json::from_str(&json))
+                        .transpose()
+                        .map_err(|_| invalid_data("invalid assistant group reception"))?,
                 })
             },
         )

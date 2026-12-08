@@ -276,11 +276,18 @@ pub enum OutboundPart {
     },
 }
 
-/// 发送一个已冻结分段的请求。`recipient` 是平台上主人的账号。
+/// 分段的收件方，内容是平台上的账号或群标识。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ChannelRecipient {
+    User(String),
+    Group(String),
+}
+
+/// 发送一个已冻结分段的请求。
 #[derive(Clone, Debug)]
 pub struct ChannelSendRequest {
     pub channel: crate::StoredAssistantChannel,
-    pub recipient: String,
+    pub recipient: ChannelRecipient,
     pub kind: ChatFragmentKind,
     pub content: Vec<OutboundPart>,
     /// 引用；只随首个分段发送。

@@ -8,7 +8,7 @@ import type {
 import { Icon } from '../../../components/Icon';
 import { InlineIconButton } from '../../../components/InlineIconButton';
 import { useRootStore } from '../../../stores/RootStoreContext';
-import { failureMessage } from '../AssistantStore';
+import { chatFilesPath, failureMessage } from '../AssistantStore';
 import { ChatFile, ChatFileRow } from '../ChatFile';
 import styles from './index.module.scss';
 
@@ -82,7 +82,7 @@ function useChatFiles(id: string, images_only: boolean, limit: number) {
 function Tile({ id, entry, locate }: { id: string; entry: AssistantChatFileEntry; locate(message_id: string): void }) {
   return (
     <div className={styles.tile}>
-      <ChatFile id={id} file={entry.file} inline />
+      <ChatFile files_path={chatFilesPath(id)} file={entry.file} inline />
       <InlineIconButton
         className={styles.tile_locate}
         icon="locate"
@@ -97,7 +97,7 @@ function Tile({ id, entry, locate }: { id: string; entry: AssistantChatFileEntry
 function FileRow({ id, entry, locate }: { id: string; entry: AssistantChatFileEntry; locate(message_id: string): void }) {
   return (
     <li>
-      <ChatFileRow id={id} file={entry.file}
+      <ChatFileRow files_path={chatFilesPath(id)} file={entry.file}
         meta={(entry.sender === 'owner' ? '我' : '助理') + ' · ' + dateLabel(entry.created_at_ms)}
         actions={<InlineIconButton icon="locate" size={15} label={'定位到消息 ' + entry.file.original_name}
           onClick={() => locate(entry.message_id)} />} />

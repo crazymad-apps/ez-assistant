@@ -74,6 +74,7 @@ async fn work_creation_and_intervention_replay_keep_one_session_and_input() {
         session: controller.clone(),
         run: source.run.run_id,
         chain: source.input_id,
+        reply: None,
     };
     let key = assistant_protocol::IdempotencyKey::new("create-once").unwrap();
     let (first, second) = tokio::join!(
@@ -147,6 +148,9 @@ async fn work_creation_and_intervention_replay_keep_one_session_and_input() {
 async fn assistant_fixture(runtime: &AssistantRuntime, name: &str) -> crate::StoredAssistant {
     let a = runtime
         .create_assistant(assistant_protocol::CreateAssistantRequest {
+            work_model_selection: None,
+            work_instructions: String::new(),
+            digest_interval_minutes: None,
             name: name.into(),
             model_selection: None,
             specialist_agents: vec![],

@@ -231,12 +231,9 @@ pub(super) async fn execute_session_command(
         crate::shell::append_switch_previous(&mut message, *previous_shell)?;
     }
     if matches!(result, StoredSessionCommandResult::Mcp(_)) {
-        let capabilities = super::super::assistant_capability::load(
-            context.store.as_ref(),
-            session.assistant_id.as_ref(),
-            session.contact_id.as_ref(),
-        )
-        .await?;
+        let capabilities =
+            super::super::assistant_capability::for_session(context.store.as_ref(), session)
+                .await?;
         let directory = crate::mcp::refresh_directory(
             context.mcp_registry.as_ref(),
             context.permission_coordinator.as_ref(),

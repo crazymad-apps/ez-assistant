@@ -118,7 +118,7 @@ export const AssistantList = observer(function AssistantList({ on_select }: { on
         <button
           key={item.assistant_id}
           className={styles.row_main}
-          aria-current={assistants.selected === item.assistant_id ? 'page' : undefined}
+          aria-current={!assistants.selected_group && assistants.selected === item.assistant_id ? 'page' : undefined}
           aria-haspopup="menu"
           aria-keyshortcuts="Shift+F10"
           onContextMenu={(event) => {
@@ -172,7 +172,7 @@ export const AssistantList = observer(function AssistantList({ on_select }: { on
     </nav>
   );
 });
-function shortTime(ms: number) {
+export function shortTime(ms: number) {
   const date = new Date(ms);
   return date.toDateString() === new Date().toDateString()
     ? date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
@@ -185,18 +185,22 @@ export const AssistantModel = observer(function AssistantModel(props: {
   select(value: ModelSelection | null): Promise<boolean>;
   disabled?: boolean;
   trigger_variant?: 'field';
+  title?: string;
+  /** 未单独选择时的说明；缺省为跟随默认模型。 */
+  unset_label?: string;
 }) {
   const root = useRootStore();
   const app = root.local_projection.application;
   const client = root.assistants.client;
   const follow_default_label =
+    props.unset_label ??
     '跟随默认模型（当前：' + (app?.model_settings.default_model?.model_id ?? '未设置') + '）';
   return (
     <ModelPicker
       trigger_class_name={props.trigger_variant ? undefined : styles.model}
       trigger_variant={props.trigger_variant}
-      title="助理模型"
-      label={props.value?.model_id ?? '跟随默认模型'}
+      title={props.title ?? '聊天模型'}
+      label={props.value?.model_id ?? props.unset_label ?? '跟随默认模型'}
       selection={props.value}
       providers={app?.providers ?? []}
       runtime_target={client ? { client, model_settings: app?.model_settings } : undefined}

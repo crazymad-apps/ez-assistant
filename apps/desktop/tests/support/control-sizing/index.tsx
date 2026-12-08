@@ -10,6 +10,7 @@ import type { HostUserIdentity } from "@ez-assistant/protocol";
 import { Icon } from "../../../src/components/Icon";
 import mcp from "../../../src/features/settings/SettingsDialog/McpSettingsPage/index.module.scss";
 import settings from "../../../src/features/settings/SettingsDialog/index.module.scss";
+import memory from "../../../src/features/memory/PinnedMemoryList/index.module.scss";
 import skills from "../../../src/features/settings/SettingsDialog/SkillSettingsPage.module.scss";
 import { ComposerPrimaryButton, composerStyles } from "../../../src/components/MessageComposer";
 import composer from "../../../src/features/composer/ComposerDock/index.module.scss";
@@ -108,8 +109,8 @@ function ControlSizingFixture() {
       <div className={settings.permission_form}><label>权限路径<input aria-label="权限路径" /></label></div>
       <div className={settings.pending_device_list}><article><Icon name="check" /><div>待配对设备</div><span>待确认</span><label>设备配对码<input aria-label="设备配对码" /></label></article></div>
       <label className={workspace.label_field}>工作区名称<input aria-label="工作区名称" /></label>
-      <div className={settings.memory_persona}><textarea aria-label="Persona 内容" /></div>
-      <div className={settings.memory_editor}><input aria-label="记忆分类" /><textarea aria-label="记忆正文" /></div>
+      <div className={settings.memory_persona}><textarea aria-label="全局身份内容" /></div>
+      <div className={memory.editor}><input aria-label="记忆分类" /><textarea aria-label="记忆正文" /></div>
       <div className={mcp.editor}><label><Checkbox aria-label="焦点勾选项" />保留键盘提示</label></div>
     </section>
     <section>
@@ -133,7 +134,7 @@ function ControlSizingFixture() {
       <div className={mcp.search} data-testid="mcp-search"><input aria-label="服务搜索" placeholder="搜索服务" /><button aria-label="搜索操作"><Icon name="refresh" /></button></div>
       <div className={mcp.secret_row} data-testid="mcp-env"><input aria-label="环境变量名称" /><input aria-label="环境变量值" /><button>移除</button></div>
       <div className={settings.permission_scope_tabs} data-testid="tabs"><button>全局</button><button>工作区</button></div>
-      <label className={settings.memory_search} data-testid="memory-search"><Icon name="search" /><input aria-label="记忆搜索" /></label>
+      <label className={memory.search} data-testid="memory-search"><Icon name="search" /><input aria-label="记忆搜索" /></label>
       <div className={composerStyles.actions} data-testid="composer-actions">
         <button className={composer.icon_button} aria-label="添加"><Icon name="plus" /></button>
         <button className={composer.execution_selector}>执行设置</button>

@@ -25,7 +25,7 @@ use axum::{
         DefaultBodyLimit, Multipart, Path, Query, State,
         ws::{Message, WebSocket, WebSocketUpgrade},
     },
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode, Uri},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -52,10 +52,12 @@ pub enum SendFault {
     Hang,
 }
 
-/// 测试读取到的一次单聊发送记录。
+/// 测试读取到的一次发送记录。
 #[derive(Clone, Debug)]
 pub struct SentMessage {
     pub user_ids: Vec<String>,
+    /// 发到群时的群标识；单聊为空。
+    pub group: Option<String>,
     pub msg_key: String,
     /// 已解析的 `msgParam`；平台要求它是 JSON 字符串。
     pub msg_param: Value,
@@ -150,6 +152,7 @@ impl FakeDingTalk {
             .route("/v1.0/gateway/connections/open", post(open_connection))
             .route("/connect", get(connect))
             .route("/v1.0/robot/oToMessages/batchSend", post(batch_send))
+            .route("/v1.0/robot/groupMessages/send", post(batch_send))
             .route("/v1.0/robot/oToMessages/readStatus", get(read_status))
             .route("/v1.0/robot/messageFiles/download", post(download_url))
             .route("/files/{code}", get(download_file))
@@ -563,7 +566,10 @@ async fn serve_connection(shared: Arc<Shared>, mut socket: WebSocket) {
 #[serde(rename_all = "camelCase")]
 struct BatchSendRequest {
     robot_code: String,
+    #[serde(default)]
     user_ids: Vec<String>,
+    #[serde(default)]
+    open_conversation_id: Option<String>,
     msg_key: String,
     msg_param: String,
 }
@@ -575,11 +581,22 @@ const MSG_KEYS: [&str; 4] = [
     "sampleFile",
 ];
 
+/// 单聊与群的发送接口，请求只有收件人字段不同。
 async fn batch_send(
     State(shared): State<Arc<Shared>>,
+    uri: Uri,
     headers: HeaderMap,
     Json(request): Json<BatchSendRequest>,
 ) -> Response {
+    let to_group = uri.path().contains("groupMessages");
+    if to_group != request.open_conversation_id.is_some() || to_group != request.user_ids.is_empty()
+    {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "invalidParameter",
+            "收件人与接口不符",
+        );
+    }
     let fault = {
         let mut state = shared.state.lock().expect("fake DingTalk state poisoned");
         if !state.authorized(&headers) {
@@ -638,6 +655,7 @@ async fn batch_send(
         if !flow_controlled {
             state.sent.push(SentMessage {
                 user_ids: request.user_ids.clone(),
+                group: request.open_conversation_id.clone(),
                 msg_key: request.msg_key.clone(),
                 msg_param,
                 process_query_key: process_query_key.clone(),
@@ -808,6 +826,29 @@ fn now_ms() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or_default()
+}
+
+/// 测试群的标识与群名。
+pub const GROUP: &str = "cid-fake-group";
+pub const GROUP_NAME: &str = "销售群";
+
+/// 按真实群记录构造 @ 了机器人的群来信。
+pub fn group_message(
+    robot_code: &str,
+    staff_id: &str,
+    nick: &str,
+    msg_id: &str,
+    msgtype: &str,
+    body: Value,
+) -> Value {
+    let mut data = bot_message(robot_code, staff_id, msg_id, msgtype, body);
+    data["conversationType"] = json!("2");
+    data["conversationId"] = json!(GROUP);
+    data["conversationTitle"] = json!(GROUP_NAME);
+    data["senderNick"] = json!(nick);
+    data["isInAtList"] = json!(true);
+    data["atUsers"] = json!([{"dingtalkId": data["chatbotUserId"]}]);
+    data
 }
 
 /// 按 M0 实测记录构造单聊来信的 `data`。字段集合与真实推送一致，测试只替换关心的字段。

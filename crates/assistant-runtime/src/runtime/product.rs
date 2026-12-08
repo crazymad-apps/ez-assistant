@@ -3413,6 +3413,8 @@ fn project_input_source(
             | CrossSessionInputBinding::ContactDelivery { .. }
             | CrossSessionInputBinding::ContactConfirmationReceipt { .. }
             | CrossSessionInputBinding::AssistantHostRestart
+            | CrossSessionInputBinding::AssistantMatterDigest
+            | CrossSessionInputBinding::WorkResultConfirmed { .. }
             | CrossSessionInputBinding::WorkSessionQuestion { .. } => return None,
             CrossSessionInputBinding::ControllerDelivery {
                 controller_session_id,

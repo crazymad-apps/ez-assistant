@@ -133,7 +133,7 @@ function queueSourceLabel(
   projection: import("../../../stores/RuntimeProjectionStore").RuntimeProjectionStore,
 ): string | null {
   if (source.type === "controller_delivery") {
-    return "主控转达";
+    return "助理转达";
   }
   if (source.type === "proxy_report") {
     const session = projection.sessionSummary(source.source_session_id);

@@ -42,10 +42,31 @@ function formatExpiry(ms: number) {
   });
 }
 
+/** 卡片标签：按用途区分；旧 Runtime 不带用途时按委托、交付显示。 */
+function tagLabel(item: AssistantConfirmationSnapshot) {
+  switch (item.purpose) {
+    case 'work':
+      return '要办理';
+    case 'ask':
+      return '要询问你';
+    case 'work_result':
+      return '后台工作';
+    case 'owner_reply':
+      return '你的答复';
+    default:
+      return item.kind === 'delegation' ? '委托' : '交付';
+  }
+}
+
 function summaryText(items: AssistantConfirmationSnapshot[]) {
   const first = items[0];
   if (!first) return '';
-  const lead = first.kind === 'delegation' ? `${first.contact_name}的委托` : `发给${first.contact_name}的交付`;
+  const lead =
+    first.kind === 'delegation'
+      ? `${first.contact_name}的委托`
+      : first.purpose === 'work_result'
+        ? `${first.contact_name}的后台工作结果`
+        : `发给${first.contact_name}的交付`;
   return items.length === 1 ? lead : `${lead}等 ${items.length} 项`;
 }
 
@@ -191,7 +212,7 @@ export const ConfirmationsBar = observer(function ConfirmationsBar({ assistant_i
                 <article key={item.confirmation_id} className={styles.card} data-kind={item.kind}>
                   <header className={styles.card_head}>
                     <span className={styles.kind_tag} data-kind={item.kind}>
-                      {is_delegation ? '委托' : '交付'}
+                      {tagLabel(item)}
                     </span>
                     <strong className={styles.contact}>{item.contact_name}</strong>
                     <span className={styles.platform}>{platformName[item.platform]}</span>

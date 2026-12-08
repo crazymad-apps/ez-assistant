@@ -562,6 +562,15 @@ fn specialist_redirects_running_work_and_inherits_the_new_model() {
         .text()
         .unwrap();
     assert!(response.contains("session_not_found"), "{response}");
+    // 单独指定工作模型后，工作会话不再跟随聊天模型。
+    let chat_model = model.clone();
+    model["model_id"] = json!(old_model);
+    let saved = client.runtime(
+        "update_assistant",
+        json!({"assistant_id":assistant, "work_model_selection":model}),
+    );
+    assert_eq!(saved["model_selection"], chat_model);
+    assert_eq!(saved["work_model_selection"], model);
     let last = send(
         &mut client,
         &assistant,
@@ -571,10 +580,9 @@ fn specialist_redirects_running_work_and_inherits_the_new_model() {
         None,
     );
     wait_turn(&mut client, &db, &main, &last);
-    assert_eq!(
-        worker.recv_timeout(Duration::from_secs(12)).unwrap().0,
-        "hold-for-archive"
-    );
+    let (task, work_model, _) = worker.recv_timeout(Duration::from_secs(12)).unwrap();
+    assert_eq!(task, "hold-for-archive");
+    assert_eq!(work_model, old_model);
     let archive = send(
         &mut client,
         &assistant,

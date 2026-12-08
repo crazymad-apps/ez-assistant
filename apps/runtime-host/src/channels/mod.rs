@@ -422,19 +422,7 @@ impl Shared {
             .into_iter()
             .filter(StoredAssistantChannel::reaches_owner)
             .collect();
-        let assistant_name = self
-            .runtime
-            .list_assistants()
-            .await
-            .ok()
-            .and_then(|result| {
-                result
-                    .assistants
-                    .into_iter()
-                    .find(|item| item.assistant.assistant_id == assistant_id)
-                    .map(|item| item.assistant.name)
-            })
-            .unwrap_or_else(|| "助理".to_owned());
+        let assistant_name = self.assistant_name(&assistant_id).await;
         for item in fresh {
             let Some((channel, owner)) = channels
                 .iter()
@@ -462,6 +450,21 @@ impl Shared {
                 );
             }
         }
+    }
+
+    async fn assistant_name(&self, id: &AssistantId) -> String {
+        self.runtime
+            .list_assistants()
+            .await
+            .ok()
+            .and_then(|result| {
+                result
+                    .assistants
+                    .into_iter()
+                    .find(|item| &item.assistant.assistant_id == id)
+                    .map(|item| item.assistant.name)
+            })
+            .unwrap_or_else(|| "助理".to_owned())
     }
 
     /// 记录连接任务报告的状态变化并通知客户端；状态未变时不发事件。
@@ -642,6 +645,15 @@ impl ChannelHandle {
                     .map_err(|error| error.to_protocol_info())?;
                 AssistantChannelCommandResult::UpdateReception(
                     self.list(&channel.assistant_id).await?,
+                )
+            }
+            AssistantChannelCommand::UpdateGroupReception(request) => {
+                AssistantChannelCommandResult::UpdateGroupReception(
+                    self.shared
+                        .runtime
+                        .update_group_reception(request)
+                        .await
+                        .map_err(|error| error.to_protocol_info())?,
                 )
             }
             AssistantChannelCommand::StartPairing(request) => {

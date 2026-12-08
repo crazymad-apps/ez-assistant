@@ -44,7 +44,17 @@ pub struct AssistantSnapshot {
     pub assistant_id: AssistantId,
     pub name: String,
     pub avatar_hash: Option<String>,
+    /// 聊天模型；空值跟随全局默认。
     pub model_selection: Option<ModelSelection>,
+    /// 工作会话和助理定时任务使用的模型；空值与聊天模型相同。
+    #[serde(default)]
+    pub work_model_selection: Option<ModelSelection>,
+    /// 主人写给助理的工作说明，在它的所有聊天中生效。
+    #[serde(default)]
+    pub work_instructions: String,
+    /// 定期整理同事和群里事项的间隔（分钟）；0 表示关闭。
+    #[serde(default = "default_digest_interval")]
+    pub digest_interval_minutes: u32,
     pub specialist_agents: Vec<CustomAgentSelection>,
     pub capabilities: AssistantCapabilities,
     /// 主人在右侧栏开启的消息免打扰；只抑制系统通知，私聊和列表照常更新。
@@ -64,7 +74,7 @@ pub enum AssistantChatSender {
     Assistant,
 }
 
-/// 助理接待过的一位联系人；只读投影，账号标识不出 Host。
+/// 助理接待的一位联系人或一个群；只读投影，账号标识不出 Host。
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
 #[ts(export_to = "assistant-protocol.ts")]
 pub struct AssistantContactSnapshot {
@@ -73,6 +83,10 @@ pub struct AssistantContactSnapshot {
     pub platform: crate::AssistantChannelPlatform,
     pub display_name: String,
     pub last_message_at_ms: Option<i64>,
+    /// 有值表示这是一个群，内容是该群自己的接待设置；个人联系人缺省。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub group_reception: Option<crate::AssistantChannelReception>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
@@ -96,6 +110,21 @@ pub enum AssistantConfirmationKind {
     Delivery,
 }
 
+/// 待确认事项的用途，供界面显示标题；旧客户端不认识时按 `kind` 显示。
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[ts(export_to = "assistant-protocol.ts")]
+#[serde(rename_all = "snake_case")]
+pub enum AssistantConfirmationPurpose {
+    /// 要交给后台工作办理。
+    Work,
+    /// 要询问主人。
+    Ask,
+    /// 后台工作的结果或提问。
+    WorkResult,
+    /// 主人的答复。
+    OwnerReply,
+}
+
 /// 待确认事项随附的一个文件投影；预览与下载由确认 ID 与下标定位，不暴露物理路径。
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
 #[ts(export_to = "assistant-protocol.ts")]
@@ -112,6 +141,10 @@ pub struct AssistantConfirmationSnapshot {
     pub confirmation_id: crate::AssistantConfirmationId,
     pub assistant_id: AssistantId,
     pub kind: AssistantConfirmationKind,
+    /// v0.36.0 起提供；缺省时按 `kind` 理解。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub purpose: Option<AssistantConfirmationPurpose>,
     pub contact_id: crate::AssistantContactId,
     pub contact_name: String,
     pub platform: crate::AssistantChannelPlatform,
@@ -220,7 +253,26 @@ pub struct CreateAssistantRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub model_selection: Option<ModelSelection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub work_model_selection: Option<ModelSelection>,
+    #[serde(default)]
+    #[ts(as = "Option<String>", optional)]
+    pub work_instructions: String,
+    /// 省略时为每小时。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub digest_interval_minutes: Option<u32>,
     pub idempotency_key: IdempotencyKey,
+}
+
+/// 可选的汇总间隔（分钟），0 表示关闭。
+pub const DIGEST_INTERVAL_CHOICES: [u32; 5] = [0, 30, 60, 120, 240];
+
+pub const DEFAULT_DIGEST_INTERVAL_MINUTES: u32 = 60;
+
+fn default_digest_interval() -> u32 {
+    DEFAULT_DIGEST_INTERVAL_MINUTES
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
@@ -247,6 +299,20 @@ pub struct UpdateAssistantRequest {
     )]
     #[ts(optional = nullable, type = "ModelSelection | null")]
     pub model_selection: Option<Option<ModelSelection>>,
+    /// 省略保留当前选择，显式 null 恢复为与聊天模型相同。
+    #[serde(
+        default,
+        deserialize_with = "read_selection",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional = nullable, type = "ModelSelection | null")]
+    pub work_model_selection: Option<Option<ModelSelection>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub work_instructions: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub digest_interval_minutes: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub notifications_muted: Option<bool>,
@@ -295,6 +361,14 @@ pub enum AssistantChatInputPart {
     File { file_id: AssistantFileId },
 }
 
+/// 群消息的发言人，与其私聊联系人是同一个人。
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[ts(export_to = "assistant-protocol.ts")]
+pub struct AssistantChatSpeaker {
+    pub contact_id: crate::AssistantContactId,
+    pub display_name: String,
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
 #[ts(export_to = "assistant-protocol.ts")]
 pub struct AssistantChatMessage {
@@ -309,6 +383,10 @@ pub struct AssistantChatMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub contact_id: Option<crate::AssistantContactId>,
+    /// 群来信的发言人；群来信缺省表示主人发言。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub speaker: Option<AssistantChatSpeaker>,
     pub parts: Vec<AssistantChatPart>,
     pub reply_to_message_id: Option<AssistantMessageId>,
     pub created_at_ms: i64,
@@ -579,6 +657,7 @@ mod confirmation_tests {
                     confirmation_id: confirmation_id.clone(),
                     assistant_id: assistant_id.clone(),
                     kind: AssistantConfirmationKind::Delegation,
+                    purpose: Some(AssistantConfirmationPurpose::Ask),
                     contact_id,
                     contact_name: "张三".to_owned(),
                     platform: AssistantChannelPlatform::DingTalk,
@@ -594,6 +673,16 @@ mod confirmation_tests {
             });
         let result_json = serde_json::to_value(&result).expect("serialize result");
         assert_eq!(result_json["type"], "list_assistant_confirmations");
+        assert_eq!(result_json["payload"]["confirmations"][0]["purpose"], "ask");
+        // 旧 Host 不带用途时仍可读取。
+        let mut legacy = result_json["payload"]["confirmations"][0].clone();
+        legacy.as_object_mut().unwrap().remove("purpose");
+        assert_eq!(
+            serde_json::from_value::<AssistantConfirmationSnapshot>(legacy)
+                .expect("snapshot without purpose")
+                .purpose,
+            None
+        );
         assert_eq!(
             result_json["payload"]["confirmations"][0]["kind"],
             "delegation"

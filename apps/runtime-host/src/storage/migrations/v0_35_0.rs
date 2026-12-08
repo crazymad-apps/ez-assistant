@@ -204,7 +204,7 @@ mod tests {
         )
         .unwrap();
         drop(db);
-        migrate(home.path(), "0.35.0", &entries).unwrap();
+        migrate(home.path(), DATABASE_SCHEMA_VERSION, &entries).unwrap();
         let db = Connection::open(&path).unwrap();
         db.pragma_update(None, "foreign_keys", true).unwrap();
         assert_eq!(

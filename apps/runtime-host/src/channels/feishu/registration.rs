@@ -11,8 +11,10 @@ use serde_json::{Value, json};
 use super::api::Endpoints;
 
 /// M0 验证过的最小权限：收发单聊消息、消息中的资源，以及联系人姓名。
-const SCOPES: [&str; 6] = [
+const SCOPES: [&str; 8] = [
     "im:message.p2p_msg:readonly",
+    "im:message.group_at_msg:readonly",
+    "im:chat:readonly",
     "im:message:readonly",
     "im:message:send_as_bot",
     "im:resource",

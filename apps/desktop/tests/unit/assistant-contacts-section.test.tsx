@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { observable, runInAction } from "mobx";
 import { afterEach, expect, it, vi } from "vitest";
-import type { AssistantChatMessage, AssistantContactSnapshot, AssistantListItem } from "@ez-assistant/protocol";
+import type { AssistantChannelCommand, AssistantChannelReception, AssistantChatMessage, AssistantContactSnapshot, AssistantListItem } from "@ez-assistant/protocol";
 import { ContactChatView, ContactsSection } from "../../src/features/assistants/AssistantInfoPanel/ContactsSection";
 import type { RootStore } from "../../src/stores/RootStore";
 import { RootStoreProvider } from "../../src/stores/RootStoreContext";
@@ -14,7 +14,7 @@ const zhang: AssistantContactSnapshot = {
   channel_id: "channel-1",
   platform: "dingtalk",
   display_name: "张三",
-  last_message_at_ms: null,
+  last_message_at_ms: 1,
 };
 
 function message(sequence: number, sender: "contact" | "assistant", text: string): AssistantChatMessage {
@@ -168,4 +168,61 @@ it("auto-scrolls to bottom on open, lazy-loads older pages on scroll up while ke
   });
   expect(await screen.findByText("马上回复")).toBeInTheDocument();
   await waitFor(() => expect(scroller.scrollTop).toBe(1900));
+});
+
+it("lists groups apart from contacts, enables one from its menu and names each speaker", async () => {
+  const reception: AssistantChannelReception = {
+    enabled: false,
+    mode: "delegate",
+    confirm_delegation: true,
+    confirm_delivery: true,
+    permissions: { deny_shell: true, deny_file_access: true, mcp_allowlist: [], skill_allowlist: [], plugin_allowlist: [] },
+  };
+  const group: AssistantContactSnapshot = {
+    ...zhang,
+    contact_id: "group-1",
+    display_name: "采购群",
+    last_message_at_ms: null,
+    group_reception: reception,
+  };
+  const only_in_group = { ...zhang, contact_id: "contact-2", display_name: "李四", last_message_at_ms: null };
+  const messages = [
+    { ...message(1, "contact", "报价多少"), speaker: { contact_id: "contact-2", display_name: "李四" } },
+    message(2, "contact", "我也想知道"),
+  ];
+  const { store, assistants } = mount((request) =>
+    request.type === "get_assistant_chat"
+      ? { messages, next_cursor: null, typing: false }
+      : { contacts: [zhang, group, only_in_group] },
+  );
+  const assistantChannelCommand = vi.fn(async (command: AssistantChannelCommand) => {
+    if (command.type !== "update_group_reception") throw new Error("unexpected command");
+    return {
+      type: command.type,
+      payload: { contacts: [{ ...group, group_reception: command.payload.reception }] },
+    };
+  });
+  Object.assign(assistants.client, { assistantChannelCommand });
+  const { unmount } = render(
+    <RootStoreProvider store={store}><ContactsSection item={item} open={vi.fn()} /></RootStoreProvider>,
+  );
+  const groups = await screen.findByRole("region", { name: "群聊" });
+  expect(groups).toHaveTextContent("采购群");
+  expect(groups).toHaveTextContent("已停用");
+  expect(screen.getByRole("region", { name: "联系人" })).not.toHaveTextContent(/采购群|李四/);
+
+  fireEvent.click(screen.getByRole("button", { name: "更多操作 采购群" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "启用" }));
+  expect(await screen.findByText(/已启用/)).toBeInTheDocument();
+  expect(assistantChannelCommand).toHaveBeenCalledWith({
+    type: "update_group_reception",
+    payload: { contact_id: "group-1", reception: { ...reception, enabled: true } },
+  });
+  unmount();
+
+  render(
+    <RootStoreProvider store={store}><ContactChatView item={item} contact={group} back={() => {}} /></RootStoreProvider>,
+  );
+  expect((await screen.findByText("报价多少")).closest("li")).toHaveTextContent("李四");
+  expect(screen.getByText("我也想知道").closest("li")).toHaveTextContent("主人");
 });

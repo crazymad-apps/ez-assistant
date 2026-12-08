@@ -1,6 +1,9 @@
 import { AssistantView } from "../../features/assistants/AssistantView";
 import { AssistantDialogs } from "../../features/assistants/AssistantDialogs";
+import { AssistantSettingsPage } from "../../features/assistants/AssistantSettingsPage";
 import { AssistantInfoPanel } from "../../features/assistants/AssistantInfoPanel";
+import { GroupInfoPanel } from "../../features/assistants/AssistantInfoPanel/GroupInfoPanel";
+import { GroupView } from "../../features/assistants/GroupView";
 import { ConnectionNotice } from "../../components/ConnectionNotice";
 import { DesktopWindowControls } from "../../features/desktop-lifecycle/DesktopWindowControls";
 import { HostDirectoryDialog } from "../../features/workspaces/HostDirectoryDialog";
@@ -67,12 +70,22 @@ export const AppShell = observer(function AppShell() {
   }, [navigation]);
 
   const assistant_mode = store.assistants.mode === "assistant";
+  const assistant_settings = store.assistants.settings;
+  // 定时任务页和新建助理不显示右侧栏；编辑助理时右侧栏保持原样。
+  const right_slot_hidden = schedules_open || assistant_settings?.kind === "create";
   // 助理右侧栏与资源栏共用右侧栏位：宽度足够时并排，否则以覆盖层显示。
-  const assistant_panel = assistant_mode && !schedules_open && Boolean(store.assistants.active)
-    && !store.assistants.deleted && navigation.assistant_panel_open;
+  // 选中群时中栏与右侧栏显示群，否则显示助理；两者共用同一个右侧栏展开状态。
+  const active_group = store.assistants.selected_group ? store.assistants.active_group : undefined;
+  const group_selected = Boolean(store.assistants.selected_group);
+  const assistant_panel = assistant_mode && !right_slot_hidden && navigation.assistant_panel_open
+    && (group_selected ? Boolean(active_group) : Boolean(store.assistants.active) && !store.assistants.deleted);
   const assistant_panel_inline = assistant_panel && navigation.effective_right_sidebar_open;
+  let assistant_panel_mode: "inline" | "overlay" | "hidden" = "hidden";
+  if (assistant_panel_inline) assistant_panel_mode = "inline";
+  // 窄窗口的覆盖层会挡住设置页，编辑期间先收起。
+  else if (assistant_panel && !assistant_settings) assistant_panel_mode = "overlay";
   const right_slot_open = assistant_mode ? assistant_panel_inline
-    : !schedules_open && navigation.effective_right_sidebar_open;
+    : !right_slot_hidden && navigation.effective_right_sidebar_open;
   const assistant_revision = store.assistants.navigation_revision;
   useEffect(() => { if (assistant_revision) setSchedulesOpen(false); }, [assistant_revision]);
   const assistant_client = store.local_connection.state === "connected" ? store.local_runtime_client : null;
@@ -95,18 +108,23 @@ export const AppShell = observer(function AppShell() {
       } as CSSProperties}
     >
       <div className={styles.app_body}>
-        <SessionSidebar
+        {assistant_settings ? <AssistantSettingsPage
+          key={assistant_settings.kind === "edit" ? `edit:${assistant_settings.id}` : `create:${assistant_settings.agent?.name ?? ""}`}
+          target={assistant_settings}
+          sidebar_open={sidebar_expanded}
+          resize_handle={sidebar_expanded && <SidebarResizeHandle side="left" />}
+        /> : <SessionSidebar
           hidden={!sidebar_expanded}
           on_search={() => { setSchedulesOpen(false); setSearchDialogOpen(true); }}
           on_toggle={() => store.toggleLeftSidebar()}
           schedules_open={schedules_open}
           on_schedules={() => setSchedulesOpen(true)}
           on_conversation={() => setSchedulesOpen(false)}
-        />
-        {sidebar_expanded && <SidebarResizeHandle side="left" />}
-        {schedules_open ? <SchedulesPage sidebar_open={sidebar_expanded}
+        />}
+        {!assistant_settings && sidebar_expanded && <SidebarResizeHandle side="left" />}
+        {!assistant_settings && (schedules_open ? <SchedulesPage sidebar_open={sidebar_expanded}
           on_toggle_sidebar={() => store.toggleLeftSidebar()} on_close={() => setSchedulesOpen(false)} /> :
-          assistant_mode ? <AssistantView /> : <section className={styles.conversation_area} data-conversation-area data-new-session={store.navigation.selected_draft_key !== null}>
+          assistant_mode ? (group_selected ? <GroupView /> : <AssistantView />) : <section className={styles.conversation_area} data-conversation-area data-new-session={store.navigation.selected_draft_key !== null}>
           <div className={styles.conversation_headers} data-tauri-drag-region="deep">
             <SessionHeader on_search={() => setSearchDialogOpen(true)} on_toggle_sidebar={() => store.toggleLeftSidebar()} session={session} sidebar_open={sidebar_expanded} />
             <ChildTaskSubheader />
@@ -132,16 +150,19 @@ export const AppShell = observer(function AppShell() {
           <div className={styles.composer_slot}>
             {<ComposerDock key={navigation.target_device ?? "local"} read_only={store.navigation.selected_child_task_id !== null} />}
           </div>
-        </section>}
+        </section>)}
         {right_slot_open && <SidebarResizeHandle side="right" label={assistant_mode ? "助理信息栏" : undefined} />}
-        {assistant_mode && !schedules_open && store.assistants.active && !store.assistants.deleted && (
+        {assistant_mode && !right_slot_hidden && active_group && (
+          <GroupInfoPanel key={active_group.group_id} group={active_group} mode={assistant_panel_mode} />
+        )}
+        {assistant_mode && !right_slot_hidden && !group_selected && store.assistants.active && !store.assistants.deleted && (
           <AssistantInfoPanel
             key={store.assistants.active.assistant_id}
             item={store.assistants.active}
-            mode={assistant_panel_inline ? "inline" : assistant_panel ? "overlay" : "hidden"}
+            mode={assistant_panel_mode}
           />
         )}
-        {<ResourceWorkspace key={store.reading_device ?? "local"} hidden={assistant_mode || schedules_open || !navigation.effective_right_sidebar_open} overlay_root_ref={overlay_root_ref} />}
+        {<ResourceWorkspace key={store.reading_device ?? "local"} hidden={assistant_mode || right_slot_hidden || !navigation.effective_right_sidebar_open} overlay_root_ref={overlay_root_ref} />}
       </div>
       <div className={styles.window_controls} data-app-title-bar>
         <DesktopWindowControls />

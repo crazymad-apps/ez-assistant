@@ -56,6 +56,14 @@ impl ApprovalResolution {
         }
     }
 
+    /// 宿主按会话职责预先放行，不产生审批。
+    pub(crate) fn preauthorized() -> Self {
+        Self {
+            authorization: ToolAuthorization::Allow,
+            recheck_ask_rules: false,
+        }
+    }
+
     pub(crate) fn user_denied(_approval_id: ApprovalId, _decision: ApprovalDecision) -> Self {
         Self {
             authorization: deny("tool call was denied by the user"),

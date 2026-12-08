@@ -72,8 +72,8 @@ impl Tool for PinMemoryTool {
 
     fn description(&self) -> String {
         "Save a small, durable fact as pinned memory. The saved entry is returned immediately, \
-         but the current session's system prompt snapshot does not change; the update applies to \
-         future new sessions."
+         but the current session's system prompt snapshot does not change immediately; the host \
+         makes the update visible later, such as with a later input or in new sessions."
             .to_owned()
     }
 
@@ -152,8 +152,9 @@ impl Tool for UpdatePinnedMemoryTool {
 
     fn description(&self) -> String {
         "Update the category or content of an existing pinned memory. The returned entry is \
-         current Store state, but this session's system prompt snapshot remains unchanged; the \
-         update applies to future new sessions."
+         current Store state, but this session's system prompt snapshot does not change \
+         immediately; the host makes the update visible later, such as with a later input or in \
+         new sessions."
             .to_owned()
     }
 
@@ -226,7 +227,8 @@ impl Tool for UnpinMemoryTool {
 
     fn description(&self) -> String {
         "Remove a pinned memory and return the removed entry. The current session's system prompt \
-         snapshot remains unchanged; removal applies to future new sessions."
+         snapshot does not change immediately; the host makes the removal visible later, such as \
+         with a later input or in new sessions."
             .to_owned()
     }
 

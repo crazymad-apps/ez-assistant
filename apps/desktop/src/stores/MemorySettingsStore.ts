@@ -9,6 +9,8 @@ import type { RuntimeClient } from "../runtime-client/RuntimeClient";
 
 type MemorySettingsDependencies = Readonly<{
   get_client: () => RuntimeClient | null;
+  /** 设置后只管理该助理的私有记忆，不读写全局身份；缺省为全局记忆。 */
+  assistant_id?: string;
 }>;
 
 export class MemorySettingsStore {
@@ -59,6 +61,14 @@ export class MemorySettingsStore {
     this.loading = true;
     this.clearMessages();
     try {
+      if (this.dependencies.assistant_id !== undefined) {
+        const pinned_result = await client.command({ type: "list_pinned_memories", payload: this.scope() });
+        runInAction(() => {
+          this.capabilities = pinned_result.payload.collection.capabilities;
+          this.collection = pinned_result.payload.collection;
+        });
+        return;
+      }
       const [persona_result, pinned_result] = await Promise.all([
         client.command({ type: "get_persona", payload: {} }),
         client.command({ type: "list_pinned_memories", payload: {} }),
@@ -79,24 +89,25 @@ export class MemorySettingsStore {
     }
   }
 
-  async savePersona(enabled: boolean, content: string): Promise<boolean> {
+  /** 留空表示使用默认身份。 */
+  async savePersona(content: string): Promise<boolean> {
     const client = this.requireClient();
     if (!client || !this.persona) return false;
     return this.runAction("persona:save", async () => {
       const result = await client.command({
         type: "set_persona",
         payload: {
-          enabled,
+          enabled: content.trim() !== "",
           content,
           expected_revision: this.persona?.revision ?? 0,
         },
       });
       this.persona = result.payload.persona;
       if (!result.payload.applied) {
-        this.conflict_message = "Persona 已在其他位置更新。你的草稿仍保留，请核对最新内容后再次保存。";
+        this.conflict_message = "全局身份已在其他位置更新。你的草稿仍保留，请核对最新内容后再次保存。";
         return;
       }
-      this.notice_message = "Persona 已保存，只会影响之后新建的会话。";
+      this.notice_message = "全局身份已保存，从下一次发送消息起生效。";
     });
   }
 
@@ -107,6 +118,7 @@ export class MemorySettingsStore {
       const result = await client.command({
         type: "create_pinned_memory",
         payload: {
+          ...this.scope(),
           expected_collection_revision: this.collection?.revision ?? 0,
           category,
           content,
@@ -115,10 +127,10 @@ export class MemorySettingsStore {
       });
       this.collection = result.payload.collection;
       if (!result.payload.applied) {
-        this.conflict_message = "Pinned Memory 列表已更新。你的草稿仍保留，请核对后再次保存。";
+        this.conflict_message = "记忆已在其他位置更新。你的草稿仍保留，请核对后再次保存。";
         return;
       }
-      this.notice_message = "Pinned Memory 已添加。";
+      this.notice_message = "记忆已添加。";
     });
   }
 
@@ -129,6 +141,7 @@ export class MemorySettingsStore {
       const result = await client.command({
         type: "update_pinned_memory",
         payload: {
+          ...this.scope(),
           id: memory.id,
           expected_revision: memory.revision,
           category,
@@ -138,10 +151,10 @@ export class MemorySettingsStore {
       });
       this.collection = result.payload.collection;
       if (!result.payload.applied) {
-        this.conflict_message = "该条 Pinned Memory 已被更新。你的草稿仍保留，请核对后再次保存。";
+        this.conflict_message = "这条记忆已在其他位置更新。你的草稿仍保留，请核对后再次保存。";
         return;
       }
-      this.notice_message = "Pinned Memory 已保存。";
+      this.notice_message = "记忆已保存。";
     });
   }
 
@@ -151,15 +164,21 @@ export class MemorySettingsStore {
     return this.runAction(`pinned:delete:${memory.id}`, async () => {
       const result = await client.command({
         type: "delete_pinned_memory",
-        payload: { id: memory.id, expected_revision: memory.revision },
+        payload: { ...this.scope(), id: memory.id, expected_revision: memory.revision },
       });
       this.collection = result.payload.collection;
       if (!result.payload.applied) {
-        this.conflict_message = "该条 Pinned Memory 已发生变化，列表已重新加载，请再次确认。";
+        this.conflict_message = "这条记忆已发生变化，列表已重新加载，请再次确认。";
         return;
       }
-      this.notice_message = "Pinned Memory 已删除。";
+      this.notice_message = "记忆已删除。";
     });
+  }
+
+  /** 命令中的记忆范围；全局记忆不带助理，旧 Host 也能识别。 */
+  private scope(): { assistant_id?: string } {
+    const { assistant_id } = this.dependencies;
+    return assistant_id === undefined ? {} : { assistant_id };
   }
 
   private requireClient(): RuntimeClient | null {

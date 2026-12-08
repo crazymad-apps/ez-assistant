@@ -441,10 +441,45 @@ impl ControllerToolCoordinator {
         {
             super::assistant_work::report_files(&runtime, &source, &mut draft).await?;
         }
+        // 委托办理开启关卡二时，为同事做的工作汇报先等主人确认，不随本次结算写入接待会话。
+        let runtime = self.assistant_runtime.as_ref().and_then(|w| w.upgrade());
+        let gate = match (&runtime, &draft.owner, &draft.contact_id) {
+            (Some(runtime), Some(owner), Some(contact)) => runtime
+                .work_result_gate(owner, contact)
+                .await?
+                .map(|gates| (owner.clone(), gates)),
+            _ => None,
+        };
+        let held = gate.map(|(owner, gates)| {
+            (
+                owner,
+                gates,
+                draft.source_session_id.clone(),
+                report_summary(&draft),
+                draft.files.clone(),
+            )
+        });
         let mut input = build_proxy_report_input(draft, variant, input_id)?;
         {
             let state = target.lock_state()?;
             ensure_message_id_available(&mut input.message.id, &state, &history)?;
+        }
+        if let (Some(runtime), Some((owner, gates, work, summary, files))) = (runtime, held) {
+            runtime
+                .hold_work_result(
+                    super::assistant_reception::HeldWorkResult {
+                        assistant_id: owner,
+                        work_session_id: work,
+                        reception_session_id: target.id().clone(),
+                        summary,
+                        files,
+                        input,
+                        question: None,
+                    },
+                    gates,
+                )
+                .await?;
+            return Ok(None);
         }
         Ok(Some(input))
     }
@@ -622,6 +657,27 @@ pub(super) fn proxy_report_idempotency_key(
             component: "proxy report idempotency key",
         }
     })
+}
+
+/// 给主人确认时看的汇报内容：结果或未完成的原因，以及待答复的问题。
+fn report_summary(draft: &ProxyReportDraft) -> String {
+    let mut text = match (&draft.error, draft.final_text.as_deref()) {
+        (Some(error), _) => format!("未完成：{}", error.message),
+        (None, Some(result)) => result.trim().to_owned(),
+        (None, None) => format!(
+            "后台工作已结束（{}）",
+            run_status_label(draft.source_run_status)
+        ),
+    };
+    for question in draft.questions.iter().flat_map(|q| &q.questions) {
+        text.push_str("\n问题：");
+        text.push_str(&question.question);
+    }
+    for error in &draft.file_errors {
+        text.push_str("\n文件不可用：");
+        text.push_str(error);
+    }
+    truncate_utf8(&text, MAX_CROSS_SESSION_INPUT_BYTES)
 }
 
 fn proxy_report_text(draft: &ProxyReportDraft) -> String {

@@ -1612,15 +1612,16 @@ pub(super) fn apply_input_acceptance(
                 return Err(invalid_data("controller delivery input shape is invalid"));
             }
             // 旧代理保持空队列限制，助理派工按主控与工作会话的共同归属接纳。
+            // 助理派工可在主人确认后送达，此时派工的那一轮已结算移出，按归属接纳（v0.36.0 F05）。
             let allowed: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM sessions c JOIN sessions w ON w.session_id=?3
-                 WHERE c.session_id=?1 AND ((?4 AND c.assistant_id IS NOT NULL) OR EXISTS (
+                 WHERE c.session_id=?1 AND (c.assistant_id IS NOT NULL OR EXISTS (
                       SELECT 1 FROM runs r WHERE r.session_id=c.session_id AND r.run_id=?2 AND r.status IN ('running','cancelling')))
                    AND c.role='controller' AND w.role='standard' AND c.lifecycle='active' AND w.lifecycle='active'
                    AND ((w.assistant_id=c.assistant_id AND c.contact_id IS w.contact_id AND EXISTS(SELECT 1 FROM assistants a WHERE a.assistant_id=c.assistant_id AND a.deleting_at_ms IS NULL))
                      OR (c.assistant_id IS NULL AND w.assistant_id IS NULL AND w.proxy_controller_session_id=c.session_id
                          AND NOT EXISTS(SELECT 1 FROM inputs i WHERE i.session_id=w.session_id AND i.state='queued'))))",
-                params![controller_session_id.as_str(),controller_run_id.as_str(),input.session_id.as_str(),matches!(phase, AcceptancePhase::FinalizeAnswer) && input.feedback_answer.is_some()],
+                params![controller_session_id.as_str(),controller_run_id.as_str(),input.session_id.as_str()],
                 |r|r.get(0)).map_err(|e|internal_error("controller delivery eligibility could not be read",e))?;
             if !allowed {
                 return Err(conflict("controller delivery is not currently accepted"));
@@ -1652,14 +1653,18 @@ pub(super) fn apply_input_acceptance(
             source_session_id,
             ..
         }) => {
-            // 交付只允许从同助理主人的主控投递到该联系人的接待会话。
+            // 交付只允许来自同助理主人的主控；对方要求换地方继续时，也可在群与私聊的接待会话之间转交。
             let valid: bool = transaction
                 .query_row(
                     "SELECT EXISTS(SELECT 1 FROM sessions t JOIN assistants a ON a.assistant_id=t.assistant_id
                      JOIN sessions s ON s.session_id=?2
                      WHERE t.session_id=?1 AND t.role='controller' AND t.lifecycle='active'
                        AND t.contact_id=?3 AND a.deleting_at_ms IS NULL
-                       AND s.role='controller' AND s.assistant_id=t.assistant_id AND s.contact_id IS NULL)",
+                       AND s.role='controller' AND s.assistant_id=t.assistant_id
+                       AND (s.contact_id IS NULL OR EXISTS(
+                         SELECT 1 FROM assistant_contacts f JOIN assistant_contacts g
+                         WHERE f.contact_id=s.contact_id AND g.contact_id=t.contact_id
+                           AND (f.group_reception_json IS NULL)<>(g.group_reception_json IS NULL))))",
                     params![input.session_id.as_str(), source_session_id.as_str(), contact_id.as_str()],
                     |r| r.get(0),
                 )
@@ -1684,6 +1689,8 @@ pub(super) fn apply_input_acceptance(
         }
         Some(
             CrossSessionInputBinding::AssistantHostRestart
+            | CrossSessionInputBinding::AssistantMatterDigest
+            | CrossSessionInputBinding::WorkResultConfirmed { .. }
             | CrossSessionInputBinding::WorkSessionQuestion { .. },
         ) => {
             let question = input.cross_session.as_ref().and_then(|e| match &e.binding {
@@ -1693,6 +1700,24 @@ pub(super) fn apply_input_acceptance(
                 } => Some((source_session_id.as_str(), request_id.as_str())),
                 _ => None,
             });
+            // 确认后的工作汇报只能来自同一助理、同一联系人的工作会话。
+            if let Some(CrossSessionInputBinding::WorkResultConfirmed {
+                source_session_id, ..
+            }) = input.cross_session.as_ref().map(|e| &e.binding)
+            {
+                let valid: bool = transaction
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM sessions c JOIN sessions w ON w.session_id=?2
+                           WHERE c.session_id=?1 AND c.contact_id IS NOT NULL AND w.role='standard'
+                             AND w.assistant_id=c.assistant_id AND w.contact_id=c.contact_id)",
+                        params![input.session_id.as_str(), source_session_id.as_str()],
+                        |r| r.get(0),
+                    )
+                    .map_err(|e| internal_error("work result source unavailable", e))?;
+                if !valid {
+                    return Err(conflict("work result source is unavailable"));
+                }
+            }
             let valid: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM sessions c JOIN assistants a ON a.assistant_id=c.assistant_id
                    WHERE c.session_id=?1 AND c.role='controller' AND c.lifecycle='active' AND a.deleting_at_ms IS NULL

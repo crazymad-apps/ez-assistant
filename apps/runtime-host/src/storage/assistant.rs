@@ -15,8 +15,9 @@ pub(super) fn insert(tx: &Transaction<'_>, assistant: &NewAssistant) -> StorageR
     tx.execute(
         "INSERT INTO assistants(
              assistant_id, name, specialist_agents_json, capabilities_json, model_selection_json,
-             create_idempotency_key, created_at_ms, updated_at_ms
-         ) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+             create_idempotency_key, created_at_ms, updated_at_ms, work_model_selection_json,
+             work_instructions, digest_interval_minutes
+         ) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![
             snapshot.assistant_id.as_str(),
             snapshot.name,
@@ -26,6 +27,13 @@ pub(super) fn insert(tx: &Transaction<'_>, assistant: &NewAssistant) -> StorageR
             assistant.idempotency_key.as_str(),
             snapshot.created_at_ms,
             snapshot.updated_at_ms,
+            snapshot
+                .work_model_selection
+                .as_ref()
+                .map(encode)
+                .transpose()?,
+            snapshot.work_instructions,
+            snapshot.digest_interval_minutes,
         ],
     )
     .map_err(|error| database_write_error("assistant could not be created", error))?;
@@ -90,7 +98,8 @@ impl StorageEngine {
         let changed = self.connection.execute(
             "UPDATE assistants SET name = ?2, specialist_agents_json = ?3, capabilities_json = ?4,
                  model_selection_json = ?5, updated_at_ms = ?6, avatar_blob_hash = ?7,
-                 notifications_muted = ?8
+                 notifications_muted = ?8, work_model_selection_json = ?9,
+                 work_instructions = ?10, digest_interval_minutes = ?11
              WHERE assistant_id = ?1 AND deleting_at_ms IS NULL",
             params![
                 snapshot.assistant_id.as_str(),
@@ -101,6 +110,13 @@ impl StorageEngine {
                 snapshot.updated_at_ms,
                 snapshot.avatar_hash,
                 snapshot.notifications_muted,
+                snapshot
+                    .work_model_selection
+                    .as_ref()
+                    .map(encode)
+                    .transpose()?,
+                snapshot.work_instructions,
+                snapshot.digest_interval_minutes,
             ],
         ).map_err(|error| database_write_error("assistant could not be updated", error))?;
         if changed != 1 {
@@ -129,7 +145,8 @@ impl StorageEngine {
                         SELECT (CASE json_extract(CASE WHEN json_valid(m.parts_json) THEN m.parts_json END,'$[0].type') WHEN 'image' THEN '[图片] ' ELSE '[文件] ' END) || original_name FROM assistant_chat_files
                         WHERE message_id=m.message_id ORDER BY position LIMIT 1
                     ), m.body_text) ELSE m.body_text END, 1, 160),
-                    m.created_at_ms, a.notifications_muted
+                    m.created_at_ms, a.notifications_muted, a.work_model_selection_json,
+                    a.work_instructions, a.digest_interval_minutes
              FROM assistants a
              JOIN sessions s ON s.assistant_id = a.assistant_id AND s.role = 'controller'
                 AND s.contact_id IS NULL
@@ -178,6 +195,7 @@ fn read_assistant(row: &rusqlite::Row<'_>, id: &str) -> StorageResult<StoredAssi
         _ => return Err(invalid_data("incomplete IM preview")),
     };
     let model: Option<String> = row.get(3).map_err(read_error)?;
+    let work_model: Option<String> = row.get(14).map_err(read_error)?;
     Ok(StoredAssistant {
         controller_session_id: SessionId::new(row.get::<_, String>(8).map_err(read_error)?)
             .map_err(|_| invalid_data("invalid assistant controller"))?,
@@ -192,6 +210,11 @@ fn read_assistant(row: &rusqlite::Row<'_>, id: &str) -> StorageResult<StoredAssi
                 model_selection: model
                     .map(|json| decode(json, "invalid assistant model selection"))
                     .transpose()?,
+                work_model_selection: work_model
+                    .map(|json| decode(json, "invalid assistant model selection"))
+                    .transpose()?,
+                work_instructions: row.get(15).map_err(read_error)?,
+                digest_interval_minutes: row.get(16).map_err(read_error)?,
                 specialist_agents: decode(
                     row.get(4).map_err(read_error)?,
                     "invalid assistant specialist selection",
@@ -237,7 +260,8 @@ impl StorageEngine {
             .query_row(
                 "SELECT (SELECT count(*) FROM assistant_chat_messages WHERE assistant_id=?1),
                     (SELECT count(*) FROM assistant_chat_files WHERE assistant_id=?1),
-                    (SELECT count(*) FROM assistant_contacts WHERE assistant_id=?1)
+                    (SELECT count(*) FROM assistant_contacts c WHERE c.assistant_id=?1 AND c.group_reception_json IS NULL
+                        AND EXISTS(SELECT 1 FROM assistant_chat_messages m WHERE m.contact_id=c.contact_id))
              FROM assistants WHERE assistant_id=?1 AND deleting_at_ms IS NULL",
                 [id.as_str()],
                 |r| {
@@ -364,6 +388,10 @@ impl StorageEngine {
             "DELETE FROM assistant_contacts WHERE assistant_id=?1",
             "DELETE FROM assistant_channels WHERE assistant_id=?1",
             "DELETE FROM assistant_capability_backfill WHERE assistant_id=?1",
+            "DELETE FROM pinned_memories WHERE assistant_id=?1",
+            "DELETE FROM assistant_matters WHERE assistant_id=?1",
+            // 移出所在的群；它发过的群消息保留。
+            "DELETE FROM assistant_group_members WHERE assistant_id=?1",
             "DELETE FROM assistants WHERE assistant_id=?1 AND deleting_at_ms IS NOT NULL",
         ] {
             tx.execute(sql, [id.as_str()]).map_err(lifecycle_error)?;

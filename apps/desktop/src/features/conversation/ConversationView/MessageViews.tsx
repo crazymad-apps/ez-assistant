@@ -59,9 +59,9 @@ export function UserMessage(props: Readonly<{
     >
       {source.type === "controller_delivery" && (
         <div className={styles.message_source_header}>
-          <strong>主控转达</strong>
+          <strong>助理转达</strong>
           <button disabled={!props.source_session} onClick={() => props.source_session && props.on_source_open(props.source_session)} type="button">
-            {props.source_session?.title ?? "主控会话不可用"}
+            {props.source_session?.title ?? "助理会话不可用"}
           </button>
         </div>
       )}

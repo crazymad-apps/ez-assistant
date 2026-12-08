@@ -1,9 +1,9 @@
-//! 钉钉单聊投递：按分段形态选择消息模板（v0.35.0 F01 M3）。
+//! 钉钉投递：按分段形态选择消息模板（v0.35.0 F01 M3）。
 //!
 //! M0 实测文件不限扩展名、上限约 20MB，无扩展名时 `fileType` 填 `file`；发信没有原生引用，
 //! 引用以一行摘要呈现。
 
-use assistant_runtime::{ChatFragmentKind, OutboundPart, OutboundQuote};
+use assistant_runtime::{ChannelRecipient, ChatFragmentKind, OutboundPart, OutboundQuote};
 use serde_json::json;
 
 use super::api::TokenCache;
@@ -15,7 +15,7 @@ pub(crate) const MAX_FILE_BYTES: u64 = 20 * 1024 * 1024;
 /// 发送一个分段，返回平台回执（`processQueryKey`）。
 pub(crate) async fn send(
     tokens: &mut TokenCache,
-    recipient: &str,
+    recipient: &ChannelRecipient,
     kind: ChatFragmentKind,
     content: Vec<OutboundPart>,
     quote: Option<OutboundQuote>,

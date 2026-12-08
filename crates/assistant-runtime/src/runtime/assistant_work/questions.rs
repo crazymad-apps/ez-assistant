@@ -12,7 +12,7 @@ use assistant_protocol::{FeedbackAnswer, FeedbackMode, FeedbackRequestSnapshot, 
 
 impl AssistantRuntime {
     /// Host 在本用户域就绪后调用；同一进程重新打开该域沿用稳定回执。
-    /// 重启内插只发给存在未结束工作会话的主控（含自行办理方式下的接待会话）。
+    /// 重启内插只发给存在未结束工作会话的主控（含自行办理与委托办理方式下的接待会话）。
     pub async fn notify_assistants_of_restart(
         &self,
         instance_id: &str,
@@ -65,15 +65,19 @@ impl AssistantRuntime {
                 }
             };
             for contact in contacts {
-                let Some(reception_session_id) = contact.reception_session_id else {
+                let Some(reception_session_id) = contact.reception_session_id.clone() else {
                     continue;
                 };
+                // 自行办理与委托办理的接待会话都会安排后台工作。
                 let self_service = channels
                     .iter()
                     .find(|channel| channel.channel_id == contact.channel_id)
                     .is_some_and(|channel| {
-                        channel.reception.mode
-                            == assistant_protocol::AssistantReceptionMode::SelfService
+                        matches!(
+                            contact.reception(channel).mode,
+                            assistant_protocol::AssistantReceptionMode::SelfService
+                                | assistant_protocol::AssistantReceptionMode::Delegate
+                        )
                     });
                 let reminded = if self_service {
                     match self
@@ -215,7 +219,7 @@ impl AssistantRuntime {
     }
 
     pub(crate) async fn notify_work_question(
-        &self,
+        self: &Arc<Self>,
         question: &FeedbackRequestSnapshot,
         chain: Option<InputId>,
     ) -> RuntimeResult<()> {
@@ -241,6 +245,45 @@ impl AssistantRuntime {
                 "A work session is waiting for your answer. Use answer_work_session_question.\n{data}"
             ),
         };
+        // 委托办理开启关卡二时，提问先等主人确认；工作会话照常等待。
+        if let (Some(owner), Some(contact)) = (&source.assistant_id, &source.contact_id)
+            && let Some(gates) = self.work_result_gate(owner, contact).await?
+        {
+            let reception = self.session_loader.prepare_scoped(&id, true).await?;
+            let (message, _) = Boundary::hidden_message(prompt)?;
+            let input = self
+                .assistant_internal_input(
+                    &reception,
+                    message,
+                    key,
+                    CrossSessionInputEnvelope {
+                        binding,
+                        chain_id: chain,
+                        reply_route: Default::default(),
+                    },
+                )
+                .await?;
+            let summary = question
+                .questions
+                .iter()
+                .map(|q| q.question.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            return self
+                .hold_work_result(
+                    super::super::assistant_reception::HeldWorkResult {
+                        assistant_id: owner.clone(),
+                        work_session_id: source.id().clone(),
+                        reception_session_id: id,
+                        summary,
+                        files: Vec::new(),
+                        input,
+                        question: Some(question.request_id.clone()),
+                    },
+                    gates,
+                )
+                .await;
+        }
         self.notify_work_controller(&id, &key, binding, chain, prompt)
             .await
     }
@@ -402,7 +445,7 @@ impl WorkController {
             Request {
                 source: Source::ControllerDelivery,
                 text: format!(
-                    "Your assistant controller answered work question {request_id}. Continue in this session."
+                    "The assistant who assigned this work answered work question {request_id}. Continue in this session."
                 ),
             },
         )?;

@@ -27,7 +27,7 @@ use crate::{
 use crate::internal_boundary::{
     InternalBoundaryCoordinator, InternalBoundaryRequest, InternalBoundarySource,
 };
-use crate::runtime::assistant_chat::publish::{ChatReply, PUBLICATION_REMINDER};
+use crate::runtime::assistant_chat::publish::ChatReply;
 
 use super::{ModelFailureDiagnostics, RunModelDiagnostics, is_active_run};
 
@@ -226,7 +226,7 @@ pub(crate) async fn continue_run_if_required(
             {
                 InternalBoundaryRequest {
                     source: InternalBoundarySource::AssistantChatPublicationReminder,
-                    text: PUBLICATION_REMINDER.to_owned(),
+                    text: reply.reminder().to_owned(),
                 }
             } else {
                 return Ok(None);

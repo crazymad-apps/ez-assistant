@@ -114,11 +114,30 @@ impl VolatileRuntimeStore {
             updated_at_ms: new.at_ms,
             last_message_at_ms: None,
             reception_session_id: None,
+            group_reception: new.group_reception,
         };
         state
             .contacts
             .insert(contact.contact_id.clone(), contact.clone());
         Ok(contact)
+    }
+
+    pub(super) fn set_group_reception_inner(
+        &self,
+        id: &assistant_protocol::AssistantContactId,
+        reception: assistant_protocol::AssistantChannelReception,
+        updated_at_ms: i64,
+    ) -> Result<Option<crate::StoredAssistantContact>, StoreError> {
+        let mut state = self.lock()?;
+        Ok(state
+            .contacts
+            .get_mut(id)
+            .filter(|contact| contact.group_reception.is_some())
+            .map(|contact| {
+                contact.group_reception = Some(reception);
+                contact.updated_at_ms = updated_at_ms;
+                contact.clone()
+            }))
     }
 
     pub(super) fn assistant_contacts_inner(

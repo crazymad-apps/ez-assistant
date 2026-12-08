@@ -184,7 +184,7 @@ test('个人版助理聊天、重试、模式记忆和删除使用相同的 Host
   await expect(page.getByRole('heading', { name: '还没有助理' })).toBeVisible();
   async function create(name: string, avatar = false) {
     await page.getByRole('button', { name: '新建助理', exact: true }).first().click();
-    const dialog = page.getByRole('dialog', { name: '新建助理' });
+    const dialog = page.getByRole('region', { name: '新建助理', exact: true });
     await dialog.getByLabel('名称', { exact: true }).fill(name);
     if (avatar) {
       await dialog.locator('input[type="file"]').setInputFiles({
@@ -218,9 +218,12 @@ test('个人版助理聊天、重试、模式记忆和删除使用相同的 Host
   expect(Math.abs(box.y - row.y - position.y)).toBeLessThan(1);
   await expect(privateChat.getByRole('heading', { name: '采购助理', exact: true })).toBeVisible();
   await menu.getByRole('menuitem', { name: '助理设置' }).click();
-  const editor = page.getByRole('dialog', { name: '助理设置' });
+  const editor = page.getByRole('region', { name: '助理设置', exact: true });
   await expect(editor.getByLabel('名称', { exact: true })).toHaveValue('财务助理');
   await editor.getByRole('button', { name: '取消', exact: true }).click();
+  // 编辑时会选中该助理；返回后切回原来的助理。
+  await expect(privateChat.getByRole('heading', { name: '财务助理', exact: true })).toBeVisible();
+  await list.getByRole('button', { name: /采购助理/ }).click();
   await finance.press('Shift+F10');
   await expect(menu.getByRole('menuitem', { name: '助理设置' })).toBeFocused();
   await page.keyboard.press('ArrowDown');
@@ -376,7 +379,7 @@ test('个人版助理聊天、重试、模式记忆和删除使用相同的 Host
   await log.getByRole('button', { name: '下载' }).click();
   expect((await download).suggestedFilename()).toBe('报价.txt');
   await openAssistantSettings(page);
-  await page.getByRole('dialog', { name: '助理设置' }).getByRole('button', { name: '删除助理', exact: true }).click();
+  await page.getByRole('region', { name: '助理设置', exact: true }).getByRole('button', { name: '删除助理', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '删除助理', exact: true });
   await expect(dialog.getByText(/条私聊记录和 1 个文件/)).toBeVisible();
   await dialog.getByRole('button', { name: '确认删除', exact: true }).click();
@@ -406,7 +409,7 @@ test('从智能体创建、切换模型、头像更新、附件重试和异端�
   await page.getByRole('button', { name: '智能体管理', exact: true }).click();
   await page.getByRole('button', { name: '报表专家的操作' }).click();
   await page.getByRole('menuitem', { name: '创建助理' }).click();
-  const form = page.getByRole('dialog', { name: '新建助理' });
+  const form = page.getByRole('region', { name: '新建助理', exact: true });
   const name = form.getByRole('textbox', { name: '名称', exact: true });
   await expect(name).toBeFocused();
   await expect(name).toHaveValue('报表专家');
@@ -451,14 +454,14 @@ test('从智能体创建、切换模型、头像更新、附件重试和异端�
   await expect(avatar_button).toHaveCSS('width', '64px');
   await form.getByRole('button', { name: '创建', exact: true }).click();
   await expect(page.getByRole('heading', { name: '报表专家', exact: true })).toBeVisible();
-  const model = page.getByRole('button', { name: '助理模型', exact: true });
+  const model = page.getByRole('button', { name: '聊天模型', exact: true });
   await model.click();
   await page.getByRole('menuitem', { name: /离线测试服务商/ }).click();
   await page.getByRole('menuitemradio', { name: 'alternate-offline-model', exact: true }).click();
   await expect(model).toHaveText(/alternate-offline-model/);
   const avatar = await readFile(join(import.meta.dirname, '../../src-tauri/icons/32x32.png'));
   await openAssistantSettings(page);
-  const settings = page.getByRole('dialog', { name: '助理设置' });
+  const settings = page.getByRole('region', { name: '助理设置', exact: true });
   await settings.locator('input[type=file]').setInputFiles({ name: '头像.png', mimeType: 'image/png', buffer: avatar });
   await page.getByRole('dialog', { name: '裁剪头像' }).getByRole('button', { name: '使用' }).click();
   await page.route('**/assistants/*/avatar', async (route) =>
@@ -848,6 +851,95 @@ test('助理交付的报告在正文下独立预览，纯附件消息可重试',
   expect((await downloaded).suggestedFilename()).toBe('归档.bin');
 });
 
+test('助理设置页：分区目录、窄窗口返回、离开确认和保存', async ({ page }, info) => {
+  await command('create_assistant', { name: '设置页助理', idempotency_key: 'settings-page' });
+  await login(page);
+  await page.getByRole('radio', { name: '助理模式' }).click();
+  await page.getByRole('navigation', { name: '助理列表' }).getByRole('button', { name: /设置页助理/ }).click();
+  await openAssistantSettings(page);
+  const settings = page.getByRole('region', { name: '助理设置', exact: true });
+  const directory = page.getByRole('navigation', { name: '助理设置分区' });
+  await expect(page.locator('aside[aria-label="助理信息"]')).toBeVisible();
+  await page.screenshot({ path: info.outputPath('settings.png') });
+  await directory.getByRole('button', { name: '能力设置' }).click();
+  await expect(settings.getByText('禁止使用 Shell', { exact: true })).toBeInViewport();
+  const instructions = settings.getByRole('textbox', { name: '工作说明' });
+  await instructions.fill('只处理采购');
+  await settings.getByRole('button', { name: '汇总频率' }).click();
+  await page.getByRole('option', { name: '每 2 小时' }).click();
+  await expect(settings.getByRole('button', { name: '汇总频率' })).toContainText('每 2 小时');
+  const confirm = page.getByRole('dialog', { name: '放弃未保存的修改？' });
+  await directory.getByRole('button', { name: '返回聊天' }).click();
+  await confirm.getByRole('button', { name: '继续编辑' }).click();
+  await expect(instructions).toHaveValue('只处理采购');
+  // 窄窗口收起左栏后仍可返回。
+  await page.getByRole('button', { name: '收起会话栏' }).click();
+  await page.setViewportSize({ width: 420, height: 740 });
+  await expect(directory).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath('settings-narrow.png'), animations: 'disabled' });
+  await settings.getByRole('button', { name: '返回', exact: true }).click();
+  await confirm.getByRole('button', { name: '继续编辑' }).click();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.getByRole('button', { name: '展开会话栏' }).click();
+  // 保存失败时留在页面，内容不丢失。
+  await page.route('**/commands', (route) =>
+    route.request().postDataJSON()?.command?.payload?.type === 'update_assistant' ? route.abort('failed') : route.continue(),
+  );
+  await settings.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(settings.getByRole('alert')).toBeVisible();
+  await expect(instructions).toHaveValue('只处理采购');
+  await page.unroute('**/commands');
+  await settings.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(settings).toHaveCount(0);
+  const saved = (await command('list_assistants', {})).assistants.find((a: { name: string }) => a.name === '设置页助理');
+  expect(saved.work_instructions).toBe('只处理采购');
+  expect(saved.digest_interval_minutes).toBe(120);
+  expect(saved.work_model_selection).toBeNull();
+  // 新建页不显示右侧栏，放弃后回到原聊天。
+  await page.getByRole('button', { name: '新建助理', exact: true }).first().click();
+  await expect(page.locator('aside[aria-label="助理信息"]')).toHaveCount(0);
+  await page.getByRole('region', { name: '新建助理', exact: true }).getByLabel('名称', { exact: true }).fill('草稿');
+  await page.getByRole('navigation', { name: '新建助理分区' }).getByRole('button', { name: '返回' }).click();
+  await confirm.getByRole('button', { name: '放弃修改' }).click();
+  await expect(page.getByRole('region', { name: '助理私聊' }).getByRole('heading', { name: '设置页助理' })).toBeVisible();
+});
+
+test('助理设置页的记忆分区立即保存，只属于该助理', async ({ page }, info) => {
+  const { assistant_id } = await command('create_assistant', { name: '记忆助理', idempotency_key: 'memory-page' });
+  const global = await command('list_pinned_memories', {});
+  await command('create_pinned_memory', {
+    expected_collection_revision: global.collection.revision,
+    category: '全局',
+    content: '全局约定',
+    attributes: {},
+  });
+  await login(page);
+  await page.getByRole('radio', { name: '助理模式' }).click();
+  await page.getByRole('navigation', { name: '助理列表' }).getByRole('button', { name: /记忆助理/ }).click();
+  await openAssistantSettings(page);
+  const settings = page.getByRole('region', { name: '助理设置', exact: true });
+  await page.getByRole('navigation', { name: '助理设置分区' }).getByRole('button', { name: '记忆' }).click();
+  const memory = settings.getByRole('region', { name: '记忆', exact: true });
+  await expect(memory.getByText('还没有记忆。')).toBeInViewport();
+  await memory.getByRole('button', { name: '添加' }).click();
+  await memory.getByLabel('分类').fill('供应商');
+  await memory.getByLabel('正文').fill('优先找甲公司报价');
+  await memory.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(memory.getByText('优先找甲公司报价')).toBeVisible();
+  await page.screenshot({ path: info.outputPath('settings-memory.png') });
+  const mine = await command('list_pinned_memories', { assistant_id });
+  expect(mine.collection.items.map((m: { content: string }) => m.content)).toEqual(['优先找甲公司报价']);
+  const shared = await command('list_pinned_memories', {});
+  expect(shared.collection.items.map((m: { content: string }) => m.content)).toEqual(['全局约定']);
+  // 记忆已保存，离开不提示未保存。
+  await page.getByRole('navigation', { name: '助理设置分区' }).getByRole('button', { name: '返回聊天' }).click();
+  await expect(settings).toHaveCount(0);
+  // 新建助理时不能编辑记忆。
+  await page.getByRole('button', { name: '新建助理', exact: true }).first().click();
+  const creating = page.getByRole('region', { name: '新建助理', exact: true });
+  await expect(creating.getByRole('region', { name: '记忆', exact: true }).getByText('创建后可以添加记忆')).toBeVisible();
+});
+
 test('采购主控派工、回答问题并收回财务复核附件', async ({ page }) => {
   test.setTimeout(75_000);
   const buyer = await command('create_assistant', { name: 'F02 采购', idempotency_key: 'f02-buyer' });
@@ -856,7 +948,7 @@ test('采购主控派工、回答问题并收回财务复核附件', async ({ pa
   await page.getByRole('radio', { name: '助理模式' }).click();
   await page.getByRole('navigation', { name: '助理列表' }).getByRole('button', { name: /F02 采购/ }).click();
   await openAssistantSettings(page);
-  const settings = page.getByRole('dialog', { name: '助理设置' });
+  const settings = page.getByRole('region', { name: '助理设置', exact: true });
   await expect(settings.getByText('选择助理可在工作会话中使用的专业智能体。')).toBeVisible();
   await settings.getByRole('button', { name: '取消', exact: true }).click();
   const input = page.getByRole('textbox', { name: '输入消息', exact: true });

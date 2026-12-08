@@ -115,7 +115,14 @@ impl VolatileRuntimeStore {
                 contact_count: state
                     .contacts
                     .values()
-                    .filter(|c| c.assistant_id == id)
+                    .filter(|c| {
+                        c.assistant_id == id
+                            && c.group_reception.is_none()
+                            && state
+                                .chat_messages
+                                .iter()
+                                .any(|m| m.message.contact_id.as_ref() == Some(&c.contact_id))
+                    })
                     .count() as u64,
             }))
     }
@@ -154,6 +161,10 @@ impl VolatileRuntimeStore {
         state
             .contacts
             .retain(|_, contact| contact.assistant_id != id);
+        state.assistant_memories.remove(&id);
+        state.matters.retain(|_, matter| matter.assistant_id != id);
+        state.matter_digests.remove(&id);
+        state.remove_group_member(&id);
         let target = assistant_protocol::ScheduleReportTarget::Assistant {
             assistant_id: id.clone(),
         };

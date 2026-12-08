@@ -9,7 +9,6 @@ import { PresenceBoundary } from '../../components/Presence';
 import { previewBlob } from '../../runtime-client/ClientResources';
 import type { AttachmentPreview } from '../../native-bridge/nativeResource';
 import { useRootStore } from '../../stores/RootStoreContext';
-import { assistantPath } from './AssistantStore';
 import styles from './assistant.module.scss';
 
 export function isChatImage(file: AssistantChatFile) {
@@ -17,10 +16,13 @@ export function isChatImage(file: AssistantChatFile) {
     || /\.(png|jpe?g|webp|gif)$/i.test(file.original_name);
 }
 
-/** 读取私聊文件的预览图；返回对象 URL，卸载或换文件时释放。 */
-export function useChatThumbnail(id: string, file: AssistantChatFile, enabled: boolean, onFailed?: (cause: unknown) => void) {
+/**
+ * 读取聊天文件的预览图；返回对象 URL，卸载或换文件时释放。`files_path` 是文件所属聊天的
+ * 资源前缀（私聊为 `chatFilesPath`，内置群为 `groupFilesPath`）。
+ */
+export function useChatThumbnail(files_path: string, file: AssistantChatFile, enabled: boolean, onFailed?: (cause: unknown) => void) {
   const client = useRootStore().assistants.client;
-  const path = assistantPath(id) + '/chat/files/' + encodeURIComponent(file.file_id);
+  const path = files_path + '/' + encodeURIComponent(file.file_id);
   const [thumbnail, setThumbnail] = useState('');
   useEffect(() => {
     setThumbnail('');
@@ -42,22 +44,22 @@ export function useChatThumbnail(id: string, file: AssistantChatFile, enabled: b
   return [thumbnail, setThumbnail] as const;
 }
 
-export const ChatFile = observer(function ChatFile({ id, file, pending, inline }: {
-  id: string; file: AssistantChatFile; pending?: boolean; inline?: boolean;
+export const ChatFile = observer(function ChatFile({ files_path, file, pending, inline }: {
+  files_path: string; file: AssistantChatFile; pending?: boolean; inline?: boolean;
 }) {
   const root = useRootStore();
   const client = pending ? null : root.assistants.client;
-  const path = assistantPath(id) + '/chat/files/' + encodeURIComponent(file.file_id);
+  const path = files_path + '/' + encodeURIComponent(file.file_id);
   const image = isChatImage(file);
   const [open, setOpen] = useState(false);
   const [preview_failed, setPreviewFailed] = useState(false);
   const [error, setError] = useState('');
   const previewFailed = useCallback((cause: unknown) => {
     setPreviewFailed(true);
-    if (inline) console.warn('assistant_chat_image_preview_failed', { assistant_id: id, file_id: file.file_id, cause });
-  }, [id, file.file_id, inline]);
+    if (inline) console.warn('assistant_chat_image_preview_failed', { files_path, file_id: file.file_id, cause });
+  }, [files_path, file.file_id, inline]);
   useEffect(() => setPreviewFailed(false), [path]);
-  const [thumbnail, setThumbnail] = useChatThumbnail(id, file, !pending && (inline || image), previewFailed);
+  const [thumbnail, setThumbnail] = useChatThumbnail(files_path, file, !pending && (inline || image), previewFailed);
   const loadPreview = useCallback(async (signal: AbortSignal): Promise<AttachmentPreview> => {
     if (!client) throw new Error('Runtime 尚未连接。');
     if (thumbnail) return { kind: 'image', data_url: thumbnail, media_type: file.media_type || 'image/*',
@@ -125,12 +127,12 @@ function splitName(name: string) {
  * 文件列表中的一行：类型色块、文件名（截断时保留扩展名）、大小与附加说明；
  * 整行打开预览，下载及调用方提供的操作在悬停或聚焦时出现。
  */
-export const ChatFileRow = observer(function ChatFileRow({ id, file, meta, actions }: {
-  id: string; file: AssistantChatFile; meta?: string; actions?: ReactNode;
+export const ChatFileRow = observer(function ChatFileRow({ files_path, file, meta, actions }: {
+  files_path: string; file: AssistantChatFile; meta?: string; actions?: ReactNode;
 }) {
   const root = useRootStore();
   const client = root.assistants.client;
-  const path = assistantPath(id) + '/chat/files/' + encodeURIComponent(file.file_id);
+  const path = files_path + '/' + encodeURIComponent(file.file_id);
   const [open, setOpen] = useState(false);
   const [error, setError] = useState('');
   const { base, extension } = splitName(file.original_name);

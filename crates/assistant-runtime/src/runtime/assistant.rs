@@ -43,6 +43,24 @@ fn validate_capabilities(
     Ok(())
 }
 
+fn validate_digest_interval(minutes: u32) -> RuntimeResult<()> {
+    if assistant_protocol::DIGEST_INTERVAL_CHOICES.contains(&minutes) {
+        Ok(())
+    } else {
+        Err(RuntimeError::InvalidRequest {
+            reason: "unsupported digest interval",
+        })
+    }
+}
+
+fn validate_work_instructions(value: &str) -> RuntimeResult<()> {
+    super::memory::validate_prompt_bytes(
+        value,
+        crate::memory::MAX_PERSONA_BYTES,
+        "assistant work instructions are invalid or exceed their capacity",
+    )
+}
+
 impl AssistantRuntime {
     pub async fn list_assistants(&self) -> RuntimeResult<ListAssistantsResult> {
         self.ensure_running()?;
@@ -118,6 +136,11 @@ impl AssistantRuntime {
             return Ok(existing.item.assistant);
         }
         validate_capabilities(&request.capabilities)?;
+        validate_work_instructions(&request.work_instructions)?;
+        let digest_interval_minutes = request
+            .digest_interval_minutes
+            .unwrap_or(assistant_protocol::DEFAULT_DIGEST_INTERVAL_MINUTES);
+        validate_digest_interval(digest_interval_minutes)?;
         let name = valid_name(&request.name)?;
         self.validate_specialists(&request.specialist_agents, &[])
             .await?;
@@ -133,6 +156,9 @@ impl AssistantRuntime {
             name: name.clone(),
             avatar_hash: None,
             model_selection: request.model_selection.clone(),
+            work_model_selection: request.work_model_selection,
+            work_instructions: request.work_instructions,
+            digest_interval_minutes,
             specialist_agents: request.specialist_agents,
             capabilities: request.capabilities,
             notifications_muted: false,
@@ -184,19 +210,34 @@ impl AssistantRuntime {
             validate_capabilities(&capabilities)?;
             assistant.capabilities = capabilities;
         }
+        if let Some(instructions) = request.work_instructions {
+            validate_work_instructions(&instructions)?;
+            assistant.work_instructions = instructions;
+        }
+        if let Some(minutes) = request.digest_interval_minutes {
+            validate_digest_interval(minutes)?;
+            assistant.digest_interval_minutes = minutes;
+        }
         if request.clear_avatar {
             assistant.avatar_hash = None;
         }
         if let Some(muted) = request.notifications_muted {
             assistant.notifications_muted = muted;
         }
-        let mut prepared = None;
-        if let Some(selection) = request.model_selection
-            && selection != assistant.model_selection
-        {
+        let mut prepared = Vec::new();
+        for (requested, current) in [
+            (request.model_selection, &mut assistant.model_selection),
+            (
+                request.work_model_selection,
+                &mut assistant.work_model_selection,
+            ),
+        ] {
+            let Some(selection) = requested.filter(|selection| selection != current) else {
+                continue;
+            };
             self.model_factory.ensure_available()?;
             if let Some(model) = &selection {
-                prepared = Some(
+                prepared.push(
                     self.config_registry
                         .prepare_model(
                             self.config_registry.snapshot()?.as_ref(),
@@ -206,12 +247,12 @@ impl AssistantRuntime {
                         .await?,
                 );
             }
-            assistant.model_selection = selection;
+            *current = selection;
         }
         let session = self.session(&row.controller_session_id).await?;
         // 与队首最终领取共用门禁；保存后尚未领取的旧装配必须重新核对选择。
         let _binding = self.model_binding_gate.write().await;
-        if let Some(prepared) = prepared {
+        for prepared in prepared {
             prepared.ensure_current(&self.config_registry)?;
         }
         let _mutation = session.mutation().await;

@@ -6,23 +6,22 @@ use ts_rs::TS;
 use crate::{
     AgentVariant, ApprovalDecision, ApprovalId, ApprovalMode, ApprovalSnapshot, AttachmentId,
     AttachmentSummary, ChildTaskId, ChildTaskSnapshot, ConfigurationStatus,
-    ControllerPromptSnapshot, DeleteConfirmationToken, GetApplicationSnapshotRequest,
-    GetApplicationSnapshotResult, GetChildTaskViewRequest, GetChildTaskViewResult,
-    GetConversationMessagePreviewRequest, GetConversationMessagePreviewResult,
-    GetConversationPageAroundMessageRequest, GetConversationPageAroundMessageResult,
-    GetConversationPageAroundRunRequest, GetConversationPageAroundRunResult,
-    GetConversationRecallWindowRequest, GetConversationRecallWindowResult, GetSessionViewRequest,
-    GetSessionViewResult, GetToolDetailRequest, GetToolDetailResult, GoalId, GoalSnapshot,
-    IdempotencyKey, InputId, InterruptRunRequest, InterruptRunResult,
-    ListConversationNavigationRequest, ListConversationNavigationResult,
-    ListConversationPageRequest, ListConversationPageResult, MemoryAttributeValue,
-    MemoryCapabilities, MessageFeedback, MessageId, PermissionDiagnostic, PermissionDocumentDraft,
-    PermissionDocumentRevision, PermissionDocumentScope, PermissionDocumentSnapshot,
-    PermissionFileSummary, PersonaSnapshot, PinnedMemoryCollectionSnapshot, PinnedMemorySnapshot,
-    PrioritizeQueuedInputRequest, PrioritizeQueuedInputResult, ProviderConnection,
-    ProviderCredentialChange, ProviderInstanceId, ReasoningEffortKey,
-    RejectApprovalAndStopRunRequest, RejectApprovalAndStopRunResult, ResumeQueuedInputRequest,
-    ResumeQueuedInputResult, RunId, RunSnapshot, RuntimeLifecycle,
+    DeleteConfirmationToken, GetApplicationSnapshotRequest, GetApplicationSnapshotResult,
+    GetChildTaskViewRequest, GetChildTaskViewResult, GetConversationMessagePreviewRequest,
+    GetConversationMessagePreviewResult, GetConversationPageAroundMessageRequest,
+    GetConversationPageAroundMessageResult, GetConversationPageAroundRunRequest,
+    GetConversationPageAroundRunResult, GetConversationRecallWindowRequest,
+    GetConversationRecallWindowResult, GetSessionViewRequest, GetSessionViewResult,
+    GetToolDetailRequest, GetToolDetailResult, GoalId, GoalSnapshot, IdempotencyKey, InputId,
+    InterruptRunRequest, InterruptRunResult, ListConversationNavigationRequest,
+    ListConversationNavigationResult, ListConversationPageRequest, ListConversationPageResult,
+    MemoryAttributeValue, MemoryCapabilities, MessageFeedback, MessageId, PermissionDiagnostic,
+    PermissionDocumentDraft, PermissionDocumentRevision, PermissionDocumentScope,
+    PermissionDocumentSnapshot, PermissionFileSummary, PersonaSnapshot,
+    PinnedMemoryCollectionSnapshot, PinnedMemorySnapshot, PrioritizeQueuedInputRequest,
+    PrioritizeQueuedInputResult, ProviderConnection, ProviderCredentialChange, ProviderInstanceId,
+    ReasoningEffortKey, RejectApprovalAndStopRunRequest, RejectApprovalAndStopRunResult,
+    ResumeQueuedInputRequest, ResumeQueuedInputResult, RunId, RunSnapshot, RuntimeLifecycle,
     SearchConversationHistoryRequest, SearchConversationHistoryResult, SessionId,
     SessionListFilter, SessionSummary, SkillDetailSnapshot, SkillManagementSnapshot,
     SystemContextSnapshot, WorkPlanSnapshot, WorkspaceId, WorkspaceSummary,
@@ -1322,35 +1321,14 @@ pub struct SetPersonaResult {
     pub persona: PersonaSnapshot,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize, TS)]
 #[ts(export_to = "assistant-protocol.ts")]
-pub struct GetControllerPromptRequest {}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
-#[ts(export_to = "assistant-protocol.ts")]
-pub struct GetControllerPromptResult {
-    pub prompt: ControllerPromptSnapshot,
-    pub max_bytes: u32,
+pub struct ListPinnedMemoriesRequest {
+    /// 助理私有记忆的所属助理；缺省表示全局记忆。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub assistant_id: Option<crate::AssistantId>,
 }
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
-#[ts(export_to = "assistant-protocol.ts")]
-pub struct SetControllerPromptRequest {
-    pub expected_revision: u64,
-    pub enabled: bool,
-    pub content: String,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
-#[ts(export_to = "assistant-protocol.ts")]
-pub struct SetControllerPromptResult {
-    pub applied: bool,
-    pub prompt: ControllerPromptSnapshot,
-}
-
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, TS)]
-#[ts(export_to = "assistant-protocol.ts")]
-pub struct ListPinnedMemoriesRequest {}
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
 #[ts(export_to = "assistant-protocol.ts")]
@@ -1365,6 +1343,10 @@ pub struct CreatePinnedMemoryRequest {
     pub category: String,
     pub content: String,
     pub attributes: std::collections::BTreeMap<String, MemoryAttributeValue>,
+    /// 助理私有记忆的所属助理；缺省表示全局记忆。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub assistant_id: Option<crate::AssistantId>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
@@ -1375,6 +1357,10 @@ pub struct UpdatePinnedMemoryRequest {
     pub category: String,
     pub content: String,
     pub attributes: std::collections::BTreeMap<String, MemoryAttributeValue>,
+    /// 助理私有记忆的所属助理；缺省表示全局记忆。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub assistant_id: Option<crate::AssistantId>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
@@ -1382,6 +1368,10 @@ pub struct UpdatePinnedMemoryRequest {
 pub struct DeletePinnedMemoryRequest {
     pub id: String,
     pub expected_revision: u64,
+    /// 助理私有记忆的所属助理；缺省表示全局记忆。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub assistant_id: Option<crate::AssistantId>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
@@ -1541,6 +1531,15 @@ pub enum RuntimeCommand {
     /// 助理右侧栏：查找聊天内容。
     SearchAssistantChat(crate::SearchAssistantChatRequest),
     ListAssistants {},
+    /// 内置群列表。
+    ListAssistantGroups {},
+    CreateAssistantGroup(crate::CreateAssistantGroupRequest),
+    /// 改群名、添加或移出成员。
+    UpdateAssistantGroup(crate::UpdateAssistantGroupRequest),
+    /// 解散群：删除群消息与群文件，各助理的对话与工作会话保留。
+    DeleteAssistantGroup(crate::AssistantGroupTarget),
+    GetAssistantGroupChat(crate::GetAssistantGroupChatRequest),
+    SendAssistantGroupMessage(crate::SendAssistantGroupMessageRequest),
     /// 助理接待过的联系人（只读）。
     ListAssistantContacts(crate::ListAssistantContactsRequest),
     /// 助理当前等待主人确认的联系人委托与交付（只读，内存状态）。
@@ -1771,6 +1770,12 @@ pub enum RuntimeCommandResult {
     ListAssistantChatFiles(crate::ListAssistantChatFilesResult),
     SearchAssistantChat(crate::SearchAssistantChatResult),
     ListAssistants(crate::ListAssistantsResult),
+    ListAssistantGroups(crate::ListAssistantGroupsResult),
+    CreateAssistantGroup(crate::AssistantGroupSnapshot),
+    UpdateAssistantGroup(crate::AssistantGroupSnapshot),
+    DeleteAssistantGroup(crate::AssistantGroupTarget),
+    GetAssistantGroupChat(crate::AssistantGroupChatPage),
+    SendAssistantGroupMessage(crate::AssistantGroupMessage),
     ListAssistantContacts(crate::ListAssistantContactsResult),
     ListAssistantConfirmations(crate::ListAssistantConfirmationsResult),
     ResolveAssistantConfirmation(crate::ResolveAssistantConfirmationResult),

@@ -266,11 +266,20 @@ export class RuntimeClient {
   /** 文件 HTTP 请求复用当前连接的凭据、取消和登录失效处理，不重新发现本机 Host。 */
   /** 浏览器 File 直接以 multipart 流式上传；XHR 同时向两端提供已传输字节数。 */
   async uploadAssistantFile(id: string, file: File, progress: (percent: number) => void, signal: AbortSignal): Promise<AssistantChatFile> {
+    return this.#uploadChatFile("/assistants/" + encodeURIComponent(id) + "/chat/files", file, progress, signal);
+  }
+
+  /** 内置群文件：与私聊文件同样上传，发送群消息时绑定。 */
+  async uploadGroupFile(group_id: string, file: File, progress: (percent: number) => void, signal: AbortSignal): Promise<AssistantChatFile> {
+    return this.#uploadChatFile("/assistant-groups/" + encodeURIComponent(group_id) + "/files", file, progress, signal);
+  }
+
+  async #uploadChatFile(path: string, file: File, progress: (percent: number) => void, signal: AbortSignal): Promise<AssistantChatFile> {
     this.#requireLocal();
     const abort = AbortSignal.any([signal, this.#abort.signal]);
     abort.throwIfAborted();
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", this.#base_url + "/assistants/" + encodeURIComponent(id) + "/chat/files");
+    xhr.open("POST", this.#base_url + path);
     const headers = this.#headers(false);
     Object.entries(compatibilityHeaders()).forEach(([name,value]) => headers.set(name,value));
     headers.forEach((value,name) => xhr.setRequestHeader(name,value));

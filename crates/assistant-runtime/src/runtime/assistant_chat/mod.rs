@@ -1,6 +1,7 @@
 //! 私聊历史由 IM Store 持有。队列只接收渲染后的主人输入，模型回复必须显式发布。
 mod browse;
 mod delivery;
+mod group;
 pub(crate) mod outbound;
 pub(crate) mod publish;
 
@@ -34,7 +35,7 @@ fn message_id() -> RuntimeResult<AssistantMessageId> {
         component: "chat message id",
     })
 }
-fn file_id() -> RuntimeResult<AssistantFileId> {
+pub(in crate::runtime) fn file_id() -> RuntimeResult<AssistantFileId> {
     AssistantFileId::new(fresh_id("imfile")?).map_err(|_| RuntimeError::InternalStateUnavailable {
         component: "chat file id",
     })
@@ -194,6 +195,7 @@ impl AssistantRuntime {
         self.append_owner_message(
             request.assistant_id,
             None,
+            None,
             ChatReceipt::Owner(request.idempotency_key),
             parts,
             files,
@@ -203,14 +205,15 @@ impl AssistantRuntime {
         .await
     }
 
-    /// 可靠保存一条人类一侧来信并唤醒该助理的转交者：`contact` 为空是主人私聊，否则是该联系人的
-    /// 接待记录。内置 IM 与外部渠道共用；调用方已持有 `operation_gate` 读锁并确认助理有效。
+    /// 可靠保存一条人类一侧来信并唤醒该助理的转交者：`contact` 为空是主人私聊，否则是该联系人或群的
+    /// 接待记录；`speaker` 只用于群成员发言。内置 IM 与外部渠道共用；调用方已持有 `operation_gate` 读锁并确认助理有效。
     /// 相同回执重复提交返回首次保存的消息，不重复唤醒转交。
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn append_owner_message(
         self: &Arc<Self>,
         id: AssistantId,
         contact: Option<assistant_protocol::AssistantContactId>,
+        speaker: Option<assistant_protocol::AssistantContactId>,
         receipt: ChatReceipt,
         parts: Vec<ChatPartLayout>,
         files: Vec<AssistantFileId>,
@@ -228,6 +231,7 @@ impl AssistantRuntime {
                 reply_to,
                 created_at_ms: now_ms()?,
                 contact_id: contact,
+                speaker_id: speaker,
                 channel,
                 deliveries: Vec::new(),
             })

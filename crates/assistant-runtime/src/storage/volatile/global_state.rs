@@ -578,6 +578,7 @@ impl VolatileRuntimeStore {
                 persona: state.persona.clone(),
                 pinned_collection_revision: state.pinned_collection_revision,
                 pinned_memories: state.pinned_memories.values().cloned().collect(),
+                assistant_memories: Vec::new(),
             })
         })
     }
@@ -606,33 +607,6 @@ impl VolatileRuntimeStore {
                 updated_at_ms: mutation.updated_at_ms,
             };
             Ok(state.persona.clone())
-        })
-    }
-
-    pub(super) fn get_controller_prompt(&self) -> StoreFuture<'_, crate::ControllerPromptSnapshot> {
-        Box::pin(async move { Ok(self.lock()?.controller_prompt.clone()) })
-    }
-
-    pub(super) fn set_controller_prompt(
-        &self,
-        mutation: crate::ControllerPromptMutation,
-    ) -> StoreFuture<'_, crate::ControllerPromptSnapshot> {
-        Box::pin(async move {
-            let mut state = self.lock()?;
-            if state.controller_prompt.revision != mutation.expected_revision {
-                return Err(conflict("controller prompt revision changed"));
-            }
-            let next_revision = mutation
-                .expected_revision
-                .checked_add(1)
-                .ok_or_else(|| conflict("controller prompt revision exhausted"))?;
-            state.controller_prompt = crate::ControllerPromptSnapshot {
-                enabled: mutation.enabled,
-                content: mutation.content,
-                revision: next_revision,
-                updated_at_ms: mutation.updated_at_ms,
-            };
-            Ok(state.controller_prompt.clone())
         })
     }
 
@@ -705,87 +679,135 @@ impl VolatileRuntimeStore {
         })
     }
 
-    pub(super) fn list_pinned_memories(&self) -> StoreFuture<'_, Vec<StoredPinnedMemory>> {
-        Box::pin(async move { Ok(self.lock()?.pinned_memories.values().cloned().collect()) })
+    pub(super) fn load_pinned_collection(
+        &self,
+        scope: crate::PinnedMemoryScope,
+    ) -> StoreFuture<'_, crate::PinnedMemoryCollection> {
+        Box::pin(async move {
+            let state = self.lock()?;
+            let (revision, memories) = match &scope {
+                crate::PinnedMemoryScope::Global => {
+                    (state.pinned_collection_revision, &state.pinned_memories)
+                }
+                crate::PinnedMemoryScope::Assistant(id) => {
+                    if !state.assistants.contains_key(id) {
+                        return Err(StoreError::new(
+                            StoreErrorKind::InvalidInput,
+                            "assistant does not exist",
+                        ));
+                    }
+                    match state.assistant_memories.get(id) {
+                        Some((revision, memories)) => (*revision, memories),
+                        None => return Ok(crate::PinnedMemoryCollection::default()),
+                    }
+                }
+            };
+            Ok(crate::PinnedMemoryCollection {
+                revision,
+                memories: memories.values().cloned().collect(),
+            })
+        })
     }
 
     pub(super) fn mutate_pinned_memory(
         &self,
+        scope: crate::PinnedMemoryScope,
         mutation: PinnedMemoryMutation,
     ) -> StoreFuture<'_, PinnedMemoryMutationResult> {
         Box::pin(async move {
-            let mut state = self.lock()?;
-            let memory = match mutation {
-                PinnedMemoryMutation::Create {
-                    entry,
-                    created_by,
-                    expected_collection_revision,
-                    changed_at_ms,
-                } => {
-                    if state.pinned_collection_revision != expected_collection_revision {
-                        return Err(conflict("pinned memory collection revision changed"));
+            let mut guard = self.lock()?;
+            let state = &mut *guard;
+            let (revision, memories) = match scope {
+                crate::PinnedMemoryScope::Global => (
+                    &mut state.pinned_collection_revision,
+                    &mut state.pinned_memories,
+                ),
+                crate::PinnedMemoryScope::Assistant(id) => {
+                    if !state.assistants.get(&id).is_some_and(|(a, _)| !a.deleting) {
+                        return Err(StoreError::new(
+                            StoreErrorKind::InvalidInput,
+                            "assistant does not exist",
+                        ));
                     }
-                    if state.pinned_memories.contains_key(entry.id.as_str()) {
-                        return Err(conflict("pinned memory already exists"));
-                    }
-                    let stored = StoredPinnedMemory {
-                        entry,
-                        created_by,
-                        created_at_ms: changed_at_ms,
-                        updated_at_ms: changed_at_ms,
-                        revision: 1,
-                    };
-                    state
-                        .pinned_memories
-                        .insert(stored.entry.id.as_str().to_owned(), stored.clone());
-                    Some(stored)
-                }
-                PinnedMemoryMutation::Replace {
-                    entry,
-                    expected_revision,
-                    changed_at_ms,
-                } => {
-                    let existing = state
-                        .pinned_memories
-                        .get_mut(entry.id.as_str())
-                        .ok_or_else(|| conflict("pinned memory does not exist"))?;
-                    if existing.revision != expected_revision {
-                        return Err(conflict("pinned memory revision changed"));
-                    }
-                    let next_revision = existing
-                        .revision
-                        .checked_add(1)
-                        .ok_or_else(|| conflict("pinned memory revision exhausted"))?;
-                    existing.entry = entry;
-                    existing.updated_at_ms = changed_at_ms;
-                    existing.revision = next_revision;
-                    Some(existing.clone())
-                }
-                PinnedMemoryMutation::Delete {
-                    id,
-                    expected_revision,
-                    changed_at_ms: _,
-                } => {
-                    let existing = state
-                        .pinned_memories
-                        .get(id.as_str())
-                        .ok_or_else(|| conflict("pinned memory does not exist"))?;
-                    if existing.revision != expected_revision {
-                        return Err(conflict("pinned memory revision changed"));
-                    }
-                    state.pinned_memories.remove(id.as_str());
-                    None
+                    let (revision, memories) = state.assistant_memories.entry(id).or_default();
+                    (revision, memories)
                 }
             };
-            state.pinned_collection_revision = state
-                .pinned_collection_revision
+            let memory = apply_memory_mutation(*revision, memories, mutation)?;
+            *revision = revision
                 .checked_add(1)
                 .ok_or_else(|| conflict("pinned memory collection revision exhausted"))?;
             Ok(PinnedMemoryMutationResult {
                 memory,
-                collection_revision: state.pinned_collection_revision,
+                collection_revision: *revision,
             })
         })
+    }
+}
+
+/// 在一个范围的集合上执行 CAS 变更；集合修订由调用方递增。
+fn apply_memory_mutation(
+    collection_revision: u64,
+    memories: &mut BTreeMap<String, StoredPinnedMemory>,
+    mutation: PinnedMemoryMutation,
+) -> Result<Option<StoredPinnedMemory>, StoreError> {
+    match mutation {
+        PinnedMemoryMutation::Create {
+            entry,
+            created_by,
+            expected_collection_revision,
+            changed_at_ms,
+        } => {
+            if collection_revision != expected_collection_revision {
+                return Err(conflict("pinned memory collection revision changed"));
+            }
+            if memories.contains_key(entry.id.as_str()) {
+                return Err(conflict("pinned memory already exists"));
+            }
+            let stored = StoredPinnedMemory {
+                entry,
+                created_by,
+                created_at_ms: changed_at_ms,
+                updated_at_ms: changed_at_ms,
+                revision: 1,
+            };
+            memories.insert(stored.entry.id.as_str().to_owned(), stored.clone());
+            Ok(Some(stored))
+        }
+        PinnedMemoryMutation::Replace {
+            entry,
+            expected_revision,
+            changed_at_ms,
+        } => {
+            let existing = memories
+                .get_mut(entry.id.as_str())
+                .ok_or_else(|| conflict("pinned memory does not exist"))?;
+            if existing.revision != expected_revision {
+                return Err(conflict("pinned memory revision changed"));
+            }
+            let next_revision = existing
+                .revision
+                .checked_add(1)
+                .ok_or_else(|| conflict("pinned memory revision exhausted"))?;
+            existing.entry = entry;
+            existing.updated_at_ms = changed_at_ms;
+            existing.revision = next_revision;
+            Ok(Some(existing.clone()))
+        }
+        PinnedMemoryMutation::Delete {
+            id,
+            expected_revision,
+            changed_at_ms: _,
+        } => {
+            let existing = memories
+                .get(id.as_str())
+                .ok_or_else(|| conflict("pinned memory does not exist"))?;
+            if existing.revision != expected_revision {
+                return Err(conflict("pinned memory revision changed"));
+            }
+            memories.remove(id.as_str());
+            Ok(None)
+        }
     }
 }
 

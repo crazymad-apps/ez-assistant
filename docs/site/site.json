@@ -167,6 +167,10 @@
           "file": "manual/assistant-channels.md"
         },
         {
+          "id": "assistant-groups",
+          "file": "manual/assistant-groups.md"
+        },
+        {
           "id": "appearance",
           "file": "manual/appearance.md"
         }

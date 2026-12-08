@@ -9,7 +9,10 @@ import { RootStoreProvider } from "../../src/stores/RootStoreContext";
 
 afterEach(cleanup);
 
-const item = { assistant_id: "assistant-1" } as AssistantListItem;
+const item = {
+  assistant_id: "assistant-1",
+  capabilities: { deny_shell: false, deny_file_access: false, mcp_allowlist: [], skill_allowlist: [], plugin_allowlist: [] },
+} as unknown as AssistantListItem;
 
 function snapshot(patch: Partial<AssistantChannelSnapshot> = {}): AssistantChannelSnapshot {
   return {

@@ -73,6 +73,7 @@ async fn pinned_memory_crud_returns_current_collection_after_each_mutation() {
 
     let created = runtime
         .create_pinned_memory(CreatePinnedMemoryRequest {
+            assistant_id: None,
             expected_collection_revision: 0,
             category: "collaboration".to_owned(),
             content: "verify before reporting".to_owned(),
@@ -86,6 +87,7 @@ async fn pinned_memory_crud_returns_current_collection_after_each_mutation() {
 
     let stale_create = runtime
         .create_pinned_memory(CreatePinnedMemoryRequest {
+            assistant_id: None,
             expected_collection_revision: 0,
             category: "stale".to_owned(),
             content: "must not be created".to_owned(),
@@ -98,6 +100,7 @@ async fn pinned_memory_crud_returns_current_collection_after_each_mutation() {
 
     let updated = runtime
         .update_pinned_memory(UpdatePinnedMemoryRequest {
+            assistant_id: None,
             id: memory.id.clone(),
             expected_revision: memory.revision,
             category: memory.category.clone(),
@@ -112,6 +115,7 @@ async fn pinned_memory_crud_returns_current_collection_after_each_mutation() {
 
     let deleted = runtime
         .delete_pinned_memory(DeletePinnedMemoryRequest {
+            assistant_id: None,
             id: memory.id,
             expected_revision: 2,
         })
@@ -122,7 +126,7 @@ async fn pinned_memory_crud_returns_current_collection_after_each_mutation() {
     assert!(deleted.collection.items.is_empty());
     assert!(
         runtime
-            .list_pinned_memories(ListPinnedMemoriesRequest {})
+            .list_pinned_memories(ListPinnedMemoriesRequest::default())
             .await
             .expect("list pinned memories")
             .collection
@@ -231,7 +235,7 @@ async fn agent_pinned_memory_tool_uses_approval_reliable_exchange_and_runtime_st
     assert_eq!(terminal.tools[0].status, ToolActivityStatus::Completed);
 
     let collection = runtime
-        .list_pinned_memories(ListPinnedMemoriesRequest {})
+        .list_pinned_memories(ListPinnedMemoriesRequest::default())
         .await
         .expect("list pinned memories")
         .collection;

@@ -39,6 +39,8 @@ pub(super) struct WorkController {
     pub(super) session: Arc<SessionController>,
     pub(super) run: RunId,
     pub(super) chain: InputId,
+    /// 本轮由人的来信直接触发时才有；用于待确认事项写明群里的发言人。
+    pub(super) reply: Option<Arc<super::assistant_chat::publish::ChatReply>>,
 }
 
 #[derive(serde::Serialize)]
@@ -110,6 +112,17 @@ impl WorkController {
         Ok(assistant)
     }
 
+    /// 接待会话的工具上下文，供待确认事项写明提出人。
+    pub(super) fn reception_context(&self) -> super::assistant_reception::ReceptionToolContext {
+        super::assistant_reception::ReceptionToolContext {
+            runtime: self.runtime.clone(),
+            assistant_id: self.owner.clone(),
+            session: self.session.clone(),
+            run_id: self.run.clone(),
+            reply: self.reply.clone(),
+        }
+    }
+
     fn key(&self, call: &ToolCallId) -> RuntimeResult<IdempotencyKey> {
         delivery_idempotency_key(self.session.id(), &self.run, call)
     }
@@ -121,13 +134,12 @@ impl WorkController {
         specialist: Option<CustomAgentSelection>,
         key: &IdempotencyKey,
     ) -> RuntimeResult<SessionId> {
-        // 接待会话及其工作会话只使用私有会话目录，忽略主人的工作区参数。
-        let workspace_id = if self.session.contact_id.is_some() {
-            None
-        } else {
-            workspace_id
-        };
         let runtime = self.runtime()?;
+        // 自行办理的工作会话只使用私有会话目录；委托办理按助理设置，可用主人的工作区。
+        let workspace_id = match &self.session.contact_id {
+            Some(contact) if !runtime.delegates_work(&self.owner, contact).await? => None,
+            _ => workspace_id,
+        };
         let _operation = runtime.operation_gate.read().await;
         runtime.ensure_running()?;
         let _assistant = runtime.assistant_mutation_gate.lock().await;
@@ -194,7 +206,7 @@ impl WorkController {
                 assistant_protocol::CreateSessionRequest {
                     title: Some(title.into()),
                     workspace_id,
-                    model_selection: assistant.model_selection,
+                    model_selection: assistant.work_model_selection.or(assistant.model_selection),
                 },
                 SessionRole::Standard,
                 title,

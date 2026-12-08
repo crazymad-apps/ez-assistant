@@ -774,7 +774,8 @@ export class RootStore {
         this.interaction_error = "这项审批已处理或已失效，当前显示会话最新状态。";
       }
     });
-    if (this.assistants.mode !== "collaboration") this.assistants.setMode("collaboration");
+    // 协作模式下也可能开着新建助理页，统一由切换模式检查未保存的修改。
+    if (this.assistants.mode !== "collaboration" || this.assistants.settings) this.assistants.setMode("collaboration");
     // 子任务审批仍位于父会话唯一的审批区，不能创建第二份等待列表。
     if (target.kind !== "approval" && target.owner.type === "child_task") {
       await this.openChildTask(target.owner.session_id, target.owner.child_task_id);

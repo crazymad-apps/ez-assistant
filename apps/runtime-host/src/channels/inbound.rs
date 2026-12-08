@@ -13,7 +13,8 @@ use std::{
 
 use assistant_protocol::{AssistantChannelId, AssistantChatInputPart, AssistantId};
 use assistant_runtime::{
-    ChannelAcceptance, ChannelInbound, ChannelQuote, ChannelSenderClass, StagedBlobUpload,
+    ChannelAcceptance, ChannelGroup, ChannelInbound, ChannelQuote, ChannelSenderClass,
+    StagedBlobUpload,
 };
 use futures_util::StreamExt;
 use sha2::Digest;
@@ -21,7 +22,7 @@ use tokio::{io::AsyncWriteExt, sync::mpsc};
 
 use super::{
     Shared,
-    platform::{Incoming, Item, PlatformClient},
+    platform::{Incoming, IncomingGroup, Item, PlatformClient},
 };
 
 /// 配对码有效期与允许的错误次数。
@@ -54,7 +55,7 @@ pub(super) struct InboundTask {
     /// 平台中文名，用于回复和附件占位文字。
     pub(super) platform: &'static str,
     pub(super) staging: PathBuf,
-    /// 已查到的联系人姓名；查询失败不缓存，下次来信再查。
+    /// 已查到的联系人姓名和群名；查询失败不缓存，下次来信再查。
     pub(super) names: HashMap<String, String>,
 }
 
@@ -62,7 +63,7 @@ impl InboundTask {
     /// 处理来信直到连接任务关闭发送端。
     pub(super) async fn run(mut self, mut frames: mpsc::Receiver<String>) {
         while let Some(data) = frames.recv().await {
-            let Some(incoming) = self.client.parse(&data) else {
+            let Some(incoming) = self.client.parse(&data).await else {
                 eprintln!(
                     "event=channel_message_unparsed channel_id={}",
                     self.channel_id
@@ -76,19 +77,31 @@ impl InboundTask {
     async fn handle(&mut self, incoming: Incoming) {
         let channel_id = self.channel_id.clone();
         let message_id = incoming.message_id.clone();
-        if !incoming.single_chat {
-            eprintln!(
-                "event=channel_message_ignored channel_id={channel_id} message_id={message_id} reason=group"
-            );
-            return;
-        }
         let Some(sender) = incoming.sender_account.clone() else {
             eprintln!(
                 "event=channel_message_ignored channel_id={channel_id} message_id={message_id} reason=no_account"
             );
             return;
         };
-        match self.match_pairing(&incoming) {
+        let group = match &incoming.group {
+            None => None,
+            Some(group) if group.mentioned => match self.open_group(group).await {
+                Some(registered) => Some((group.account.clone(), registered)),
+                None => return,
+            },
+            Some(_) => {
+                eprintln!(
+                    "event=channel_message_ignored channel_id={channel_id} message_id={message_id} reason=not_mentioned"
+                );
+                return;
+            }
+        };
+        // 配对码只在单聊中识别。
+        let pairing = match group {
+            Some(_) => PairingOutcome::NotPairing,
+            None => self.match_pairing(&incoming),
+        };
+        match pairing {
             PairingOutcome::Matched => {
                 self.complete_pairing(sender, incoming.sender_name).await;
                 return;
@@ -107,12 +120,6 @@ impl InboundTask {
             .classify_channel_sender(&self.channel_id, &sender)
             .await
         {
-            Ok(ChannelSenderClass::Ignored) => {
-                eprintln!(
-                    "event=channel_message_ignored channel_id={channel_id} message_id={message_id} reason=not_received"
-                );
-                return;
-            }
             Ok(class) => class,
             Err(error) => {
                 eprintln!(
@@ -121,48 +128,33 @@ impl InboundTask {
                 return;
             }
         };
+        let (assistant_id, is_owner) = match (class, &group) {
+            (ChannelSenderClass::Owner(assistant_id), _) => (assistant_id, true),
+            (ChannelSenderClass::Contact(assistant_id), _) => (assistant_id, false),
+            // 群成员能否得到回复只看群是否启用，与「接待联系人」无关。
+            (ChannelSenderClass::Ignored, Some((_, group))) => (group.assistant_id.clone(), false),
+            (ChannelSenderClass::Ignored, None) => {
+                eprintln!(
+                    "event=channel_message_ignored channel_id={channel_id} message_id={message_id} reason=not_received"
+                );
+                return;
+            }
+        };
         let mut sender_name = incoming.sender_name.clone();
-        if sender_name.trim().is_empty() && matches!(class, ChannelSenderClass::Contact(_)) {
+        if sender_name.trim().is_empty() && !is_owner {
             sender_name = self.contact_name(&sender).await;
         }
-        let (ChannelSenderClass::Owner(assistant_id) | ChannelSenderClass::Contact(assistant_id)) =
-            class
-        else {
-            return;
-        };
         let mut parts = Vec::new();
-        for item in incoming.items {
-            parts.push(match item {
-                Item::Text(text) => AssistantChatInputPart::Text { text },
-                Item::Image { resource } => {
-                    let name = format!("{}图片", self.platform);
-                    match self
-                        .fetch(&assistant_id, &message_id, &resource, &name, true)
-                        .await
-                    {
-                        Some((file_id, true)) => AssistantChatInputPart::Image { file_id },
-                        Some((file_id, false)) => AssistantChatInputPart::File { file_id },
-                        None => AssistantChatInputPart::Text {
-                            text: "[图片未能取得]".to_owned(),
-                        },
-                    }
-                }
-                Item::File { resource, name } => match self
-                    .fetch(&assistant_id, &message_id, &resource, &name, false)
-                    .await
-                {
-                    Some((file_id, _)) => AssistantChatInputPart::File { file_id },
-                    None => AssistantChatInputPart::Text {
-                        text: format!("[文件未能取得：{name}]"),
-                    },
-                },
-                Item::Unsupported(kind) => AssistantChatInputPart::Text {
-                    text: format!(
-                        "[{}发来暂不支持的内容：{}]",
-                        self.platform,
-                        unsupported_label(&kind)
-                    ),
-                },
+        if let (Some((_, group)), Some((quoted_id, _))) = (&group, &incoming.quote) {
+            parts = self.group_quote(group, quoted_id, incoming.quoted).await;
+        }
+        parts.extend(
+            self.input_parts(&assistant_id, &message_id, incoming.items)
+                .await,
+        );
+        if parts.is_empty() {
+            parts.push(AssistantChatInputPart::Text {
+                text: "[只 @ 了助理]".to_owned(),
             });
         }
         let accepted = self
@@ -172,6 +164,7 @@ impl InboundTask {
                 channel_id: self.channel_id.clone(),
                 sender_account: sender,
                 sender_name,
+                group_account: group.map(|(account, _)| account),
                 remote_message_id: incoming.message_id.clone(),
                 parts,
                 quote: incoming
@@ -194,6 +187,127 @@ impl InboundTask {
                 "event=channel_message_accept_failed channel_id={channel_id} message_id={message_id} error={error}"
             ),
         }
+    }
+
+    /// 登记有人 @ 了助理的群；停用的群不再处理。
+    async fn open_group(&mut self, incoming: &IncomingGroup) -> Option<ChannelGroup> {
+        let account = &incoming.account;
+        let name = if incoming.name.trim().is_empty() {
+            self.group_name(account).await
+        } else {
+            incoming.name.clone()
+        };
+        let group = match self
+            .shared
+            .runtime
+            .register_channel_group(&self.channel_id, account, &name)
+            .await
+        {
+            Ok(group) => group,
+            Err(error) => {
+                eprintln!(
+                    "event=channel_group_register_failed channel_id={} error={error}",
+                    self.channel_id
+                );
+                return None;
+            }
+        };
+        if group.enabled {
+            return Some(group);
+        }
+        eprintln!(
+            "event=channel_message_ignored channel_id={} reason=group_disabled",
+            self.channel_id
+        );
+        None
+    }
+
+    /// 群里被引用的消息可能没有 @ 过助理，本地没有记录时读取原文并标明是引用。
+    async fn group_quote(
+        &mut self,
+        group: &ChannelGroup,
+        quoted_id: &str,
+        quoted: Option<Vec<Item>>,
+    ) -> Vec<AssistantChatInputPart> {
+        let quote = |text: &str| AssistantChatInputPart::Text {
+            text: format!("「引用」{text}"),
+        };
+        match self
+            .shared
+            .runtime
+            .has_group_message(group, self.client.platform(), quoted_id)
+            .await
+        {
+            Ok(true) => return Vec::new(),
+            Ok(false) => {}
+            Err(error) => eprintln!(
+                "event=channel_quote_lookup_failed channel_id={} error={error}",
+                self.channel_id
+            ),
+        }
+        let items = match quoted {
+            Some(items) => Some(items),
+            None => self.client.quoted_items(quoted_id).await,
+        };
+        let Some(items) = items else {
+            return vec![quote("[原文未能读取]")];
+        };
+        let mut parts = Vec::new();
+        for part in self
+            .input_parts(&group.assistant_id, quoted_id, items)
+            .await
+        {
+            match part {
+                AssistantChatInputPart::Text { text } => parts.push(quote(&text)),
+                attachment => parts.extend([quote(""), attachment]),
+            }
+        }
+        parts
+    }
+
+    /// 把来信内容转成 IM 输入，附件在原位置下载。
+    async fn input_parts(
+        &mut self,
+        assistant_id: &AssistantId,
+        message_id: &str,
+        items: Vec<Item>,
+    ) -> Vec<AssistantChatInputPart> {
+        let mut parts = Vec::new();
+        for item in items {
+            parts.push(match item {
+                Item::Text(text) => AssistantChatInputPart::Text { text },
+                Item::Image { resource } => {
+                    let name = format!("{}图片", self.platform);
+                    match self
+                        .fetch(assistant_id, message_id, &resource, &name, true)
+                        .await
+                    {
+                        Some((file_id, true)) => AssistantChatInputPart::Image { file_id },
+                        Some((file_id, false)) => AssistantChatInputPart::File { file_id },
+                        None => AssistantChatInputPart::Text {
+                            text: "[图片未能取得]".to_owned(),
+                        },
+                    }
+                }
+                Item::File { resource, name } => match self
+                    .fetch(assistant_id, message_id, &resource, &name, false)
+                    .await
+                {
+                    Some((file_id, _)) => AssistantChatInputPart::File { file_id },
+                    None => AssistantChatInputPart::Text {
+                        text: format!("[文件未能取得：{name}]"),
+                    },
+                },
+                Item::Unsupported(kind) => AssistantChatInputPart::Text {
+                    text: format!(
+                        "[{}发来暂不支持的内容：{}]",
+                        self.platform,
+                        unsupported_label(&kind)
+                    ),
+                },
+            });
+        }
+        parts
     }
 
     /// 在同一临界区内核对并消费配对码：过期即删除，连续错误达到上限后作废。
@@ -258,6 +372,17 @@ impl InboundTask {
             return name.clone();
         }
         let Some(name) = self.client.display_name(account).await else {
+            return String::new();
+        };
+        self.names.insert(account.to_owned(), name.clone());
+        name
+    }
+
+    async fn group_name(&mut self, account: &str) -> String {
+        if let Some(name) = self.names.get(account) {
+            return name.clone();
+        }
+        let Some(name) = self.client.group_name(account).await else {
             return String::new();
         };
         self.names.insert(account.to_owned(), name.clone());

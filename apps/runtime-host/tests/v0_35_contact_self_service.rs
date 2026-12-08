@@ -503,9 +503,17 @@ fn self_service_effective_capabilities_intersection_and_mode_switch() {
     assert_eq!(
         delegate_tools,
         vec![
+            "answer_work_session_question".to_owned(),
+            "archive_work_session".to_owned(),
+            "continue_in_chat".to_owned(),
+            "create_work_session".to_owned(),
             "delegate_to_owner_assistant".to_owned(),
+            "list_matters".to_owned(),
+            "list_work_sessions".to_owned(),
             "publish_message".to_owned(),
             "read_file".to_owned(),
+            "record_matter".to_owned(),
+            "send_to_work_session".to_owned(),
         ]
     );
 
@@ -542,7 +550,13 @@ fn self_service_effective_capabilities_intersection_and_mode_switch() {
     });
     assert_eq!(
         reply_tools,
-        vec!["publish_message".to_owned(), "read_file".to_owned()]
+        vec![
+            "continue_in_chat".to_owned(),
+            "list_matters".to_owned(),
+            "publish_message".to_owned(),
+            "read_file".to_owned(),
+            "record_matter".to_owned(),
+        ]
     );
 
     drop(client);

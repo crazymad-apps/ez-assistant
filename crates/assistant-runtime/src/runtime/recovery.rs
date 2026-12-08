@@ -239,7 +239,9 @@ fn recover_registries_with_identities(
                     | crate::CrossSessionInputBinding::ContactDelivery { .. }
                     | crate::CrossSessionInputBinding::ContactConfirmationReceipt { .. }
                     | crate::CrossSessionInputBinding::WorkSessionQuestion { .. }
-                    | crate::CrossSessionInputBinding::AssistantHostRestart,
+                    | crate::CrossSessionInputBinding::AssistantHostRestart
+                    | crate::CrossSessionInputBinding::AssistantMatterDigest
+                    | crate::CrossSessionInputBinding::WorkResultConfirmed { .. },
                 ),
             ) => {
                 input.goal_binding.is_none()

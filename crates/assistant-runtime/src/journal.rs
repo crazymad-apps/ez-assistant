@@ -93,10 +93,6 @@ impl InMemoryJournal {
         }
     }
 
-    pub(crate) fn instructions(&self) -> Result<Vec<String>, crate::StoreError> {
-        self.window.instructions()
-    }
-
     pub(crate) fn file_references(&self) -> Vec<assistant_protocol::ConversationFileReference> {
         self.window.file_references.clone()
     }
@@ -122,7 +118,7 @@ impl InMemoryJournal {
         }
         validate(&snapshot.messages)?;
         let mut candidate = self.window.clone();
-        // 结算只追加尚未提交的尾部；压缩替换则保留已经归并的净记忆与能力状态。
+        // 结算只追加尚未提交的尾部；压缩替换则整体换成新的正文。
         if snapshot
             .messages
             .starts_with(&candidate.conversation.messages)

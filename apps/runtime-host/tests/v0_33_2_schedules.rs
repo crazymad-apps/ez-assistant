@@ -619,8 +619,8 @@ fn scheduled_agent_reports_after_background_exit_and_denies_interactive_approval
                         "function":{"name":name,"arguments":arguments.to_string()},
                     }]})
                 };
-                let summary = messages.iter().any(|message| message["role"] == "system"
-                    && message["content"].to_string().contains("The current input is the result of a scheduled task."));
+                let summary = is_user
+                    && last["content"].to_string().contains("The current input is the result of a scheduled task.");
                 let (delta, finish) = if summary {
                     assert!(request["tools"].is_null() || request["tools"].as_array().is_some_and(Vec::is_empty));
                     assert!(last["content"].to_string().contains("Agent fixture report"));

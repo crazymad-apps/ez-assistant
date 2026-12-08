@@ -2,6 +2,7 @@ import type { ReactNode, SVGProps } from "react";
 
 export type IconName =
   | "archive"
+  | "at"
   | "sort"
   | "arrow-down"
   | "download"
@@ -65,6 +66,7 @@ export type IconName =
   | "terminal"
   | "trash"
   | "user"
+  | "users"
   | "thumb-down"
   | "thumb-up"
   | "x"
@@ -172,6 +174,8 @@ const paths: Record<IconName, ReactNode> = {
   terminal: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="m7 9 3 3-3 3M13 15h4" /></>,
   trash: <><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v5M14 11v5" /></>,
   user: <><circle cx="12" cy="8" r="3.5" /><path d="M5 20a7 7 0 0 1 14 0" /></>,
+  users: <><circle cx="9" cy="8" r="3.5" /><path d="M2 20a7 7 0 0 1 14 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a7 7 0 0 1 4 6" /></>,
+  at: <><circle cx="12" cy="12" r="4" /><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8" /></>,
   "thumb-down": <path d="M7 4v10H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h3Zm0 9 4 7a2 2 0 0 0 3-2v-4h4.4a2 2 0 0 0 2-2.4L19 6a2 2 0 0 0-2-2H7" />,
   "thumb-up": <path d="M7 20V10H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h3Zm0-9 4-7a2 2 0 0 1 3 2v4h4.4a2 2 0 0 1 2 2.4L19 18a2 2 0 0 1-2 2H7" />,
   x: <path d="m7 7 10 10M17 7 7 17" />,

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { observer } from 'mobx-react-lite';
 import type { AssistantContactSnapshot, AssistantListItem } from '@ez-assistant/protocol';
 import { Checkbox } from '../../../components/Checkbox';
@@ -42,6 +42,56 @@ export const AssistantInfoPanel = observer(function AssistantInfoPanel({
   const [contact, setContact] = useState<AssistantContactSnapshot | null>(null);
   // 从搜索页进入文件列表时，返回回到搜索页。
   const [files_entry, setFilesEntry] = useState<{ tab: FilesTab; from: View }>({ tab: 'files', from: 'main' });
+  const close = () => store.setPanelOpen(false);
+  const locate = (message_id: string) => {
+    store.requestJump(item.assistant_id, message_id);
+    if (mode === 'overlay') close();
+  };
+  const content =
+    view === 'contact' && contact ? (
+      <ContactChatView item={item} contact={contact} back={() => setView('main')} />
+    ) : view === 'files' ? (
+      <FilesView key={files_entry.tab + files_entry.from} item={item} initial_tab={files_entry.tab} back={() => setView(files_entry.from)} locate={locate} />
+    ) : view === 'search' ? (
+      <SearchView
+        item={item}
+        back={() => setView('main')}
+        open_files={(tab) => {
+          setFilesEntry({ tab, from: 'search' });
+          setView('files');
+        }}
+        locate={locate}
+      />
+    ) : (
+      <MainView item={item} open_files={() => {
+          setFilesEntry({ tab: 'files', from: 'main' });
+          setView('files');
+        }} open_search={() => setView('search')} open_contact={(next) => {
+          setContact(next);
+          setView('contact');
+        }} locate={locate} />
+    );
+  return (
+    <InfoPanelShell mode={mode} aria_label="助理信息">
+      {content}
+    </InfoPanelShell>
+  );
+});
+
+/**
+ * 右侧栏外壳：与协作模式资源栏共用右侧栏位，宽度足够时并排（inline），否则以模态覆盖层显示
+ * （overlay，焦点移入并在面板内循环，Escape 或点遮罩收起，关闭后交还顶栏开关）。助理与群共用。
+ */
+export const InfoPanelShell = observer(function InfoPanelShell({
+  mode,
+  aria_label,
+  children,
+}: {
+  mode: PanelMode;
+  aria_label: string;
+  children: ReactNode;
+}) {
+  const { assistants: store } = useRootStore();
   const panel = useRef<HTMLElement>(null);
   const hidden = mode === 'hidden';
   const close = () => store.setPanelOpen(false);
@@ -81,41 +131,13 @@ export const AssistantInfoPanel = observer(function AssistantInfoPanel({
       document.querySelector<HTMLElement>('[data-assistant-panel-toggle]')?.focus();
     };
   }, [mode, store]);
-  const locate = (message_id: string) => {
-    store.requestJump(item.assistant_id, message_id);
-    if (mode === 'overlay') close();
-  };
-  const content =
-    view === 'contact' && contact ? (
-      <ContactChatView item={item} contact={contact} back={() => setView('main')} />
-    ) : view === 'files' ? (
-      <FilesView key={files_entry.tab + files_entry.from} item={item} initial_tab={files_entry.tab} back={() => setView(files_entry.from)} locate={locate} />
-    ) : view === 'search' ? (
-      <SearchView
-        item={item}
-        back={() => setView('main')}
-        open_files={(tab) => {
-          setFilesEntry({ tab, from: 'search' });
-          setView('files');
-        }}
-        locate={locate}
-      />
-    ) : (
-      <MainView item={item} open_files={() => {
-          setFilesEntry({ tab: 'files', from: 'main' });
-          setView('files');
-        }} open_search={() => setView('search')} open_contact={(next) => {
-          setContact(next);
-          setView('contact');
-        }} locate={locate} />
-    );
   const aside = (
     <aside
       ref={panel}
       tabIndex={-1}
       className={styles.panel}
       data-mode={mode}
-      aria-label="助理信息"
+      aria-label={aria_label}
       aria-hidden={hidden || undefined}
       inert={hidden}
       data-shell-sidebar={mode === 'overlay' ? undefined : 'right'}
@@ -123,7 +145,7 @@ export const AssistantInfoPanel = observer(function AssistantInfoPanel({
       role={mode === 'overlay' ? 'dialog' : 'complementary'}
       aria-modal={mode === 'overlay' || undefined}
     >
-      {!hidden && content}
+      {!hidden && children}
     </aside>
   );
   if (mode !== 'overlay') return aside;

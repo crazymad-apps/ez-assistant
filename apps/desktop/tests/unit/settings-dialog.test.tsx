@@ -1268,11 +1268,12 @@ describe('SettingsDialog memory management', () => {
     store.memory_settings.collection = pinnedCollection();
     renderDialog(store);
 
-    expect(screen.getByText('尚未添加 Pinned Memory。')).toBeInTheDocument();
+    expect(screen.getByText('还没有记忆。')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '全局记忆' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '添加' }));
-    expect(screen.getByText('添加 Pinned Memory')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText('例如：协作偏好、常用约定')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText('记录需要跨会话长期保留的稳定信息')).toBeInTheDocument();
+    expect(screen.getByText('添加记忆')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('例如：工作偏好、常用约定')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('记录需要长期保留的稳定信息')).toBeInTheDocument();
   });
 });
 

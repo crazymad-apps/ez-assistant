@@ -888,11 +888,6 @@ async fn shell_context_returns_after_real_compaction_without_changing_the_bindin
         compacted.outcome,
         assistant_protocol::CompactSessionOutcome::Compacted { .. }
     ));
-    let conversation = runtime.conversation_snapshot(&session_id).await.unwrap();
-    assert!(
-        crate::shell::context_is_current(&conversation, &expected),
-        "compaction must persist the restored environment before any new Run"
-    );
     let accepted = runtime.submit_started_input(request).await.unwrap();
     assert_eq!(
         wait_for_terminal(&runtime, &session_id, &accepted.run.run_id)
@@ -903,7 +898,7 @@ async fn shell_context_returns_after_real_compaction_without_changing_the_bindin
     let requests = model.take_requests();
     assert_eq!(requests.len(), 4);
     assert!(crate::shell::context_is_current(
-        &requests[3].conversation,
+        &visible(&requests[3]),
         &expected
     ));
     let stored = runtime.store.load_session_state(&session_id).await.unwrap();
@@ -927,6 +922,14 @@ async fn shell_context_survives_automatic_threshold_compaction() {
 #[tokio::test]
 async fn shell_context_survives_provider_overflow_compaction() {
     verify_shell_after_automatic_compaction(true).await;
+}
+
+/// 模型可见的环境事实：压缩后写在系统提示词中，其余时候在聊天中。
+fn visible(request: &agent_model::ModelRequest) -> agent_types::ConversationSnapshot {
+    crate::runtime::system_prompt::with_prompt_context(
+        request.conversation.clone(),
+        &request.system,
+    )
 }
 
 async fn verify_shell_after_automatic_compaction(provider_overflow: bool) {
@@ -1028,7 +1031,10 @@ async fn verify_shell_after_automatic_compaction(provider_overflow: bool) {
         resumed.messages.first(),
         Some(ConversationMessage::ContextSummary(_))
     ));
-    assert!(crate::shell::context_is_current(resumed, &expected));
+    assert!(crate::shell::context_is_current(
+        &visible(requests.last().unwrap()),
+        &expected
+    ));
     let mut compacted = false;
     while let Ok(event) = events.try_recv() {
         if matches!(

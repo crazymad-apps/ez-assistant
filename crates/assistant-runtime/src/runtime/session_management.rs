@@ -23,9 +23,8 @@ use super::{AssistantRuntime, now_ms};
 use crate::{
     ApprovalModeChange, ArchiveChange, ForkSessionEnvironmentFactoryRequest,
     ForkedAttachmentReference, MessageFeedbackChange, ModelChange, NewStoredSession,
-    ReasoningEffortChange, RuntimeError, RuntimeResult, SessionDeletion,
-    SessionEnvironmentFactoryRequest, SessionFork, SessionHistoryClear, SessionPinnedChange,
-    SessionTitleChange, StoreErrorKind, VariantChange, WorkspaceEnvironmentSource,
+    ReasoningEffortChange, RuntimeError, RuntimeResult, SessionDeletion, SessionFork,
+    SessionHistoryClear, SessionPinnedChange, SessionTitleChange, StoreErrorKind, VariantChange,
 };
 
 impl AssistantRuntime {
@@ -627,60 +626,8 @@ impl AssistantRuntime {
             });
         }
 
-        let current_environment = session.environment().clone();
         let expected_role = session.role()?;
-        let mut workspace = current_environment
-            .workspace_id
-            .as_ref()
-            .map(|workspace_id| self.workspace_for_session_context(workspace_id))
-            .transpose()?;
-        if let Some(workspace) = workspace.as_mut() {
-            // Clear 会重建上下文，但不能把 Workspace 后续编辑的目录热更新进既有 Session。
-            workspace.user_directory = if current_environment.workspace_private_directory.as_deref()
-                == Some(current_environment.working_directory.as_str())
-            {
-                None
-            } else {
-                Some(current_environment.working_directory.clone())
-            };
-            workspace.additional_directories =
-                current_environment.additional_workspace_directories.clone();
-        }
-        let memory_context =
-            self.store.load_memory_context().await.map_err(|source| {
-                RuntimeError::from_store("load memory context for clear", source)
-            })?;
-        let prepared = self
-            .session_environment_factory
-            .create_environment(SessionEnvironmentFactoryRequest {
-                session_id: &request.session_id,
-                workspace: workspace
-                    .as_ref()
-                    .map(|workspace| WorkspaceEnvironmentSource {
-                        workspace_id: &workspace.workspace_id,
-                        label: &workspace.label,
-                        user_directory: workspace.user_directory.as_deref(),
-                        additional_directories: &workspace.additional_directories,
-                        agent_directory: &workspace.agent_directory,
-                    }),
-                memory_context: &memory_context,
-            })
-            .map_err(|source| RuntimeError::SessionEnvironmentBuildFailed { source })?;
-        if prepared.environment != current_environment {
-            return Err(RuntimeError::InternalStateUnavailable {
-                component: "clear session stable environment",
-            });
-        }
-        let skill_catalog = self
-            .prepare_session_skill_catalog(workspace.as_ref().map(|workspace| {
-                std::iter::once(workspace.effective_working_directory().to_owned())
-                    .chain(workspace.additional_directories.iter().cloned())
-                    .collect()
-            }))
-            .await?;
-        let system_prompt = skill_catalog.augment_system_prompt(
-            super::custom_agents::with_agent_prompt(prepared.system_prompt, session.custom_agent()),
-        );
+        let prepared = self.prompt_sources().rebuild(&session).await?;
         session.cancel_title_generation()?;
         let cleared = self
             .store
@@ -688,8 +635,7 @@ impl AssistantRuntime {
                 operation_id: request.operation_id,
                 session_id: request.session_id.clone(),
                 expected_generation: request.expected_generation,
-                system_prompt,
-
+                system_prompt: prepared.system_prompt,
                 environment: prepared.environment,
                 expected_role,
                 changed_at_ms: now_ms()?,

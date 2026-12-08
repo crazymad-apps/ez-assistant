@@ -127,7 +127,7 @@ pub enum CrossSessionInputBinding {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         confirmation_id: Option<assistant_protocol::AssistantConfirmationId>,
     },
-    /// 主人的主控交付给联系人接待会话的结果或主动通知。
+    /// 主人的主控交付给接待会话的结果或主动通知，或对方在群与私聊之间转交的任务。
     ContactDelivery {
         contact_id: assistant_protocol::AssistantContactId,
         source_session_id: SessionId,
@@ -141,6 +141,13 @@ pub enum CrossSessionInputBinding {
     },
     /// 本用户域 Host 启动时送给助理主控的内部提醒。
     AssistantHostRestart,
+    /// 定时把有变化的事项交给助理主控（v0.36.0）。
+    AssistantMatterDigest,
+    /// 主人确认后，委托办理的后台工作汇报交给接待会话（v0.36.0 F05）。
+    WorkResultConfirmed {
+        source_session_id: SessionId,
+        confirmation_id: assistant_protocol::AssistantConfirmationId,
+    },
     /// 工作会话将正在等待的提问送给所属助理主控。
     WorkSessionQuestion {
         source_session_id: SessionId,
@@ -438,8 +445,14 @@ pub fn validate_input_message_with_channel_source(
                 CrossSessionInputBinding::AssistantHostRestart => {
                     ("assistant_host_restart", Hidden)
                 }
+                CrossSessionInputBinding::AssistantMatterDigest => {
+                    ("assistant_matter_digest", Hidden)
+                }
                 CrossSessionInputBinding::WorkSessionQuestion { .. } => {
                     ("work_session_question", Hidden)
+                }
+                CrossSessionInputBinding::WorkResultConfirmed { .. } => {
+                    ("work_result_confirmed", Hidden)
                 }
                 CrossSessionInputBinding::ControllerDelivery { .. } => {
                     ("controller_delivery", Visible)

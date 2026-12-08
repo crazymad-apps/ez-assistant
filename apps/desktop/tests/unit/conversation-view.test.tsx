@@ -133,7 +133,7 @@ describe("ConversationView scroll anchoring", () => {
         source_session={source_session}
       />,
     );
-    expect(screen.getByText("主控转达")).toBeInTheDocument();
+    expect(screen.getByText("助理转达")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "来源会话" }));
     expect(open).toHaveBeenCalledWith(source_session);
 

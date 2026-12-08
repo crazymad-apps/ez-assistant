@@ -5,7 +5,7 @@ use crate::{
     DeviceNameChange, DeviceRevocation, DeviceRevocationResult, MemoryContextSnapshot,
     NewPairedDevice, PairedDevice, PcOutputHostingChange, PersonaMutation, PersonaSnapshot,
     PinnedMemoryMutation, PinnedMemoryMutationResult, SkillNameState, SkillNameStateChange,
-    StoredPinnedMemory, StoredSkillActivation,
+    StoredSkillActivation,
 };
 
 use super::{
@@ -254,8 +254,6 @@ pub trait RuntimeStore: Send + Sync {
     ) -> StoreFuture<'_, ()>;
     /// 全局生成参数换代时，原子更新全部 Session 的远端续接周期，不改写本地正文。
     fn invalidate_server_history_bindings(&self, key: String) -> StoreFuture<'_, ()>;
-    /// 助理会话（Controller）提示词更新时，仅使 Controller Session 的远端续接周期失效。
-    fn invalidate_controller_server_history_bindings(&self, key: String) -> StoreFuture<'_, ()>;
     fn get_model_fixed_config(
         &self,
         selection: assistant_protocol::ModelSelection,
@@ -454,7 +452,14 @@ pub trait RuntimeStore: Send + Sync {
         reception: assistant_protocol::AssistantChannelReception,
         updated_at_ms: i64,
     ) -> StoreFuture<'_, Option<crate::StoredAssistantChannel>>;
-    /// 登记或更新一位联系人（同连接同账号唯一）；连接不存在时返回 `Conflict`。
+    /// 替换一个群的接待设置；不是群时返回空。
+    fn set_group_reception(
+        &self,
+        contact_id: assistant_protocol::AssistantContactId,
+        reception: assistant_protocol::AssistantChannelReception,
+        updated_at_ms: i64,
+    ) -> StoreFuture<'_, Option<crate::StoredAssistantContact>>;
+    /// 登记或更新一位联系人或一个群（同连接同账号唯一）；连接不存在时返回 `Conflict`。
     fn upsert_assistant_contact(
         &self,
         contact: crate::NewAssistantContact,
@@ -513,15 +518,6 @@ pub trait RuntimeStore: Send + Sync {
     /// 使用修订号 CAS 更新单例 Persona。
     fn set_persona(&self, mutation: PersonaMutation) -> StoreFuture<'_, PersonaSnapshot>;
 
-    /// 读取单例助理会话（Controller）系统提示词的当前权威投影。
-    fn get_controller_prompt(&self) -> StoreFuture<'_, crate::ControllerPromptSnapshot>;
-
-    /// 使用修订号 CAS 更新单例助理会话（Controller）系统提示词。
-    fn set_controller_prompt(
-        &self,
-        mutation: crate::ControllerPromptMutation,
-    ) -> StoreFuture<'_, crate::ControllerPromptSnapshot>;
-
     /// 查询后台预授权条目。
     fn list_permission_grants(
         &self,
@@ -544,12 +540,100 @@ pub trait RuntimeStore: Send + Sync {
     /// 撤销并删除一条预授权条目。
     fn revoke_permission_grant(&self, grant_id: &str) -> StoreFuture<'_, bool>;
 
-    /// 读取当前全部 Pinned Memory；正式分页产品投影在后续里程碑提供。
-    fn list_pinned_memories(&self) -> StoreFuture<'_, Vec<StoredPinnedMemory>>;
+    /// 按过滤条件读取某助理的事项，按最后更新时间倒序。
+    fn assistant_matters(
+        &self,
+        query: crate::MatterQuery,
+    ) -> StoreFuture<'_, Vec<crate::StoredMatter>>;
 
-    /// 原子执行一条 Pinned Memory CAS 变更并递增集合修订。
+    /// 新建或按修订号更新一条事项，返回保存后的事项。
+    ///
+    /// 助理不存在或删除中、事项不存在或不在过滤范围内、超出未结束上限时返回 `InvalidInput`，
+    /// 消息分别为 [`crate::MATTER_ASSISTANT_MISSING`]、[`crate::MATTER_MISSING`]、[`crate::MATTER_LIMIT_REACHED`]；修订号不符返回 `Conflict`。
+    fn save_matter(&self, change: crate::MatterChange) -> StoreFuture<'_, crate::StoredMatter>;
+
+    /// 全部活动助理的汇总进度。
+    fn matter_digest_states(&self) -> StoreFuture<'_, Vec<crate::MatterDigestState>>;
+
+    /// 推进一个助理的汇总水位与运行时间；带输入时同一事务接纳该输入。助理不存在或删除中时不写入并返回 `None`。
+    fn commit_matter_digest(
+        &self,
+        commit: crate::MatterDigestCommit,
+    ) -> StoreFuture<'_, Option<crate::AcceptedInput>>;
+
+    /// 按条件读取内置群；`All` 按最近消息倒序。
+    fn assistant_groups(
+        &self,
+        lookup: crate::GroupLookup,
+    ) -> StoreFuture<'_, Vec<crate::StoredGroup>>;
+
+    /// 创建、修改或解散内置群；创建与修改返回保存后的群，解散返回 `None`。
+    ///
+    /// 群不存在时返回 `InvalidInput`（[`crate::GROUP_MISSING`]）；加入的助理不存在或删除中时返回
+    /// `InvalidInput`（[`crate::GROUP_MEMBER_MISSING`]）。
+    fn save_assistant_group(
+        &self,
+        change: crate::GroupChange,
+    ) -> StoreFuture<'_, Option<crate::StoredGroup>>;
+
+    /// 读取群消息。
+    fn group_messages(
+        &self,
+        read: crate::GroupRead,
+    ) -> StoreFuture<'_, Vec<assistant_protocol::AssistantGroupMessage>>;
+
+    /// 追加一条群消息；主人发言在同一事务写入转交记录。重复回执返回首次保存的消息。
+    ///
+    /// 群不存在或发言助理不在群里时返回 `InvalidInput`，消息分别为 [`crate::GROUP_MISSING`]、
+    /// [`crate::GROUP_MEMBER_MISSING`]。
+    fn append_group_message(
+        &self,
+        message: crate::NewGroupMessage,
+    ) -> StoreFuture<'_, assistant_protocol::AssistantGroupMessage>;
+
+    /// 保存一个群文件（主人上传或成员助理发布），尚未绑定到消息。
+    ///
+    /// 群不存在、来源会话不属于该成员助理或来源无效时返回 `InvalidInput`。
+    fn save_group_file(
+        &self,
+        file: crate::NewGroupFile,
+    ) -> StoreFuture<'_, assistant_protocol::AssistantChatFile>;
+
+    /// 读取本群的一个文件；不存在时返回 `None`。
+    fn get_group_file(
+        &self,
+        group_id: assistant_protocol::AssistantGroupId,
+        file_id: assistant_protocol::AssistantFileId,
+    ) -> StoreFuture<'_, Option<crate::StoredChatFile>>;
+
+    /// 把群文件登记为成员与主人对话的附件；同一内容在同一会话只登记一次。
+    fn link_group_file(
+        &self,
+        link: crate::GroupFileLink,
+    ) -> StoreFuture<'_, crate::StoredAttachment>;
+
+    /// 某助理在各群里待处理的群消息（序号大于其已读序号、且为未 @ 的主人消息或 @ 了它的消息，
+    /// 含转交失败的那条），按序号正序。
+    fn pending_group_handoffs(
+        &self,
+        assistant_id: assistant_protocol::AssistantId,
+    ) -> StoreFuture<'_, Vec<crate::PendingGroupHandoff>>;
+
+    /// 记录一条群转交结果：成功时推进该成员的已读序号并清除失败序号，失败时记下失败序号。
+    fn record_group_handoff(&self, handoff: crate::GroupHandoff) -> StoreFuture<'_, ()>;
+
+    /// 读取一个范围内的全部 Pinned Memory 及该范围的集合修订。助理不存在时返回 NotFound。
+    fn load_pinned_collection(
+        &self,
+        scope: crate::PinnedMemoryScope,
+    ) -> StoreFuture<'_, crate::PinnedMemoryCollection>;
+
+    /// 在指定范围内原子执行一条 Pinned Memory CAS 变更，只递增该范围的集合修订。
+    ///
+    /// 修改或删除的条目必须属于该范围，否则按修订冲突拒绝，避免跨范围误改。
     fn mutate_pinned_memory(
         &self,
+        scope: crate::PinnedMemoryScope,
         mutation: PinnedMemoryMutation,
     ) -> StoreFuture<'_, PinnedMemoryMutationResult>;
 

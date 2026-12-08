@@ -6,35 +6,79 @@
 
 use serde_json::Value;
 
-use crate::channels::platform::{Incoming, Item};
+use crate::channels::platform::{Incoming, IncomingGroup, Item};
 
 pub(crate) fn parse(data: &str) -> Option<Incoming> {
     let value: Value = serde_json::from_str(data).ok()?;
     let message_id = value["msgId"].as_str()?.to_owned();
-    let content = &value["content"];
     let msgtype = value["msgtype"].as_str().unwrap_or_default();
+    let in_group = value["conversationType"] != "1";
+    let text = &value["text"];
     let mut quote = None;
-    let items = match msgtype {
-        "text" => {
-            let text = &value["text"];
-            if text["isReplyMsg"].as_bool() == Some(true) {
-                let replied = &text["repliedMsg"];
-                if let Some(id) = replied["msgId"].as_str() {
-                    let quoted = replied["content"]["text"]
-                        .as_str()
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| match replied["msgType"].as_str() {
-                            Some("picture") => "[图片]".to_owned(),
-                            Some("file") => "[文件]".to_owned(),
-                            _ => String::new(),
-                        });
-                    quote = Some((id.to_owned(), quoted));
-                }
-            }
-            vec![Item::Text(
-                text["content"].as_str().unwrap_or_default().to_owned(),
-            )]
+    let mut quoted = None;
+    if msgtype == "text" && text["isReplyMsg"].as_bool() == Some(true) {
+        let replied = &text["repliedMsg"];
+        let kind = replied["msgType"].as_str().unwrap_or_default();
+        if let Some(id) = replied["msgId"].as_str() {
+            // 群里的引用连同附件一起读取，不再另给文字。
+            let summary = if in_group {
+                quoted = items(kind, &replied["content"]["text"], &replied["content"]);
+                String::new()
+            } else {
+                quote_text(kind, &replied["content"])
+            };
+            quote = Some((id.to_owned(), summary));
         }
+    }
+    let mut items = items(msgtype, &text["content"], &value["content"])
+        .unwrap_or_else(|| vec![Item::Unsupported(msgtype.to_owned())]);
+    let group = if in_group {
+        drop_bot_mention(&mut items, &value["atUsers"]);
+        Some(IncomingGroup {
+            account: value["conversationId"].as_str()?.to_owned(),
+            name: value["conversationTitle"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+            mentioned: value["chatbotUserId"].as_str().is_some_and(|bot| {
+                value["atUsers"]
+                    .as_array()
+                    .is_some_and(|users| users.iter().any(|user| user["dingtalkId"] == bot))
+            }),
+        })
+    } else {
+        None
+    };
+    // 群里可能有其他组织的成员，只有本组织成员才有账号。
+    let outsider = in_group && value["senderCorpId"] != value["chatbotCorpId"];
+    Some(Incoming {
+        message_id,
+        group,
+        sender_account: value["senderStaffId"]
+            .as_str()
+            .filter(|account| !outsider && !account.is_empty())
+            .map(str::to_owned),
+        sender_name: value["senderNick"].as_str().unwrap_or_default().to_owned(),
+        items,
+        quote,
+        quoted,
+    })
+}
+
+/// 单聊引用没有本地记录时显示的文字。
+fn quote_text(kind: &str, content: &Value) -> String {
+    match (content["text"].as_str(), kind) {
+        (Some(text), _) => text.to_owned(),
+        (None, "picture") => "[图片]".to_owned(),
+        (None, "file") => "[文件]".to_owned(),
+        _ => String::new(),
+    }
+}
+
+/// 来信与被引用的消息共用；二者只有文字所在的字段不同。内容不完整时返回 `None`。
+fn items(kind: &str, text: &Value, content: &Value) -> Option<Vec<Item>> {
+    Some(match kind {
+        "text" => vec![Item::Text(text.as_str()?.to_owned())],
         "picture" => vec![Item::Image {
             resource: content["downloadCode"].as_str()?.to_owned(),
         }],
@@ -59,15 +103,25 @@ pub(crate) fn parse(data: &str) -> Option<Incoming> {
             )
             .collect(),
         other => vec![Item::Unsupported(other.to_owned())],
-    };
-    Some(Incoming {
-        message_id,
-        single_chat: value["conversationType"].as_str() == Some("1"),
-        sender_account: value["senderStaffId"].as_str().map(str::to_owned),
-        sender_name: value["senderNick"].as_str().unwrap_or_default().to_owned(),
-        items,
-        quote,
     })
+}
+
+/// 去掉群来信中对本机器人的 @。平台已从纯文字中去掉，只留下空格；富文本中仍是单独一项
+/// “@机器人名”。来信不带机器人名，因此只在没有 @ 其他人时去掉，避免误删对别人的 @。
+fn drop_bot_mention(items: &mut Vec<Item>, at_users: &Value) {
+    let only_bot = at_users.as_array().is_some_and(|users| users.len() == 1);
+    let mention = items.iter().position(
+        |item| matches!(item, Item::Text(text) if text.starts_with('@') && !text.trim().contains(char::is_whitespace)),
+    );
+    if let (true, true, Some(index)) = (only_bot, items.len() > 1, mention) {
+        items.remove(index);
+    }
+    for item in items.iter_mut() {
+        if let Item::Text(text) = item {
+            *text = text.trim().to_owned();
+        }
+    }
+    items.retain(|item| !matches!(item, Item::Text(text) if text.is_empty()));
 }
 
 #[cfg(test)]
@@ -101,7 +155,7 @@ mod tests {
             None,
             "quoted text is not a pairing code"
         );
-        assert!(parsed.single_chat);
+        assert_eq!(parsed.group, None);
         assert_eq!(parsed.sender_account.as_deref(), Some("staff-1"));
     }
 
@@ -149,12 +203,80 @@ mod tests {
         );
     }
 
+    fn group(msgtype: &str, body: Value) -> Value {
+        let mut value: Value = serde_json::from_str(&base(msgtype, body)).unwrap();
+        value["conversationType"] = json!("2");
+        value["conversationId"] = json!("cid-1");
+        value["conversationTitle"] = json!("采购群");
+        value["chatbotUserId"] = json!("bot");
+        value["atUsers"] = json!([{"dingtalkId": "bot"}]);
+        value
+    }
+
     #[test]
-    fn group_and_unknown_types_are_recognized() {
-        let mut group: Value = serde_json::from_str(&base("audio", json!({}))).unwrap();
-        group["conversationType"] = json!("2");
-        let parsed = parse(&group.to_string()).unwrap();
-        assert!(!parsed.single_chat);
+    fn group_messages_need_a_mention_from_the_same_organization() {
+        let mut value = group("text", json!({"text": {"content": " 你好"}}));
+        let parsed = parse(&value.to_string()).unwrap();
+        assert_eq!(
+            parsed.group,
+            Some(IncomingGroup {
+                account: "cid-1".into(),
+                name: "采购群".into(),
+                mentioned: true
+            })
+        );
+        assert_eq!(parsed.items, [Item::Text("你好".into())]);
+
+        value["atUsers"] = json!([{"dingtalkId": "someone"}]);
+        assert!(!parse(&value.to_string()).unwrap().group.unwrap().mentioned);
+        value["senderCorpId"] = json!("other-corp");
+        assert_eq!(parse(&value.to_string()).unwrap().sender_account, None);
+    }
+
+    #[test]
+    fn group_rich_text_drops_only_the_bot_mention() {
+        let body = json!({"content": {"richText": [
+            {"text": "@助理"}, {"text": "\n"}, {"type": "picture", "downloadCode": "d1"}]}});
+        let mut value = group("richText", body);
+        let image = Item::Image {
+            resource: "d1".into(),
+        };
+        assert_eq!(parse(&value.to_string()).unwrap().items, [image]);
+        value["atUsers"] = json!([{"dingtalkId": "bot"}, {"dingtalkId": "someone"}]);
+        assert_eq!(parse(&value.to_string()).unwrap().items.len(), 2);
+
+        let empty = group("text", json!({"text": {"content": " "}}));
+        assert_eq!(parse(&empty.to_string()).unwrap().items, []);
+    }
+
+    #[test]
+    fn group_quotes_carry_the_original_content() {
+        let reply = |kind: &str, content: Value| {
+            let value = group(
+                "text",
+                json!({"text": {"content": " 看下", "isReplyMsg": true,
+                    "repliedMsg": {"msgId": "msg-0", "msgType": kind, "content": content}}}),
+            );
+            parse(&value.to_string()).unwrap()
+        };
+        let parsed = reply("picture", json!({"downloadCode": "d1"}));
+        assert_eq!(parsed.quote, Some(("msg-0".into(), String::new())));
+        assert_eq!(
+            parsed.quoted,
+            Some(vec![Item::Image {
+                resource: "d1".into()
+            }])
+        );
+        assert_eq!(
+            reply("text", json!({"text": "原文"})).quoted,
+            Some(vec![Item::Text("原文".into())])
+        );
+        assert_eq!(reply("file", json!({})).quoted, None);
+    }
+
+    #[test]
+    fn unknown_types_are_recognized() {
+        let parsed = parse(&base("audio", json!({}))).unwrap();
         assert_eq!(parsed.items, vec![Item::Unsupported("audio".into())]);
         assert!(parse("{}").is_none());
     }

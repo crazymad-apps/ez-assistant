@@ -107,7 +107,7 @@ impl AssistantRuntime {
             RuntimeError::StorageUnavailable { operation, .. } => Some(
                 match *operation {
                     "archive schedule result" => "保存执行结果失败。请重试归档。",
-                    "commit schedule report" => "主控汇报提交失败。请重试投递。",
+                    "commit schedule report" => "结果汇报失败。请重试投递。",
                     "release scheduled session" => "临时任务资源清理失败。请重试收尾。",
                     _ => "暂时无法读取执行结果的持久状态。",
                 }

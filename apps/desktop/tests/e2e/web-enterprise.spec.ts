@@ -183,7 +183,6 @@ async function login(page: Page, username: string) {
   await page.getByLabel('企业账号', { exact: true }).fill(username);
   await page.getByLabel('账号密码', { exact: true }).fill('fixture-password');
   await page.getByRole('button', { name: '进入项目' }).click();
-  await page.getByRole('button', { name: '进入组织', exact: true }).click();
   await expect(accountName(page, username === 'alice' ? 'Alice' : 'Bob')).toBeVisible();
 }
 async function nativeLogin(username: string): Promise<{ token: string }> {
@@ -284,7 +283,6 @@ test('企业登录、阻塞重试、改密、退出取消与多浏览器隔离',
   await page.getByLabel('企业账号', { exact: true }).fill('alice');
   await page.getByLabel('账号密码', { exact: true }).fill('fixture-password');
   await page.getByRole('button', { name: '进入项目' }).click();
-  await page.getByRole('button', { name: '进入组织', exact: true }).click();
   await expect(page.getByRole('button', { name: '重试初始化' })).toBeVisible();
   expect(readiness).toBe(1);
   await page.getByRole('button', { name: '重试初始化' }).click();
@@ -458,7 +456,7 @@ test('企业工作台按登录用户隔离助理、私聊、头像、文件及�
   };
   const create = async (name: string, with_avatar = false) => {
     await page.getByRole('button', { name: '新建助理', exact: true }).first().click();
-    const dialog = page.getByRole('dialog', { name: '新建助理' });
+    const dialog = page.getByRole('region', { name: '新建助理', exact: true });
     await dialog.getByLabel('名称', { exact: true }).fill(name);
     if (with_avatar) {
       await dialog.locator('input[type=file]').setInputFiles({

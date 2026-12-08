@@ -63,6 +63,44 @@
   color: var(--ez-text-muted);
   padding-inline: 7px;
 }
+.list_heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-inline-end: 4px;
+}
+// 群头像：成员首字拼成 1～4 格，整体与助理头像同尺寸。
+.group_avatar {
+  flex: none;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+  gap: 1px;
+  width: 32px;
+  height: 32px;
+  padding: 2px;
+  border-radius: var(--ez-radius-small);
+  overflow: hidden;
+  background: var(--ez-surface-muted);
+  color: var(--ez-text-secondary);
+  font-size: var(--ez-font-small);
+  font-weight: 600;
+  line-height: 1;
+
+  > span {
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    border-radius: 3px;
+    background: var(--ez-surface);
+    font-size: inherit;
+  }
+  &[data-count='0'] { place-items: center; grid-template-columns: 1fr; grid-template-rows: 1fr; }
+  &[data-count='1'] > span { grid-column: span 2; grid-row: span 2; }
+  &[data-count='2'] > span { grid-row: span 2; }
+  &[data-count='3'] > span:first-child { grid-row: span 2; }
+}
 .row_main {
   display: flex;
   align-items: center;
@@ -348,8 +386,7 @@
 }
 .typing,
 .draft_quote,
-.dialog footer,
-.danger {
+.dialog footer {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -546,21 +583,6 @@
   border-top: 1px solid var(--ez-border);
   padding-top: 12px;
 }
-.editor {
-  --editor-inset: clamp(16px, 3vw, 24px);
-  width: min(560px, 100%);
-  gap: 0;
-  padding: 0;
-  overflow: hidden;
-  container-type: inline-size;
-}
-.editor_title { padding: 20px var(--editor-inset) 16px; }
-.form_scroll {
-  min-height: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
-  padding: 4px var(--editor-inset) 20px;
-}
 .form {
   display: grid;
   min-width: 0;
@@ -579,14 +601,6 @@
   justify-content: space-between;
   gap: 8px;
 }
-.identity {
-  display: grid;
-  grid-template-columns: 64px minmax(0, 1fr) minmax(0, 1fr);
-  align-items: center;
-  gap: 14px;
-}
-.identity_field { display: grid; min-width: 0; gap: 7px; font-weight: 500; }
-.identity_field input { font-weight: 400; }
 .avatar_editor { display: grid; justify-items: center; gap: 4px; min-width: 0; }
 .avatar_picker {
   position: relative;
@@ -635,6 +649,7 @@
   background: var(--ez-surface-subtle);
 }
 .choices { max-height: 156px; overflow: auto; padding: 4px; }
+.choices[data-size='tall'] { max-height: 280px; }
 .choices label {
   display: flex;
   align-items: center;
@@ -676,20 +691,6 @@
 .mcp_options summary small { margin-inline-start: auto; }
 .mcp_options[open] summary { border-bottom: 1px solid var(--ez-border); border-end-start-radius: 0; border-end-end-radius: 0; }
 .mcp_options[open] summary svg { transform: rotate(180deg); }
-.editor footer { flex: none; padding: 12px var(--editor-inset); }
-.footer_hint { flex: 1; }
-.editor > [role='alert'] { margin: 0; padding: 6px var(--editor-inset); }
-.editor [role='alert'] { color: var(--ez-danger); }
-@container (max-width: 450px) {
-  .identity { grid-template-columns: 64px minmax(0, 1fr); }
-  .avatar_editor { grid-row: 1 / span 2; }
-  .identity_field { grid-column: 2; }
-}
-.danger {
-  justify-content: space-between;
-  border-top: 1px solid var(--ez-border);
-  padding-top: 12px;
-}
 .crop {
   position: relative;
   align-self: center;
@@ -830,3 +831,37 @@
 .image_open img { display: block; max-width: min(52cqi, 340px); max-height: 320px; border-radius: 8px; }
 .message_body > .inline_image:not(:first-child),
 .message_body > .bubble:not(:first-child) { margin-block-start: 8px; }
+
+// 群聊：助理发言人名称与 @ 的成员写在气泡上方；输入框上方的 @ 标签可单独取消。
+.message_body > .speaker,
+.message_body > .mention_line {
+  padding: 0 2px 3px;
+}
+.mention_line { color: var(--ez-primary-text); }
+.mention_chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 4px;
+
+  > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px 2px 2px 10px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--ez-primary) 12%, var(--ez-surface));
+    color: var(--ez-primary-text);
+    font-size: var(--ez-font-small);
+  }
+  button {
+    width: var(--ez-control-height-small);
+    height: var(--ez-control-height-small);
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: inherit;
+  }
+}

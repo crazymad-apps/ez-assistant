@@ -7,15 +7,15 @@ use assistant_protocol::{
     ResolveAssistantConfirmationRequest, SecretValue,
 };
 
-type SeenModelRequests = Arc<Mutex<Vec<(Vec<String>, String)>>>;
-type DynamicResponder =
+pub(super) type SeenModelRequests = Arc<Mutex<Vec<(Vec<String>, String)>>>;
+pub(super) type DynamicResponder =
     Arc<dyn Fn(usize, &[String], &str) -> Vec<agent_model::ModelEvent> + Send + Sync + 'static>;
 
 /// 记录每次模型请求的工具列表与最后一条消息，并按回调动态决定响应，便于单测驱动多会话异步链路。
-struct DynamicModel {
-    capabilities: ModelCapabilities,
-    seen: SeenModelRequests,
-    responder: DynamicResponder,
+pub(super) struct DynamicModel {
+    pub(super) capabilities: ModelCapabilities,
+    pub(super) seen: SeenModelRequests,
+    pub(super) responder: DynamicResponder,
 }
 
 impl ModelService for DynamicModel {
@@ -54,7 +54,11 @@ impl ModelService for DynamicModel {
     }
 }
 
-fn tool_call_events(id: &str, name: &str, args: serde_json::Value) -> Vec<agent_model::ModelEvent> {
+pub(super) fn tool_call_events(
+    id: &str,
+    name: &str,
+    args: serde_json::Value,
+) -> Vec<agent_model::ModelEvent> {
     message_events(&AssistantMessage {
         purpose: agent_types::AssistantMessagePurpose::ModelResponse,
         id: MessageId::new(format!("msg-{id}")).expect("msg id"),
@@ -72,11 +76,14 @@ fn tool_call_events(id: &str, name: &str, args: serde_json::Value) -> Vec<agent_
     })
 }
 
-fn no_reply_events(id: &str) -> Vec<agent_model::ModelEvent> {
+pub(super) fn no_reply_events(id: &str) -> Vec<agent_model::ModelEvent> {
     message_events(&assistant_text(&format!("msg-{id}"), "NO_REPLY"))
 }
 
-fn runtime_with_ttl(model: Arc<dyn ModelService>, ttl: Duration) -> Arc<AssistantRuntime> {
+pub(super) fn runtime_with_ttl(
+    model: Arc<dyn ModelService>,
+    ttl: Duration,
+) -> Arc<AssistantRuntime> {
     let mut registry = ToolRegistry::new();
     registry
         .register(ScriptedTool::succeed(
@@ -110,7 +117,7 @@ fn runtime_with_ttl(model: Arc<dyn ModelService>, ttl: Duration) -> Arc<Assistan
     runtime
 }
 
-async fn setup_assistant_and_channel(
+pub(super) async fn setup_assistant_and_channel(
     runtime: &Arc<AssistantRuntime>,
     reception: AssistantChannelReception,
 ) -> (
@@ -120,6 +127,9 @@ async fn setup_assistant_and_channel(
     runtime.start_assistant_chat().await.expect("start chat");
     let created = runtime
         .create_assistant(CreateAssistantRequest {
+            work_model_selection: None,
+            work_instructions: String::new(),
+            digest_interval_minutes: None,
             name: "采购".into(),
             model_selection: None,
             specialist_agents: vec![],
@@ -148,7 +158,7 @@ async fn setup_assistant_and_channel(
     (created.assistant_id, channel.channel_id)
 }
 
-async fn wait_for<F, T>(what: &str, mut probe: F) -> T
+pub(super) async fn wait_for<F, T>(what: &str, mut probe: F) -> T
 where
     F: FnMut() -> Option<T>,
 {
@@ -204,6 +214,7 @@ async fn confirmation_single_take_wrong_action_setting_change_and_deletion_clean
             remote_message_id: "m1".into(),
             sender_account: "staff-zhang".into(),
             sender_name: "张三".into(),
+            group_account: None,
             parts: vec![AssistantChatInputPart::Text {
                 text: "请帮查报价".into(),
             }],
@@ -239,9 +250,17 @@ async fn confirmation_single_take_wrong_action_setting_change_and_deletion_clean
     assert_eq!(
         reception_tools,
         vec![
+            "answer_work_session_question",
+            "archive_work_session",
+            "continue_in_chat",
+            "create_work_session",
             "delegate_to_owner_assistant",
+            "list_matters",
+            "list_work_sessions",
             "publish_message",
-            "read_file"
+            "read_file",
+            "record_matter",
+            "send_to_work_session"
         ]
     );
 
@@ -389,6 +408,7 @@ async fn confirmation_expiry_sends_expired_receipt_and_gates_off_send_directly_w
             remote_message_id: "m-exp".into(),
             sender_account: "staff-zhang".into(),
             sender_name: "张三".into(),
+            group_account: None,
             parts: vec![AssistantChatInputPart::Text {
                 text: "会到期的请求".into(),
             }],
@@ -444,6 +464,7 @@ async fn confirmation_expiry_sends_expired_receipt_and_gates_off_send_directly_w
             remote_message_id: "m-direct".into(),
             sender_account: "staff-zhang".into(),
             sender_name: "张三".into(),
+            group_account: None,
             parts: vec![AssistantChatInputPart::Text {
                 text: "直达请求".into(),
             }],
@@ -481,4 +502,113 @@ async fn confirmation_expiry_sends_expired_receipt_and_gates_off_send_directly_w
             .is_empty()
     );
     let _ = runtime.shutdown(ShutdownRuntimeRequest::default()).await;
+}
+
+/// 同一个人在群里用群的接待设置，私聊用渠道的；两处是同一个联系人，主人在群里发言没有联系人身份。
+#[tokio::test]
+async fn group_uses_its_own_reception_and_shares_contacts_with_private_chat() {
+    let seen: SeenModelRequests = Arc::default();
+    let runtime = runtime_with_ttl(
+        Arc::new(DynamicModel {
+            capabilities: model_capabilities(true),
+            seen: seen.clone(),
+            responder: Arc::new(|idx, _, _| no_reply_events(&format!("done-{idx}"))),
+        }),
+        Duration::from_secs(60),
+    );
+    let (assistant_id, channel_id) = setup_assistant_and_channel(
+        &runtime,
+        AssistantChannelReception {
+            enabled: true,
+            mode: AssistantReceptionMode::ReplyOnly,
+            ..Default::default()
+        },
+    )
+    .await;
+    let send = async |id: &str, account: &str, group: Option<&str>| {
+        runtime
+            .accept_channel_message(crate::ChannelInbound {
+                channel_id: channel_id.clone(),
+                remote_message_id: id.into(),
+                sender_account: account.into(),
+                sender_name: "张三".into(),
+                group_account: group.map(str::to_owned),
+                parts: vec![AssistantChatInputPart::Text {
+                    text: format!("来信 {id}"),
+                }],
+                quote: None,
+            })
+            .await
+            .expect("accept message")
+    };
+    let group = runtime
+        .register_channel_group(&channel_id, "group-1", "采购群")
+        .await
+        .unwrap();
+    assert!(group.enabled, "a new group answers right away");
+    let set_enabled = async |enabled: bool| {
+        runtime
+            .update_group_reception(assistant_protocol::UpdateAssistantGroupReceptionRequest {
+                contact_id: group.contact_id.clone(),
+                reception: AssistantChannelReception {
+                    enabled,
+                    ..Default::default()
+                },
+            })
+            .await
+            .unwrap();
+    };
+    set_enabled(false).await;
+    // 再次登记保留停用状态，没有给出群名时保留已有名称。
+    let again = runtime
+        .register_channel_group(&channel_id, "group-1", "")
+        .await
+        .unwrap();
+    assert!(!again.enabled);
+    assert_eq!(again.display_name, "采购群");
+    assert!(matches!(
+        send("early", "staff-zhang", Some("group-1")).await,
+        crate::ChannelAcceptance::NotOwner
+    ));
+    set_enabled(true).await;
+
+    let crate::ChannelAcceptance::Accepted(in_group) =
+        send("g1", "staff-zhang", Some("group-1")).await
+    else {
+        panic!("group message is accepted");
+    };
+    let crate::ChannelAcceptance::Accepted(owner) = send("g2", "owner-1", Some("group-1")).await
+    else {
+        panic!("owner message is accepted");
+    };
+    let crate::ChannelAcceptance::Accepted(private) = send("p1", "staff-zhang", None).await else {
+        panic!("private message is accepted");
+    };
+    assert_eq!(in_group.contact_id.as_ref(), Some(&group.contact_id));
+    assert_eq!(
+        in_group.speaker.map(|s| s.contact_id),
+        private.contact_id,
+        "the speaker is the private contact"
+    );
+    assert_eq!(owner.contact_id.as_ref(), Some(&group.contact_id));
+    assert!(owner.speaker.is_none() && private.speaker.is_none());
+
+    for (text, can_delegate) in [("来信 g1", true), ("来信 p1", false)] {
+        let tools = wait_for(text, || {
+            let seen = seen.lock().unwrap();
+            let request = seen.iter().find(|(_, last)| last.contains(text))?;
+            Some(request.0.clone())
+        })
+        .await;
+        assert_eq!(
+            tools.iter().any(|t| t == "delegate_to_owner_assistant"),
+            can_delegate,
+            "{text}"
+        );
+    }
+    let prepared = runtime
+        .prepare_delete_assistant(PrepareDeleteAssistantRequest { assistant_id })
+        .await
+        .unwrap();
+    assert_eq!(prepared.impact.contact_count, 1, "groups are not contacts");
 }

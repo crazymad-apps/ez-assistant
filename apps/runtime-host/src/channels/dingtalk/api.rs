@@ -6,12 +6,13 @@
 use std::time::Duration;
 
 use assistant_protocol::SecretValue;
+use assistant_runtime::ChannelRecipient;
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::channels::platform::{ApiError, DOWNLOAD_TIMEOUT, SendFailure};
 
-/// 机器人单聊消息的 Stream 订阅主题。
+/// 机器人消息的 Stream 订阅主题。
 pub(super) const BOT_TOPIC: &str = "/v1.0/im/bot/messages/get";
 
 /// 测试把两个平台域名指向本地假服务；生产使用钉钉正式域名。
@@ -232,32 +233,39 @@ impl TokenCache {
         }
     }
 
-    /// 发送一条单聊消息并按可安全重试与否归类失败。
+    /// 向个人或群发送一条消息，并按可安全重试与否归类失败。
     ///
     /// 连接未建立（请求未发出）、5xx、限流为可重试；4xx 为明确拒绝；请求已发出但没有拿到
     /// 响应为结果未知，调用方不得重发。
     pub(crate) async fn send_message(
         &mut self,
-        user_id: &str,
+        recipient: &ChannelRecipient,
         msg_key: &str,
         msg_param: serde_json::Value,
     ) -> Result<Option<String>, SendFailure> {
+        let mut body = json!({
+            "robotCode": self.client_id,
+            "msgKey": msg_key,
+            "msgParam": msg_param.to_string(),
+        });
+        let path = match recipient {
+            ChannelRecipient::User(account) => {
+                body["userIds"] = json!([account]);
+                "oToMessages/batchSend"
+            }
+            ChannelRecipient::Group(account) => {
+                body["openConversationId"] = json!(account);
+                "groupMessages/send"
+            }
+        };
         let mut refresh = false;
         loop {
             let token = self.token(refresh).await.map_err(SendFailure::from_api)?;
             let response = self
                 .http
-                .post(format!(
-                    "{}/v1.0/robot/oToMessages/batchSend",
-                    self.endpoints.api
-                ))
+                .post(format!("{}/v1.0/robot/{path}", self.endpoints.api))
                 .header("x-acs-dingtalk-access-token", token.expose())
-                .json(&json!({
-                    "robotCode": self.client_id,
-                    "userIds": [user_id],
-                    "msgKey": msg_key,
-                    "msgParam": msg_param.to_string(),
-                }))
+                .json(&body)
                 .send()
                 .await;
             let response = match response {

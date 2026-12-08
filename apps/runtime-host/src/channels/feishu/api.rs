@@ -5,6 +5,7 @@
 use std::time::{Duration, Instant};
 
 use assistant_protocol::SecretValue;
+use assistant_runtime::ChannelRecipient;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -20,6 +21,8 @@ const CREDENTIAL_ERRORS: [i64; 3] = [403, 514, 1_000_040_345];
 const RATE_LIMITED: [i64; 2] = [99_991_400, 230_020];
 /// 发送没有响应时，以同一幂等标识尝试的总次数。
 const SEND_ATTEMPTS: u32 = 3;
+/// 查询机器人标识的总次数；查不到时只能忽略那条群来信。
+const BOT_ID_ATTEMPTS: u32 = 3;
 /// 单次发送等待响应的上限；超时后可凭幂等标识安全重试。
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -127,6 +130,8 @@ pub(in crate::channels) struct Client {
     app_secret: SecretValue,
     /// 令牌与应当刷新的时间。
     token: Option<(SecretValue, Instant)>,
+    /// 机器人在本应用内的标识，用于识别群里的 @。
+    bot_id: Option<String>,
 }
 
 impl Client {
@@ -142,6 +147,7 @@ impl Client {
             app_id,
             app_secret,
             token: None,
+            bot_id: None,
         }
     }
 
@@ -194,7 +200,7 @@ impl Client {
     /// 平台保证同一 `uuid` 在 1 小时内至多成功一次，因此没有拿到响应时可以重试；仍无响应才视为未知。
     pub(super) async fn send_message(
         &mut self,
-        recipient: &str,
+        recipient: &ChannelRecipient,
         reply_to: Option<&str>,
         msg_type: &str,
         content: &Value,
@@ -204,8 +210,12 @@ impl Client {
         let url = match reply_to {
             Some(id) => self.url(&format!("/im/v1/messages/{id}/reply")),
             None => {
-                body["receive_id"] = json!(recipient);
-                self.url("/im/v1/messages?receive_id_type=union_id")
+                let (id_type, id) = match recipient {
+                    ChannelRecipient::User(id) => ("union_id", id),
+                    ChannelRecipient::Group(id) => ("chat_id", id),
+                };
+                body["receive_id"] = json!(id);
+                self.url(&format!("/im/v1/messages?receive_id_type={id_type}"))
             }
         };
         let mut refreshed = false;
@@ -353,10 +363,42 @@ impl Client {
     }
 
     async fn user(&mut self, id: &str, id_type: &str) -> Option<Value> {
+        let mut body = self
+            .get(&format!("/contact/v3/users/{id}?user_id_type={id_type}"))
+            .await?;
+        Some(body["data"]["user"].take())
+    }
+
+    pub(in crate::channels) async fn bot_id(&mut self) -> Option<String> {
+        for _ in 0..BOT_ID_ATTEMPTS {
+            if self.bot_id.is_some() {
+                break;
+            }
+            self.bot_id = self
+                .get("/bot/v3/info")
+                .await
+                .and_then(|body| body["bot"]["open_id"].as_str().map(str::to_owned));
+        }
+        self.bot_id.clone()
+    }
+
+    pub(in crate::channels) async fn group_name(&mut self, chat_id: &str) -> Option<String> {
+        let body = self.get(&format!("/im/v1/chats/{chat_id}")).await?;
+        body["data"]["name"].as_str().map(str::to_owned)
+    }
+
+    /// 读取一条消息；机器人所在群的单条消息不需要读取群历史的权限。
+    pub(in crate::channels) async fn message(&mut self, message_id: &str) -> Option<Value> {
+        let mut body = self.get(&format!("/im/v1/messages/{message_id}")).await?;
+        Some(body["data"]["items"][0].take())
+    }
+
+    /// 查询接口的完整响应；失败只记录错误码。
+    async fn get(&mut self, path: &str) -> Option<Value> {
         let token = self.token().await.ok()?;
-        let mut body: Envelope = self
+        let body: Value = self
             .http
-            .get(self.url(&format!("/contact/v3/users/{id}?user_id_type={id_type}")))
+            .get(self.url(path))
             .bearer_auth(token.expose())
             .send()
             .await
@@ -364,11 +406,14 @@ impl Client {
             .json()
             .await
             .ok()?;
-        if body.code != 0 {
-            eprintln!("event=feishu_user_unavailable code={}", body.code);
+        if body["code"] != 0 {
+            eprintln!("event=feishu_read_failed code={}", body["code"]);
+            if body["code"] == INVALID_TOKEN {
+                self.token = None;
+            }
             return None;
         }
-        Some(body.data["user"].take())
+        Some(body)
     }
 }
 

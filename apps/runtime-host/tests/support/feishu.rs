@@ -69,6 +69,8 @@ struct FakeState {
     app_id: String,
     secret: String,
     names: HashMap<String, String>,
+    /// 可以按标识读取的群消息。
+    messages: HashMap<String, Value>,
     connections: Vec<mpsc::UnboundedSender<Option<Frame>>>,
     acks: usize,
     pings: usize,
@@ -117,7 +119,10 @@ impl FakeFeishu {
                 post(token),
             )
             .route("/open-apis/im/v1/messages", post(create))
+            .route("/open-apis/im/v1/messages/{id}", get(message))
             .route("/open-apis/im/v1/messages/{id}/reply", post(reply))
+            .route("/open-apis/im/v1/chats/{id}", get(chat))
+            .route("/open-apis/bot/v3/info", get(bot))
             .route(
                 "/open-apis/im/v1/messages/{id}/resources/{key}",
                 get(resource),
@@ -211,6 +216,14 @@ impl FakeFeishu {
         self.wait("event acknowledgement", |s| s.acks >= expected);
     }
 
+    /// 登记一条没有推送给机器人、但可以按标识读取的群消息。
+    pub fn register_message(&self, id: &str, kind: &str, content: Value) {
+        self.lock().messages.insert(
+            id.to_owned(),
+            json!({"message_id": id, "msg_type": kind, "body": {"content": content.to_string()}}),
+        );
+    }
+
     pub fn register_resource(&self, key: &str, bytes: &[u8]) {
         self.lock().resources.insert(key.to_owned(), bytes.to_vec());
     }
@@ -290,6 +303,38 @@ pub fn message_event(sender: &str, message_id: &str, kind: &str, content: Value)
                 "message_type": kind, "content": content.to_string()},
         },
     })
+}
+
+pub const GROUP: &str = "oc_group";
+const BOT: &str = "ou_bot";
+
+/// 一条 @ 了机器人的群文字消息；`text` 中用 `@_user_1` 表示机器人。
+pub fn group_event(sender: &str, message_id: &str, text: &str) -> Value {
+    let mut event = message_event(sender, message_id, "text", json!({"text": text}));
+    event["event"]["message"]["chat_type"] = json!("group");
+    event["event"]["message"]["chat_id"] = json!(GROUP);
+    event["event"]["message"]["mentions"] = json!([
+        {"key": "@_user_1", "id": {"open_id": BOT}, "mentioned_type": "bot", "name": "采购助理"}]);
+    event
+}
+
+async fn bot(headers: HeaderMap) -> Response {
+    if !authorized(&headers) {
+        return failure(99_991_663);
+    }
+    Json(json!({"code": 0, "bot": {"open_id": BOT}})).into_response()
+}
+
+async fn chat(Path(id): Path<String>) -> Response {
+    assert_eq!(id, GROUP);
+    Json(json!({"code": 0, "data": {"name": "采购群"}})).into_response()
+}
+
+async fn message(State(shared): State<Shared>, Path(id): Path<String>) -> Response {
+    match shared.lock().unwrap().messages.get(&id) {
+        Some(message) => Json(json!({"code": 0, "data": {"items": [message]}})).into_response(),
+        None => failure(230_002),
+    }
 }
 
 fn failure(code: i64) -> Response {
@@ -387,7 +432,9 @@ async fn create(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
-    assert_eq!(query["receive_id_type"], "union_id");
+    let is_group = body["receive_id"].as_str().unwrap().starts_with("oc_");
+    let expected = if is_group { "chat_id" } else { "union_id" };
+    assert_eq!(query["receive_id_type"], expected);
     record(shared, headers, None, body).await
 }
 

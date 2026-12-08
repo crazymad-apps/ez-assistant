@@ -9,13 +9,14 @@ use agent_memory::{
     MemoryPropertyValue, PinnedMemoryDraft, PinnedMemoryEntry, PinnedMemoryFuture, PinnedMemoryId,
     PinnedMemoryLimits, PinnedMemoryPatch, PinnedMemoryStore, PinnedMemoryStoreError,
 };
-use assistant_protocol::SessionId;
+use assistant_protocol::{AssistantId, SessionId};
 use tokio_util::sync::CancellationToken;
 
 use crate::{RuntimeStore, StoreError, StoreErrorKind};
 
 pub const MAX_PERSONA_BYTES: usize = 32 * 1024;
-pub const MAX_CONTROLLER_PROMPT_BYTES: usize = MAX_PERSONA_BYTES;
+/// 协作模式没有自定义全局身份时使用。
+pub(crate) const DEFAULT_IDENTITY: &str = "You are EZ Assistant.";
 
 pub fn pinned_memory_limits() -> PinnedMemoryLimits {
     PinnedMemoryLimits {
@@ -61,35 +62,36 @@ pub struct PersonaSnapshot {
     pub updated_at_ms: i64,
 }
 
+/// 一条 Pinned Memory 所属的范围。
+///
+/// 全局记忆由协作模式写入、所有助理只读；助理私有记忆只在该助理与主人的聊天中可见、可写。
+/// 两者各自维护集合修订号与容量，互不影响。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PinnedMemoryScope {
+    Global,
+    Assistant(AssistantId),
+}
+
+/// 某个范围内记忆的当前权威快照。
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct PinnedMemoryCollection {
+    pub revision: u64,
+    pub memories: Vec<StoredPinnedMemory>,
+}
+
 /// Session 创建一次性读取的 Persona 与 Pinned 一致快照。
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct MemoryContextSnapshot {
     pub persona: PersonaSnapshot,
     pub pinned_collection_revision: u64,
     pub pinned_memories: Vec<StoredPinnedMemory>,
+    /// 助理私有记忆；只在助理与主人的聊天中由 Runtime 额外读取，其他会话为空。
+    pub assistant_memories: Vec<StoredPinnedMemory>,
 }
 
 /// 使用期望修订号替换单例 Persona。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PersonaMutation {
-    pub expected_revision: u64,
-    pub enabled: bool,
-    pub content: String,
-    pub updated_at_ms: i64,
-}
-
-/// 单例助理会话（Controller）系统提示词投影。
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct ControllerPromptSnapshot {
-    pub enabled: bool,
-    pub content: String,
-    pub revision: u64,
-    pub updated_at_ms: i64,
-}
-
-/// 使用期望修订号替换单例助理会话（Controller）系统提示词。
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ControllerPromptMutation {
     pub expected_revision: u64,
     pub enabled: bool,
     pub content: String,
@@ -125,27 +127,34 @@ pub struct PinnedMemoryMutationResult {
     pub collection_revision: u64,
 }
 
-/// 绑定调用方 Session 的 Pinned Memory 工具 Store。
+/// 绑定调用方 Session 与一个记忆范围的 Pinned Memory 工具 Store。
 ///
-/// 工具只能看见领域条目；来源、时间、revision 与 CAS 仍由 Runtime 统一管理。
+/// 工具只能看见并修改该范围内的领域条目：助理聊天绑定私有记忆，全局记忆只经系统提示词
+/// 只读可见；来源、时间、revision 与 CAS 仍由 Runtime 统一管理。
 pub struct RuntimePinnedMemoryStore {
     store: Arc<dyn RuntimeStore>,
     session_id: SessionId,
+    scope: PinnedMemoryScope,
     limits: PinnedMemoryLimits,
 }
 
 impl RuntimePinnedMemoryStore {
-    pub(crate) fn new(store: Arc<dyn RuntimeStore>, session_id: SessionId) -> Self {
+    pub(crate) fn new(
+        store: Arc<dyn RuntimeStore>,
+        session_id: SessionId,
+        scope: PinnedMemoryScope,
+    ) -> Self {
         Self {
             store,
             session_id,
+            scope,
             limits: pinned_memory_limits(),
         }
     }
 
-    async fn context(&self) -> Result<MemoryContextSnapshot, PinnedMemoryStoreError> {
+    async fn collection(&self) -> Result<PinnedMemoryCollection, PinnedMemoryStoreError> {
         self.store
-            .load_memory_context()
+            .load_pinned_collection(self.scope.clone())
             .await
             .map_err(map_store_error)
     }
@@ -159,9 +168,9 @@ impl PinnedMemoryStore for RuntimePinnedMemoryStore {
         Box::pin(async move {
             ensure_not_cancelled(&cancellation)?;
             Ok(self
-                .context()
+                .collection()
                 .await?
-                .pinned_memories
+                .memories
                 .into_iter()
                 .map(|stored| stored.entry)
                 .collect())
@@ -176,8 +185,8 @@ impl PinnedMemoryStore for RuntimePinnedMemoryStore {
         Box::pin(async move {
             ensure_not_cancelled(&cancellation)?;
             draft.validate(&self.limits).map_err(validation_error)?;
-            let context = self.context().await?;
-            if context.pinned_memories.len() >= self.limits.max_entries.get() {
+            let collection = self.collection().await?;
+            if collection.memories.len() >= self.limits.max_entries.get() {
                 return Err(PinnedMemoryStoreError::CapacityExceeded {
                     message: "entry limit reached".to_owned(),
                 });
@@ -190,14 +199,17 @@ impl PinnedMemoryStore for RuntimePinnedMemoryStore {
             };
             let result = self
                 .store
-                .mutate_pinned_memory(PinnedMemoryMutation::Create {
-                    entry: entry.clone(),
-                    created_by: PinnedMemoryCreatedBy::AgentTool {
-                        session_id: self.session_id.clone(),
+                .mutate_pinned_memory(
+                    self.scope.clone(),
+                    PinnedMemoryMutation::Create {
+                        entry: entry.clone(),
+                        created_by: PinnedMemoryCreatedBy::AgentTool {
+                            session_id: self.session_id.clone(),
+                        },
+                        expected_collection_revision: collection.revision,
+                        changed_at_ms: crate::runtime::now_ms().map_err(runtime_error)?,
                     },
-                    expected_collection_revision: context.pinned_collection_revision,
-                    changed_at_ms: crate::runtime::now_ms().map_err(runtime_error)?,
-                })
+                )
                 .await
                 .map_err(map_store_error)?;
             Ok(result.memory.map_or(entry, |memory| memory.entry))
@@ -213,9 +225,10 @@ impl PinnedMemoryStore for RuntimePinnedMemoryStore {
         Box::pin(async move {
             ensure_not_cancelled(&cancellation)?;
             patch.validate(&self.limits).map_err(validation_error)?;
-            let context = self.context().await?;
-            let stored = context
-                .pinned_memories
+            let stored = self
+                .collection()
+                .await?
+                .memories
                 .into_iter()
                 .find(|memory| memory.entry.id == id)
                 .ok_or_else(|| PinnedMemoryStoreError::NotFound { id: id.clone() })?;
@@ -223,11 +236,14 @@ impl PinnedMemoryStore for RuntimePinnedMemoryStore {
             entry.validate(&self.limits).map_err(validation_error)?;
             let result = self
                 .store
-                .mutate_pinned_memory(PinnedMemoryMutation::Replace {
-                    entry: entry.clone(),
-                    expected_revision: stored.revision,
-                    changed_at_ms: crate::runtime::now_ms().map_err(runtime_error)?,
-                })
+                .mutate_pinned_memory(
+                    self.scope.clone(),
+                    PinnedMemoryMutation::Replace {
+                        entry: entry.clone(),
+                        expected_revision: stored.revision,
+                        changed_at_ms: crate::runtime::now_ms().map_err(runtime_error)?,
+                    },
+                )
                 .await
                 .map_err(map_store_error)?;
             Ok(result.memory.map_or(entry, |memory| memory.entry))
@@ -241,18 +257,22 @@ impl PinnedMemoryStore for RuntimePinnedMemoryStore {
     ) -> PinnedMemoryFuture<'_, PinnedMemoryEntry> {
         Box::pin(async move {
             ensure_not_cancelled(&cancellation)?;
-            let context = self.context().await?;
-            let stored = context
-                .pinned_memories
+            let stored = self
+                .collection()
+                .await?
+                .memories
                 .into_iter()
                 .find(|memory| memory.entry.id == id)
                 .ok_or_else(|| PinnedMemoryStoreError::NotFound { id: id.clone() })?;
             self.store
-                .mutate_pinned_memory(PinnedMemoryMutation::Delete {
-                    id,
-                    expected_revision: stored.revision,
-                    changed_at_ms: crate::runtime::now_ms().map_err(runtime_error)?,
-                })
+                .mutate_pinned_memory(
+                    self.scope.clone(),
+                    PinnedMemoryMutation::Delete {
+                        id,
+                        expected_revision: stored.revision,
+                        changed_at_ms: crate::runtime::now_ms().map_err(runtime_error)?,
+                    },
+                )
                 .await
                 .map_err(map_store_error)?;
             Ok(stored.entry)

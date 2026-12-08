@@ -142,8 +142,8 @@ impl StorageEngine {
             .execute(
                 "INSERT INTO assistant_chat_messages(message_id,assistant_id,sender,body_text,parts_json,
                     reply_to_message_id,client_idempotency_key,source_tool_call_id,created_at_ms,
-                    channel_platform,channel_message_id,contact_id)
-             SELECT ?1,assistant_id,?3,'',?4,?5,?6,?7,?8,?9,?10,?11 FROM assistants
+                    channel_platform,channel_message_id,contact_id,speaker_contact_id)
+             SELECT ?1,assistant_id,?3,'',?4,?5,?6,?7,?8,?9,?10,?11,?12 FROM assistants
              WHERE assistant_id=?2 AND deleting_at_ms IS NULL",
                 params![
                     new.message_id.as_str(),
@@ -157,6 +157,7 @@ impl StorageEngine {
                     new.channel.as_ref().map(|c| c.platform.as_str()),
                     new.channel.as_ref().and_then(|c| c.remote_message_id.as_deref()),
                     new.contact_id.as_ref().map(|id| id.as_str()),
+                    new.speaker_id.as_ref().map(|id| id.as_str()),
                 ],
             )
             .map_err(sql_error)?;
@@ -355,7 +356,14 @@ impl StorageEngine {
                 "DELETE FROM assistant_chat_files WHERE message_id IS NULL AND created_at_ms<=?1",
                 [cutoff],
             )
-            .map_err(sql_error)?;
+            .map_err(sql_error)?
+            + self
+                .connection
+                .execute(
+                    "DELETE FROM assistant_group_files WHERE message_id IS NULL AND created_at_ms<=?1",
+                    [cutoff],
+                )
+                .map_err(sql_error)?;
         if expired > 0 {
             self.collect_released_blobs();
         }
@@ -421,9 +429,19 @@ fn read_messages(
                 1,
             )
         }
+        ChatRead::Spoken { group, speaker } => {
+            contact = Some(group.as_str().to_owned());
+            (
+                "contact_id IS ?4 AND speaker_contact_id=?2",
+                "DESC",
+                speaker.as_str().to_owned().into(),
+                1,
+            )
+        }
     };
     let mut statement = db.prepare(&format!(
-            "SELECT message_id,sequence,sender,body_text,reply_to_message_id,created_at_ms,owner_failed,client_idempotency_key,parts_json,channel_platform,contact_id
+            "SELECT message_id,sequence,sender,body_text,reply_to_message_id,created_at_ms,owner_failed,client_idempotency_key,parts_json,channel_platform,contact_id,
+            speaker_contact_id,(SELECT c.display_name FROM assistant_contacts c WHERE c.contact_id=speaker_contact_id)
         FROM assistant_chat_messages WHERE assistant_id=?1 AND {predicate}
         AND (?4 IS NULL OR ?4 IS NOT NULL) AND (?5 IS NULL OR ?5 IS NOT NULL)
         AND EXISTS(SELECT 1 FROM assistants WHERE assistant_id=?1 AND deleting_at_ms IS NULL) ORDER BY sequence {order} LIMIT ?3")).map_err(sql_error)?;
@@ -523,6 +541,17 @@ fn read_messages(
                 layout
             }
         };
+        let speaker = row
+            .get::<_, Option<String>>(11)
+            .map_err(sql_error)?
+            .map(|id| {
+                Ok::<_, StoreError>(assistant_protocol::AssistantChatSpeaker {
+                    contact_id: assistant_protocol::AssistantContactId::new(id)
+                        .map_err(|_| invalid_data("invalid chat speaker"))?,
+                    display_name: row.get(12).map_err(sql_error)?,
+                })
+            })
+            .transpose()?;
         result.push(AssistantChatMessage {
             message_id,
             client_idempotency_key,
@@ -534,6 +563,7 @@ fn read_messages(
                 .map(assistant_protocol::AssistantContactId::new)
                 .transpose()
                 .map_err(|_| invalid_data("invalid chat contact"))?,
+            speaker,
             parts: ChatPartLayout::with_files(layout, files)?,
             reply_to_message_id: row
                 .get::<_, Option<String>>(4)
@@ -557,7 +587,7 @@ fn read_messages(
     Ok(result)
 }
 
-fn file_meta(row: &rusqlite::Row<'_>) -> StorageResult<AssistantChatFile> {
+pub(in crate::storage) fn file_meta(row: &rusqlite::Row<'_>) -> StorageResult<AssistantChatFile> {
     Ok(AssistantChatFile {
         file_id: AssistantFileId::new(row.get::<_, String>(0).map_err(sql_error)?)
             .map_err(|_| invalid_data("invalid chat file identity"))?,

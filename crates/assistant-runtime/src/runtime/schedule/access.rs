@@ -106,7 +106,7 @@ impl AssistantRuntime {
                 // 助理名下的会话在领取输入前按助理的模型对齐，计划另指定的模型不会生效。
                 if model_selection.is_some() {
                     return Err(RuntimeError::InvalidRequest {
-                        reason: "助理的计划使用助理当前的模型，不能另行指定",
+                        reason: "助理的计划使用助理的工作模型，不能另行指定",
                     });
                 }
                 if custom_agent
