@@ -431,6 +431,10 @@ impl VolatileRuntimeStore {
             created_at_ms: new.created_at_ms,
             owner_status: owner.then_some(AssistantOwnerStatus::Delivered),
             channel: new.channel.as_ref().map(|channel| channel.platform),
+            channel_device_id: new
+                .channel
+                .as_ref()
+                .and_then(|channel| channel.device_id.clone()),
             delivery: None,
         };
         for (index, fragment) in new.deliveries.iter().enumerate() {

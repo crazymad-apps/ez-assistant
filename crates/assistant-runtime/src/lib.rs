@@ -87,8 +87,9 @@ pub use conversation_recall::HmacRecallReferenceCodec;
 pub use custom_agent::{CenterCustomAgentDirectory, CustomAgentDirectorySource};
 pub use delegation::DELEGATE_TASK_TOOL_NAME;
 pub use device::{
-    DeviceLifecycle, DeviceNameChange, DevicePublicKey, DeviceRevocation, DeviceRevocationResult,
-    NewPairedDevice, PairedDevice, PcOutputHosting, PcOutputHostingChange,
+    DeviceAssignment, DeviceInbound, DeviceLifecycle, DeviceNameChange, DevicePublicKey,
+    DeviceRevocation, DeviceRevocationResult, NewPairedDevice, PairedDevice, PcOutputHosting,
+    PcOutputHostingChange,
 };
 pub use environment::{
     ForkSessionEnvironmentFactoryRequest, PreparedSessionEnvironment, SessionEnvironmentFactory,

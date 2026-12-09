@@ -1,7 +1,11 @@
 import type { AssistantChannelPlatform, AssistantChannelSnapshot, AssistantChannelStatus } from '@ez-assistant/protocol';
 
-/** 平台展示名；新增平台时在此补充。 */
-export const platformName: Record<AssistantChannelPlatform, string> = { dingtalk: '钉钉', feishu: '飞书' };
+/** 平台展示名；新增平台时在此补充。`device` 只出现在消息标注中，不能连接。 */
+export const platformName: Record<AssistantChannelPlatform, string> = { dingtalk: '钉钉', feishu: '飞书', device: '语音终端' };
+
+/** 可以用应用凭据连接的平台。 */
+export type ConnectablePlatform = Exclude<AssistantChannelPlatform, 'device'>;
+export const connectablePlatforms: ConnectablePlatform[] = ['dingtalk', 'feishu'];
 
 export type ChannelTone = 'success' | 'active' | 'danger' | 'muted';
 
@@ -15,7 +19,7 @@ export const channelStatus: Record<AssistantChannelStatus, { label: string; tone
 
 /** 手动连接所需的后台入口与操作说明。 */
 export const platformSetup: Record<
-  AssistantChannelPlatform,
+  ConnectablePlatform,
   { console_url: string; guide: string; id_label: string; secret_label: string }
 > = {
   dingtalk: {

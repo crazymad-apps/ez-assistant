@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { observer } from 'mobx-react-lite';
-import type { AssistantChannelPlatform, AssistantChannelSnapshot, AssistantListItem } from '@ez-assistant/protocol';
+import type { AssistantChannelSnapshot, AssistantListItem } from '@ez-assistant/protocol';
 import { Button } from '../../../../components/Button';
 import { ContextMenu, type ContextMenuLocation } from '../../../../components/ContextMenu';
 import { Dialog } from '../../../../components/Dialog';
@@ -10,19 +10,21 @@ import { useRootStore } from '../../../../stores/RootStoreContext';
 import { failureMessage } from '../../AssistantStore';
 import dialogStyles from '../../assistant.module.scss';
 import panelStyles from '../index.module.scss';
+import { AddTerminalDialog } from '../AddTerminalDialog';
 import { ConnectChannelDialog } from '../ConnectChannelDialog';
 import { GroupPermissionDialog } from '../GroupPermissionDialog';
 import { PairingDialog } from '../PairingDialog';
 import { ReceptionDialog, receptionModes } from '../ReceptionDialog';
 import { ScanFeishuDialog } from '../ScanFeishuDialog';
-import { channelStatus, connectionHistory, platformName } from './display';
+import { type ConnectablePlatform, channelStatus, connectablePlatforms, connectionHistory, platformName } from './display';
+import { DefaultChannelRow } from './DefaultChannelRow';
+import { TerminalRows } from './TerminalRows';
 import styles from './index.module.scss';
 
 type Confirmation = { kind: 'disconnect' | 'clear_owner'; channel: AssistantChannelSnapshot };
-type Connecting = { platform: AssistantChannelPlatform; current_client_id?: string; scan?: boolean };
+type Connecting = { platform: ConnectablePlatform; current_client_id?: string; scan?: boolean };
 type PairingView = { channel_id: string; code: string; expires_at_ms: number; previous_bound_at: number | null };
 
-const platforms = Object.keys(platformName) as AssistantChannelPlatform[];
 
 const confirmation = {
   disconnect: {
@@ -38,11 +40,12 @@ const confirmation = {
 } as const;
 
 /**
- * 助理的外部渠道：连接、查看状态、配对或解除主人、断开机器人。
+ * 助理的外部渠道：连接、查看状态、配对或解除主人、断开机器人；以及归属这个助理的语音终端。
  * 连接列表是 Host 投影，不在前端保存副本；收到 `assistant_channels_changed` 或操作完成后重读。
+ * 终端来自 Host 设备快照中归属本助理的已配对终端。
  */
 export const ChannelsSection = observer(function ChannelsSection({ item }: { item: AssistantListItem }) {
-  const { assistants: store } = useRootStore();
+  const { assistants: store, device_gateway: gateway } = useRootStore();
   const client = store.client;
   const id = item.assistant_id;
   const revision = store.channel_revisions[id] ?? 0;
@@ -55,6 +58,7 @@ export const ChannelsSection = observer(function ChannelsSection({ item }: { ite
   const [reception, setReception] = useState<AssistantChannelSnapshot | null>(null);
   const [menu, setMenu] = useState<{ channel: AssistantChannelSnapshot; location: ContextMenuLocation } | null>(null);
   const [group_guide, setGroupGuide] = useState(false);
+  const [adding_terminal, setAddingTerminal] = useState(false);
   const [busy, setBusy] = useState(false);
   const [action_error, setActionError] = useState('');
   const request = useRef(0);
@@ -74,6 +78,12 @@ export const ChannelsSection = observer(function ChannelsSection({ item }: { ite
   useEffect(() => {
     void load();
   }, [load, revision]);
+  useEffect(() => {
+    if (!gateway.snapshot) void gateway.load(true);
+  }, [gateway]);
+  const terminals = (gateway.snapshot?.devices ?? []).filter(
+    (device) => device.lifecycle === 'paired' && device.assistant_id === id,
+  );
   const pairing_channel = channels.find((channel) => channel.channel_id === pairing?.channel_id);
   // 配对成功以 Host 快照中主人绑定时间变化为准；弹窗只在看到新绑定后关闭。
   const bound_at = pairing_channel?.owner?.bound_at_ms ?? null;
@@ -146,7 +156,9 @@ export const ChannelsSection = observer(function ChannelsSection({ item }: { ite
   } else if (loading) {
     body = <div className={panelStyles.skeleton} role="status" aria-label="正在读取外部渠道" />;
   } else if (!channels.length) {
-    body = <p className={panelStyles.muted}>连接钉钉或飞书机器人后，可以在那里和助理私聊。</p>;
+    body = terminals.length ? null : (
+      <p className={panelStyles.muted}>连接钉钉、飞书机器人或添加语音终端后，可以在那里和助理私聊。</p>
+    );
   } else {
     // 每个渠道一行：名称与状态、主人与应用标识、断开记录；操作收进更多菜单，便于以后并列多个平台。
     body = (
@@ -203,29 +215,35 @@ export const ChannelsSection = observer(function ChannelsSection({ item }: { ite
     );
   }
   const unconnected =
-    loading || error ? [] : platforms.filter((platform) => !channels.some((channel) => channel.platform === platform));
+    loading || error ? [] : connectablePlatforms.filter((platform) => !channels.some((channel) => channel.platform === platform));
   return (
     <section className={panelStyles.section} aria-label="外部渠道">
       <header className={panelStyles.section_header}>
         <h3>外部渠道</h3>
-        {unconnected.length > 0 && (
-          <span className={styles.connect}>
-            {unconnected.map((platform) => (
-              <button
-                key={platform}
-                type="button"
-                className={panelStyles.link}
-                disabled={!client}
-                onClick={() => setConnecting({ platform, scan: platform === 'feishu' })}
-              >
-                <Icon name="plus" size={12} />
-                {'连接' + platformName[platform]}
-              </button>
-            ))}
-          </span>
-        )}
+        <span className={styles.connect}>
+          {unconnected.map((platform) => (
+            <button
+              key={platform}
+              type="button"
+              className={panelStyles.link}
+              disabled={!client}
+              onClick={() => setConnecting({ platform, scan: platform === 'feishu' })}
+            >
+              <Icon name="plus" size={12} />
+              {'连接' + platformName[platform]}
+            </button>
+          ))}
+          <button type="button" className={panelStyles.link} disabled={!client} onClick={() => setAddingTerminal(true)}>
+            <Icon name="plus" size={12} />
+            添加终端
+          </button>
+        </span>
       </header>
       {body}
+      {terminals.length > 0 && <TerminalRows terminals={terminals} />}
+      {!loading && !error && (channels.length > 0 || terminals.length > 0 || item.default_channel?.kind !== 'builtin') && (
+        <DefaultChannelRow item={item} channels={channels} terminals={terminals} />
+      )}
       {action_error && (
         <p role="alert" className={panelStyles.error}>
           {action_error}
@@ -244,7 +262,7 @@ export const ChannelsSection = observer(function ChannelsSection({ item }: { ite
                   {
                     label: '更新凭据',
                     disabled: !client,
-                    on_select: () => setConnecting({ platform: menu.channel.platform, current_client_id: menu.channel.client_id }),
+                    on_select: () => setConnecting({ platform: menu.channel.platform as ConnectablePlatform, current_client_id: menu.channel.client_id }),
                   },
                 ]
               : [
@@ -295,6 +313,7 @@ export const ChannelsSection = observer(function ChannelsSection({ item }: { ite
         />
       )}
       {group_guide && <GroupPermissionDialog on_close={() => setGroupGuide(false)} />}
+      {adding_terminal && <AddTerminalDialog assistant_id={id} on_close={() => setAddingTerminal(false)} />}
       {connecting?.scan && (
         <ScanFeishuDialog
           assistant_id={id}

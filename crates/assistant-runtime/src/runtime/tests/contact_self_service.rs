@@ -456,6 +456,7 @@ async fn reception_modes_enforce_tool_whitelists_intersection_and_mcp_management
             }),
             clear_avatar: false,
             notifications_muted: None,
+            default_channel: None,
         })
         .await
         .expect("tighten assistant");
@@ -799,6 +800,7 @@ async fn volatile_store_isolates_contact_work_sessions_and_enforces_independent_
                     work_model_selection: None,
                     work_instructions: String::new(),
                     digest_interval_minutes: 60,
+                    default_channel: Default::default(),
                     assistant_id: assistant_id.clone(),
                     name: "测试".into(),
                     avatar_hash: None,

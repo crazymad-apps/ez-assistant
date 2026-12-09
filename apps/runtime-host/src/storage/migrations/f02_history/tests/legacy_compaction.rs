@@ -47,7 +47,7 @@ fn compacted_fixture() -> (tempfile::TempDir, Vec<ConversationMessage>) {
 fn full_upgrade_preserves_compacted_run_and_input_identity() {
     let (home, messages) = compacted_fixture();
     let manifest = migrations::product_manifest();
-    migrations::migrate(home.path(), "0.36.0", &manifest).unwrap();
+    migrations::migrate(home.path(), "0.37.0", &manifest).unwrap();
     let generation = database(home.path())
         .query_row(
             "SELECT body_generation FROM sessions WHERE session_id='old-session'",
@@ -93,7 +93,7 @@ fn full_upgrade_preserves_compacted_run_and_input_identity() {
         "retained-user"
     );
     assert!(
-        migrations::migrate(home.path(), "0.36.0", &manifest)
+        migrations::migrate(home.path(), "0.37.0", &manifest)
             .unwrap()
             .applied
             .is_empty()

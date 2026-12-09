@@ -74,6 +74,9 @@ pub(crate) struct PromptSources {
     pub(super) workspaces: Arc<RwLock<BTreeMap<WorkspaceId, StoredWorkspace>>>,
     pub(super) skill_package_source: Arc<dyn crate::SkillPackageSource>,
     pub(super) plugin: Arc<crate::plugin::PluginManager>,
+    /// v0.37.0：生成时各助理的语音终端（ID 与名称）。
+    pub(super) terminals:
+        Arc<BTreeMap<AssistantId, Vec<(assistant_protocol::DeviceId, String)>>>,
 }
 
 impl PromptSources {
@@ -308,8 +311,18 @@ impl PromptSources {
             .filter(|channel| &channel.assistant_id == assistant && channel.reaches_owner())
             .map(|channel| channel.platform)
             .collect();
-        if !platforms.is_empty() {
-            rules.push(publish::channel_instructions(&platforms));
+        let terminals = self.terminals.get(assistant).cloned().unwrap_or_default();
+        if !platforms.is_empty() || !terminals.is_empty() {
+            let default = lookup_assistant(
+                self.store.as_ref(),
+                crate::AssistantLookup::Id(assistant.clone()),
+            )
+            .await?
+            .map(|row| row.item.assistant.default_channel)
+            .unwrap_or_default();
+            rules.push(publish::channel_instructions(
+                &platforms, &terminals, &default,
+            ));
         }
         let groups: Vec<_> = self
             .store

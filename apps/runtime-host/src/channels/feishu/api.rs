@@ -213,6 +213,9 @@ impl Client {
                 let (id_type, id) = match recipient {
                     ChannelRecipient::User(id) => ("union_id", id),
                     ChannelRecipient::Group(id) => ("chat_id", id),
+                    ChannelRecipient::Device(_) => {
+                        return Err(SendFailure::Rejected("unsupported_recipient".to_owned()));
+                    }
                 };
                 body["receive_id"] = json!(id);
                 self.url(&format!("/im/v1/messages?receive_id_type={id_type}"))

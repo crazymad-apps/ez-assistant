@@ -399,6 +399,10 @@ impl RuntimeStore for VolatileRuntimeStore {
         VolatileRuntimeStore::set_pc_output_hosting(self, change)
     }
 
+    fn assign_device(&self, change: crate::DeviceAssignment) -> StoreFuture<'_, PairedDevice> {
+        VolatileRuntimeStore::assign_device(self, change)
+    }
+
     fn list_skill_name_states(&self) -> StoreFuture<'_, Vec<SkillNameState>> {
         VolatileRuntimeStore::list_skill_name_states(self)
     }

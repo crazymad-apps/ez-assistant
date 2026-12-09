@@ -902,6 +902,7 @@ async fn device_originated_controller_turn_fails_fast_without_grant_and_consumes
             display_name: "智能终端".to_owned(),
             public_key: crate::DevicePublicKey::new([9; 32]),
             paired_at_ms: 1_000,
+            assistant_id: None,
         })
         .await
         .expect("register device");

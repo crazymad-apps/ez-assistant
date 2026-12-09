@@ -163,6 +163,9 @@ impl PlatformClient {
                 app.app_id,
                 app.app_secret,
             )),
+            AssistantChannelPlatform::Device => {
+                unreachable!("语音终端不是平台连接：连接请求只有钉钉与飞书两种凭据")
+            }
         }
     }
 
@@ -314,6 +317,29 @@ pub(super) fn plan(parts: &[ChatPartKind]) -> Vec<PlannedFragment> {
         }
     }
     flush(&mut fragments, start, parts.len());
+    fragments
+}
+
+/// v0.37.0：语音终端的分段：连续文字合为一段，图片与文件各成一段（发送时拒绝）。
+pub(super) fn plan_device(parts: &[ChatPartKind]) -> Vec<PlannedFragment> {
+    let mut fragments: Vec<PlannedFragment> = Vec::new();
+    for (index, part) in parts.iter().enumerate() {
+        let kind = match part {
+            ChatPartKind::Text => ChatFragmentKind::Text,
+            ChatPartKind::Image => ChatFragmentKind::Image,
+            ChatPartKind::File => ChatFragmentKind::File,
+        };
+        match fragments.last_mut() {
+            Some(last) if kind == ChatFragmentKind::Text && last.kind == kind => {
+                last.part_end = index + 1;
+            }
+            _ => fragments.push(PlannedFragment {
+                part_start: index,
+                part_end: index + 1,
+                kind,
+            }),
+        }
+    }
     fragments
 }
 

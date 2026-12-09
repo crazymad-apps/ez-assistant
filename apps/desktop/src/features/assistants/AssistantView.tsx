@@ -19,7 +19,7 @@ import { ChatText, mergeTextParts } from './ChatText';
 import { useMessageActionHover } from './useMessageActionHover';
 import { ConfirmationsBar } from './ConfirmationsBar';
 import { DeliveryNote } from './DeliveryNote';
-import { platformName } from './AssistantInfoPanel/ChannelsSection/display';
+import { channelName } from './deliveryText';
 import styles from './assistant.module.scss';
 
 export const AssistantView = observer(function AssistantView() {
@@ -138,9 +138,13 @@ export const AssistantView = observer(function AssistantView() {
 
 
 const Chat = observer(function Chat({ item, change_model }: { item: AssistantListItem; change_model(): void }) {
-  const { assistants: store } = useRootStore();
+  const { assistants: store, device_gateway: gateway } = useRootStore();
   const id = item.assistant_id;
   const chat = store.chat(id);
+  const terminals = new Map((gateway.snapshot?.devices ?? []).map((d) => [d.device_id, d.display_name]));
+  useEffect(() => {
+    if (!gateway.snapshot) void gateway.load(true);
+  }, [gateway]);
   const log = useRef<HTMLDivElement>(null);
   const dock = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLDivElement>(null);
@@ -357,7 +361,7 @@ const Chat = observer(function Chat({ item, change_model }: { item: AssistantLis
           const copied = m.parts.some(p => p.type === 'text') ? chatExcerpt(m, '\n') : '';
           const owner = m.sender === 'owner';
           const owner_note = [
-            owner && m.channel && '来自' + platformName[m.channel],
+            owner && m.channel && '来自' + channelName(m, terminals),
             last_owner === m.message_id && !chat.pending.length && (m.owner_status === 'failed' ? '处理失败' : '已送达'),
           ].filter(Boolean).join(' · ');
           const parts = mergeTextParts(m.parts);
@@ -447,7 +451,7 @@ const Chat = observer(function Chat({ item, change_model }: { item: AssistantLis
                     </div>
                   </div>
                   {content.slice(m.reply_to_message_id && !quote_with_text ? 0 : 1)}
-                  {!owner && m.channel && <DeliveryNote message={m} />}
+                  {!owner && m.channel && <DeliveryNote message={m} channel={channelName(m, terminals)} />}
                   {owner_note && <small>{owner_note}</small>}
                 </div>
               </article>

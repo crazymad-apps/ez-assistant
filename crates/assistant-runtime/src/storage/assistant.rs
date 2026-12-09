@@ -71,6 +71,8 @@ pub enum ChatRead {
 pub struct ChatChannel {
     pub platform: assistant_protocol::AssistantChannelPlatform,
     pub remote_message_id: Option<String>,
+    /// v0.37.0：平台为语音终端时的终端；其他平台为空。
+    pub device_id: Option<assistant_protocol::DeviceId>,
 }
 
 /// 按消息顺序保存文字与媒体位置，文件身份由同一事务中的有序文件绑定持有。

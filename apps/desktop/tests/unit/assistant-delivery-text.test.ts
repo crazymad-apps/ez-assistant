@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { AssistantChatMessage } from "@ez-assistant/protocol";
-import { deliveryIssues, deliveryLabel } from "../../src/features/assistants/deliveryText";
+import { channelName, deliveryIssues, deliveryLabel } from "../../src/features/assistants/deliveryText";
 
 function message(patch: Partial<AssistantChatMessage>): AssistantChatMessage {
   return {
@@ -30,4 +30,13 @@ it("explains each undelivered part with a readable reason", () => {
     { part_index: 0, code: "staffId.notExisted" },
   ] })).toEqual(["第 3 项：文件超过平台大小限制", "第 1 项：发送失败（staffId.notExisted）"]);
   expect(deliveryIssues(undefined)).toEqual([]);
+});
+
+it("names terminal messages by the terminal's current name", () => {
+  const terminals = new Map([["device-hall", "门厅"]]);
+  const sent = message({ channel: "device", channel_device_id: "device-hall", delivery: { state: "failed", issues: [{ part_index: 0, code: "device_offline" }] } });
+  expect(channelName(sent, terminals)).toBe("门厅");
+  expect(deliveryLabel(sent, channelName(sent, terminals))).toBe("未能发往门厅");
+  expect(deliveryIssues(sent.delivery)).toEqual(["第 1 项：终端离线"]);
+  expect(channelName(message({ channel: "device", channel_device_id: "gone" }), terminals)).toBe("语音终端");
 });

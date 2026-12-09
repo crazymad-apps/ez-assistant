@@ -55,6 +55,9 @@ pub struct AssistantSnapshot {
     /// 定期整理同事和群里事项的间隔（分钟）；0 表示关闭。
     #[serde(default = "default_digest_interval")]
     pub digest_interval_minutes: u32,
+    /// v0.37.0：托管渠道。没有指定去向、也不是在回应主人某条来信的消息发到这里。
+    #[serde(default)]
+    pub default_channel: AssistantDefaultChannel,
     pub specialist_agents: Vec<CustomAgentSelection>,
     pub capabilities: AssistantCapabilities,
     /// 主人在右侧栏开启的消息免打扰；只抑制系统通知，私聊和列表照常更新。
@@ -266,6 +269,23 @@ pub struct CreateAssistantRequest {
     pub idempotency_key: IdempotencyKey,
 }
 
+/// v0.37.0：助理的托管渠道（默认渠道）。
+///
+/// 指向的连接断开或终端被移出时，消息留在内置私聊，设置本身保留。
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[ts(export_to = "assistant-protocol.ts")]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AssistantDefaultChannel {
+    #[default]
+    Builtin,
+    /// 已连接的外部平台（钉钉、飞书）。
+    Platform {
+        platform: crate::AssistantChannelPlatform,
+    },
+    /// 该助理的一台语音终端。
+    Device { device_id: crate::DeviceId },
+}
+
 /// 可选的汇总间隔（分钟），0 表示关闭。
 pub const DIGEST_INTERVAL_CHOICES: [u32; 5] = [0, 30, 60, 120, 240];
 
@@ -316,6 +336,9 @@ pub struct UpdateAssistantRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub notifications_muted: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub default_channel: Option<AssistantDefaultChannel>,
 }
 
 fn read_selection<'de, D: Deserializer<'de>>(
@@ -395,6 +418,10 @@ pub struct AssistantChatMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub channel: Option<crate::AssistantChannelPlatform>,
+    /// v0.37.0：`channel = device` 时的终端；桌面端按终端列表显示当前名称。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub channel_device_id: Option<crate::DeviceId>,
     /// 助理消息发往外部渠道时的投递汇总；内置 IM 落盘即完成，不带此字段。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

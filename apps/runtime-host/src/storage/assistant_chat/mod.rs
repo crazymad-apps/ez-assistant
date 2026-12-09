@@ -142,8 +142,8 @@ impl StorageEngine {
             .execute(
                 "INSERT INTO assistant_chat_messages(message_id,assistant_id,sender,body_text,parts_json,
                     reply_to_message_id,client_idempotency_key,source_tool_call_id,created_at_ms,
-                    channel_platform,channel_message_id,contact_id,speaker_contact_id)
-             SELECT ?1,assistant_id,?3,'',?4,?5,?6,?7,?8,?9,?10,?11,?12 FROM assistants
+                    channel_platform,channel_message_id,contact_id,speaker_contact_id,channel_device_id)
+             SELECT ?1,assistant_id,?3,'',?4,?5,?6,?7,?8,?9,?10,?11,?12,?13 FROM assistants
              WHERE assistant_id=?2 AND deleting_at_ms IS NULL",
                 params![
                     new.message_id.as_str(),
@@ -158,6 +158,7 @@ impl StorageEngine {
                     new.channel.as_ref().and_then(|c| c.remote_message_id.as_deref()),
                     new.contact_id.as_ref().map(|id| id.as_str()),
                     new.speaker_id.as_ref().map(|id| id.as_str()),
+                    new.channel.as_ref().and_then(|c| c.device_id.as_ref().map(|id| id.as_str())),
                 ],
             )
             .map_err(sql_error)?;
@@ -441,7 +442,7 @@ fn read_messages(
     };
     let mut statement = db.prepare(&format!(
             "SELECT message_id,sequence,sender,body_text,reply_to_message_id,created_at_ms,owner_failed,client_idempotency_key,parts_json,channel_platform,contact_id,
-            speaker_contact_id,(SELECT c.display_name FROM assistant_contacts c WHERE c.contact_id=speaker_contact_id)
+            speaker_contact_id,(SELECT c.display_name FROM assistant_contacts c WHERE c.contact_id=speaker_contact_id),channel_device_id
         FROM assistant_chat_messages WHERE assistant_id=?1 AND {predicate}
         AND (?4 IS NULL OR ?4 IS NOT NULL) AND (?5 IS NULL OR ?5 IS NOT NULL)
         AND EXISTS(SELECT 1 FROM assistants WHERE assistant_id=?1 AND deleting_at_ms IS NULL) ORDER BY sequence {order} LIMIT ?3")).map_err(sql_error)?;
@@ -578,10 +579,16 @@ fn read_messages(
                 .get::<_, Option<String>>(9)
                 .map_err(sql_error)?
                 .map(|value| {
-                    assistant_protocol::AssistantChannelPlatform::parse(&value)
+                    assistant_protocol::AssistantChannelPlatform::parse_any(&value)
                         .ok_or_else(|| invalid_data("invalid chat channel"))
                 })
                 .transpose()?,
+            channel_device_id: row
+                .get::<_, Option<String>>(13)
+                .map_err(sql_error)?
+                .map(assistant_protocol::DeviceId::new)
+                .transpose()
+                .map_err(|_| invalid_data("invalid chat device"))?,
         });
     }
     Ok(result)

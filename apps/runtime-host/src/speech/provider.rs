@@ -94,7 +94,7 @@ impl AsrProvider for DashScopeSpeechRecognizer {
         Box::pin(async move {
             let wav = pcm16_mono_wav(&request.pcm_s16le)?;
             let audio = format!("data:audio/wav;base64,{}", BASE64.encode(wav));
-            let payload = if self.model.starts_with("qwen") {
+            let payload = if uses_qwen3_protocol(&self.model) {
                 json!({
                     "model": self.model.as_ref(),
                     "input": {"messages": [{
@@ -168,7 +168,7 @@ impl DashScopeSpeechSynthesizer {
         if !is_secure_or_loopback(&endpoint) {
             return Err(SpeechProviderError::Unavailable);
         }
-        let path = if model.starts_with("qwen") {
+        let path = if uses_qwen3_protocol(&model) {
             "/api/v1/services/aigc/multimodal-generation/generation"
         } else {
             "/api/v1/services/audio/tts/SpeechSynthesizer"
@@ -193,7 +193,7 @@ impl DashScopeSpeechSynthesizer {
 impl TtsProvider for DashScopeSpeechSynthesizer {
     fn synthesize<'a>(&'a self, text: &'a str, cancellation: CancellationToken) -> TtsFuture<'a> {
         Box::pin(async move {
-            let payload = if self.model.starts_with("qwen") {
+            let payload = if uses_qwen3_protocol(&self.model) {
                 json!({
                     "model": self.model.as_ref(),
                     "input": {
@@ -972,6 +972,12 @@ fn map_transport(error: reqwest::Error) -> SpeechProviderError {
     }
 }
 
+/// 千问3（qwen3-asr／qwen3-tts、qwen-tts）走多模态对话格式；`qwen-audio-*` 与 Fun-ASR、
+/// CosyVoice 一样使用 `input_audio` 识别和 SpeechSynthesizer 合成。
+fn uses_qwen3_protocol(model: &str) -> bool {
+    model.starts_with("qwen") && !model.starts_with("qwen-audio")
+}
+
 fn map_status(status: StatusCode) -> SpeechProviderError {
     if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
         SpeechProviderError::Authentication
@@ -1106,6 +1112,15 @@ mod tests {
         assert_eq!(u32::from_le_bytes(wav[24..28].try_into().unwrap()), 16_000);
         assert_eq!(u16::from_le_bytes(wav[34..36].try_into().unwrap()), 16);
         assert_eq!(&wav[44..], &[1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn qwen_audio_models_use_the_fun_asr_and_cosyvoice_protocol() {
+        assert!(uses_qwen3_protocol("qwen3-asr-flash"));
+        assert!(uses_qwen3_protocol("qwen3-tts-flash"));
+        assert!(!uses_qwen3_protocol("qwen-audio-3.0-asr-flash"));
+        assert!(!uses_qwen3_protocol("qwen-audio-3.0-tts-flash"));
+        assert!(!uses_qwen3_protocol("cosyvoice-v3-flash"));
     }
 
     #[tokio::test]

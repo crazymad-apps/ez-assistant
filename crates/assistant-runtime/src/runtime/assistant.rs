@@ -159,6 +159,7 @@ impl AssistantRuntime {
             work_model_selection: request.work_model_selection,
             work_instructions: request.work_instructions,
             digest_interval_minutes,
+            default_channel: Default::default(),
             specialist_agents: request.specialist_agents,
             capabilities: request.capabilities,
             notifications_muted: false,
@@ -182,6 +183,36 @@ impl AssistantRuntime {
         .await?;
         self.publish(RuntimeEvent::AssistantChanged { assistant_id: id });
         Ok(snapshot)
+    }
+
+    /// 托管渠道只能选该助理已连接的平台或它自己的终端；之后断开或移出时由去向解析退回内置私聊。
+    async fn validate_default_channel(
+        &self,
+        assistant: &assistant_protocol::AssistantId,
+        channel: &assistant_protocol::AssistantDefaultChannel,
+    ) -> RuntimeResult<()> {
+        use assistant_protocol::{AssistantChannelPlatform, AssistantDefaultChannel};
+        let valid = match channel {
+            AssistantDefaultChannel::Builtin => true,
+            AssistantDefaultChannel::Platform {
+                platform: AssistantChannelPlatform::Device,
+            } => false,
+            AssistantDefaultChannel::Platform { platform } => self
+                .assistant_channels(Some(assistant))
+                .await?
+                .iter()
+                .any(|c| c.platform == *platform),
+            AssistantDefaultChannel::Device { device_id } => {
+                self.assistant_devices(assistant).contains(device_id)
+            }
+        };
+        if valid {
+            Ok(())
+        } else {
+            Err(RuntimeError::InvalidRequest {
+                reason: "default channel must be the builtin chat, a connected platform or one of this assistant's terminals",
+            })
+        }
     }
 
     pub async fn update_assistant(
@@ -223,6 +254,11 @@ impl AssistantRuntime {
         }
         if let Some(muted) = request.notifications_muted {
             assistant.notifications_muted = muted;
+        }
+        if let Some(channel) = request.default_channel {
+            self.validate_default_channel(&assistant.assistant_id, &channel)
+                .await?;
+            assistant.default_channel = channel;
         }
         let mut prepared = Vec::new();
         for (requested, current) in [

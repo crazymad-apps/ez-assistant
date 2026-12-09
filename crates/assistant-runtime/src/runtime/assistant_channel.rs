@@ -609,6 +609,7 @@ impl AssistantRuntime {
                 Some(crate::ChatChannel {
                     platform: channel.platform,
                     remote_message_id: Some(inbound.remote_message_id),
+                    device_id: None,
                 }),
             )
             .await?;

@@ -308,6 +308,10 @@ pub(super) enum Command {
         change: DeviceRevocation,
         reply: oneshot::Sender<Result<DeviceRevocationResult, StoreError>>,
     },
+    AssignDevice {
+        change: assistant_runtime::DeviceAssignment,
+        reply: oneshot::Sender<Result<PairedDevice, StoreError>>,
+    },
     SetPcOutputHosting {
         change: PcOutputHostingChange,
         reply: oneshot::Sender<Result<bool, StoreError>>,

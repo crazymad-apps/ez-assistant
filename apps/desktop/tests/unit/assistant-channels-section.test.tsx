@@ -1,7 +1,13 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { observable } from "mobx";
 import { afterEach, expect, it, vi } from "vitest";
-import type { AssistantChannelCommand, AssistantChannelSnapshot, AssistantListItem } from "@ez-assistant/protocol";
+import type {
+  AssistantChannelCommand,
+  AssistantChannelSnapshot,
+  AssistantListItem,
+  DeviceGatewaySnapshot,
+  DeviceSummarySnapshot,
+} from "@ez-assistant/protocol";
 import { ChannelsSection } from "../../src/features/assistants/AssistantInfoPanel/ChannelsSection";
 import { connectionHistory } from "../../src/features/assistants/AssistantInfoPanel/ChannelsSection/display";
 import type { RootStore } from "../../src/stores/RootStore";
@@ -39,12 +45,64 @@ function openMenu() {
   fireEvent.click(screen.getByRole("button", { name: "更多操作 钉钉" }));
 }
 
-function mount(handler: (command: AssistantChannelCommand) => Promise<unknown>) {
+function device(patch: Partial<DeviceSummarySnapshot>): DeviceSummarySnapshot {
+  return {
+    device_id: "device-1",
+    display_name: "客厅",
+    lifecycle: "paired",
+    paired_at_ms: 1,
+    updated_at_ms: 1,
+    revoked_at_ms: null,
+    ...patch,
+  };
+}
+
+function gatewaySnapshot(patch: Partial<DeviceGatewaySnapshot> = {}): DeviceGatewaySnapshot {
+  return {
+    enabled: true,
+    available: true,
+    installation_id: "installation-1",
+    certificate_fingerprint: "fingerprint",
+    pending_pairings: [],
+    discovered_devices: [],
+    devices: [],
+    speech_services: { asr: "unavailable", tts: "unavailable" },
+    ...patch,
+  };
+}
+
+function mount(
+  handler: (command: AssistantChannelCommand) => Promise<unknown>,
+  devices: DeviceGatewaySnapshot | null = null,
+) {
   const assistantChannelCommand = vi.fn(handler);
   const assistants = observable({ client: { assistantChannelCommand }, channel_revisions: {} as Record<string, number> });
-  const store = { assistants } as unknown as RootStore;
+  const device_gateway = observable({
+    snapshot: devices,
+    pending_action: null as string | null,
+    error_message: null as string | null,
+    stale: false,
+    load: vi.fn(async () => {}),
+    assignDevice: vi.fn(async () => true),
+    renameDevice: vi.fn(async () => true),
+    connectDiscoveredDevice: vi.fn(async () => true),
+    confirmPairing: vi.fn(async () => true),
+    setAccessEnabled: vi.fn(async () => true),
+    openPairingWindow: vi.fn(async () => true),
+    closePairingWindow: vi.fn(async () => true),
+  }, {
+    load: false,
+    assignDevice: false,
+    renameDevice: false,
+    connectDiscoveredDevice: false,
+    confirmPairing: false,
+    setAccessEnabled: false,
+    openPairingWindow: false,
+    closePairingWindow: false,
+  });
+  const store = { assistants, device_gateway } as unknown as RootStore;
   render(<RootStoreProvider store={store}><ChannelsSection item={item} /></RootStoreProvider>);
-  return { assistantChannelCommand, assistants };
+  return { assistantChannelCommand, assistants, device_gateway };
 }
 
 it("connects DingTalk with trimmed credentials and shows the connection without the secret", async () => {
@@ -269,4 +327,80 @@ it("connects Feishu by scanning and offers a new code after it expires", async (
   expect(await screen.findByText(/主人：陈主人/)).toBeInTheDocument();
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(assistantChannelCommand).toHaveBeenCalledWith({ type: "start_registration", payload: { assistant_id: "assistant-1" } });
+});
+
+it("lists only this assistant's terminals and removes one back to unassigned", async () => {
+  const { device_gateway } = mount(
+    async () => ({ type: "list", payload: { channels: [] } }),
+    gatewaySnapshot({
+      devices: [
+        device({ device_id: "mine", display_name: "客厅", assistant_id: "assistant-1", connection: {} as never }),
+        device({ device_id: "other", display_name: "书房", assistant_id: "assistant-2" }),
+        device({ device_id: "free", display_name: "卧室" }),
+      ],
+    }),
+  );
+  const terminals = await screen.findByRole("list", { name: "语音终端" });
+  expect(terminals).toHaveTextContent("客厅");
+  expect(terminals).toHaveTextContent("在线");
+  expect(terminals).not.toHaveTextContent("书房");
+  expect(terminals).not.toHaveTextContent("卧室");
+  fireEvent.click(screen.getByRole("button", { name: "更多操作 客厅" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "移出" }));
+  fireEvent.click(screen.getByRole("button", { name: "移出" }));
+  await waitFor(() => expect(device_gateway.assignDevice).toHaveBeenCalledWith("mine", null));
+});
+
+it("adds unassigned, nearby and requesting terminals to this assistant", async () => {
+  const { device_gateway } = mount(
+    async () => ({ type: "list", payload: { channels: [] } }),
+    gatewaySnapshot({
+      devices: [device({ device_id: "free", display_name: "卧室" })],
+      discovered_devices: [
+        {
+          discovery_id: "Mosaico-5BF0",
+          display_name: "Mosaico-5BF0",
+          model: "esp32s31-mosaico",
+          peer_address: "192.168.110.88",
+          control_port: 8765,
+          key_fingerprint: "1A2B",
+        },
+      ],
+      pending_pairings: [
+        {
+          pairing_request_id: "pairing-direct",
+          display_name: "ESP-Pika Gateway",
+          mode: "direct_confirm",
+          peer_address: "192.168.101.25",
+          key_fingerprint: "9F9F",
+          expires_at_ms: 10_000,
+          remaining_attempts: 1,
+        } as never,
+        {
+          pairing_request_id: "pairing-code",
+          display_name: "模拟终端",
+          mode: "spake2",
+          expires_at_ms: 10_000,
+          remaining_attempts: 5,
+        } as never,
+      ],
+    }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "添加终端" }));
+  await waitFor(() => expect(device_gateway.load).toHaveBeenCalled());
+  const dialog = screen.getByRole("dialog", { name: "添加语音终端" });
+  expect(dialog).toHaveTextContent("卧室");
+  fireEvent.click(screen.getByRole("button", { name: "加入" }));
+  fireEvent.click(screen.getByRole("button", { name: "连接" }));
+  fireEvent.click(screen.getByRole("button", { name: "确认" }));
+  expect(screen.getByRole("button", { name: "配对" })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("配对码 模拟终端"), { target: { value: "12a3456" } });
+  fireEvent.click(screen.getByRole("button", { name: "配对" }));
+  await waitFor(() => expect(device_gateway.openPairingWindow).toHaveBeenCalled());
+  await waitFor(() => {
+    expect(device_gateway.confirmPairing).toHaveBeenCalledWith("pairing-code", "123456", null, "assistant-1");
+    expect(device_gateway.assignDevice).toHaveBeenCalledWith("free", "assistant-1");
+    expect(device_gateway.connectDiscoveredDevice).toHaveBeenCalledWith("Mosaico-5BF0", null, "assistant-1");
+    expect(device_gateway.confirmPairing).toHaveBeenCalledWith("pairing-direct", null, null, "assistant-1");
+  });
 });

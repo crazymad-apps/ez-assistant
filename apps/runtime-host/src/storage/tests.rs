@@ -3827,6 +3827,7 @@ fn paired_device_and_controller_hosting_survive_restart_and_revoke_atomically() 
             display_name: "客厅终端".to_owned(),
             public_key: DevicePublicKey::new([3; 32]),
             paired_at_ms: 2_000,
+            assistant_id: None,
         })
         .expect("register device");
     assert_eq!(
@@ -3836,6 +3837,7 @@ fn paired_device_and_controller_hosting_survive_restart_and_revoke_atomically() 
                 display_name: "重复终端".to_owned(),
                 public_key: DevicePublicKey::new([3; 32]),
                 paired_at_ms: 2_050,
+                assistant_id: None,
             })
             .expect_err("public key identity must be unique")
             .kind(),
@@ -3946,6 +3948,7 @@ fn paired_device_and_controller_hosting_survive_restart_and_revoke_atomically() 
             display_name: "重连书房终端".to_owned(),
             public_key: DevicePublicKey::new([3; 32]),
             paired_at_ms: 5_000,
+            assistant_id: None,
         })
         .expect("reactivate revoked device with same key");
     assert_eq!(repaired.device_id, device_id);
@@ -3960,6 +3963,7 @@ fn paired_device_and_controller_hosting_survive_restart_and_revoke_atomically() 
                 display_name: "冲突终端".to_owned(),
                 public_key: DevicePublicKey::new([3; 32]),
                 paired_at_ms: 5_100,
+                assistant_id: None,
             })
             .expect_err("active paired public key must stay unique")
             .kind(),
@@ -3985,6 +3989,7 @@ fn paired_device_input_can_target_an_active_standard_session() {
             display_name: "普通会话终端".to_owned(),
             public_key: DevicePublicKey::new([9; 32]),
             paired_at_ms: 2_000,
+            assistant_id: None,
         })
         .expect("register device");
 
@@ -5231,6 +5236,8 @@ fn known_unversioned_storage_migrates_without_losing_existing_business_data() {
              DROP TABLE assistant_group_members;
              DROP TABLE assistant_groups;
              DROP TABLE assistant_matters;
+             DROP INDEX devices_assistant;
+             ALTER TABLE devices DROP COLUMN assistant_id;
              DROP INDEX pinned_memories_assistant;
              ALTER TABLE pinned_memories DROP COLUMN assistant_id;
              DROP INDEX sessions_assistant_controller;
@@ -12687,4 +12694,103 @@ fn group_messages_hand_off_per_member_and_survive_reopen() {
         )
         .unwrap();
     assert_eq!(left, 0);
+}
+
+/// v0.37.0：终端归属随重启保留；移出、撤销与删除助理都让终端回到未归属。
+#[test]
+fn device_assignment_survives_restart_and_clears_on_revoke_and_deletion() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let device_id = DeviceId::new("device-owned").expect("device id");
+    let owner = assistant_protocol::AssistantId::new("a-terminal").expect("assistant id");
+    let mut engine = open_engine(&root);
+    engine
+        .connection
+        .execute_batch(
+            "INSERT INTO assistants(assistant_id,name,specialist_agents_json,capabilities_json,created_at_ms,updated_at_ms)
+             VALUES('a-terminal','家务','[]','{}',1,1)",
+        )
+        .expect("insert assistant");
+    engine
+        .register_paired_device(NewPairedDevice {
+            device_id: device_id.clone(),
+            display_name: "客厅".to_owned(),
+            public_key: DevicePublicKey::new([5; 32]),
+            paired_at_ms: 2_000,
+            assistant_id: Some(owner.clone()),
+        })
+        .expect("pair into assistant");
+    drop(engine);
+    let mut engine = open_engine(&root);
+    let owned = |engine: &StorageEngine| {
+        engine
+            .load_devices()
+            .expect("load devices")
+            .into_iter()
+            .find(|device| device.device_id == device_id)
+            .expect("device")
+            .assistant_id
+    };
+    assert_eq!(owned(&engine).as_ref(), Some(&owner));
+    let removed = engine
+        .assign_device(assistant_runtime::DeviceAssignment {
+            device_id: device_id.clone(),
+            assistant_id: None,
+            changed_at_ms: 3_000,
+        })
+        .expect("remove");
+    assert_eq!((removed.assistant_id, removed.updated_at_ms), (None, 3_000));
+    engine
+        .assign_device(assistant_runtime::DeviceAssignment {
+            device_id: device_id.clone(),
+            assistant_id: Some(owner.clone()),
+            changed_at_ms: 4_000,
+        })
+        .expect("join again");
+    engine
+        .connection
+        .execute(
+            "UPDATE assistants SET deleting_at_ms=5 WHERE assistant_id='a-terminal'",
+            [],
+        )
+        .expect("mark deleting");
+    engine
+        .finish_assistant_deletion(owner.clone())
+        .expect("delete assistant");
+    assert_eq!(
+        owned(&engine),
+        None,
+        "deleting the assistant unassigns its terminal"
+    );
+    engine
+        .connection
+        .execute_batch(
+            "INSERT INTO assistants(assistant_id,name,specialist_agents_json,capabilities_json,created_at_ms,updated_at_ms)
+             VALUES('a-terminal','家务','[]','{}',1,1)",
+        )
+        .expect("insert assistant again");
+    engine
+        .assign_device(assistant_runtime::DeviceAssignment {
+            device_id: device_id.clone(),
+            assistant_id: Some(owner),
+            changed_at_ms: 6_000,
+        })
+        .expect("join after recreate");
+    engine
+        .revoke_device(DeviceRevocation {
+            device_id: device_id.clone(),
+            revoked_at_ms: 7_000,
+        })
+        .expect("revoke");
+    assert_eq!(owned(&engine), None, "revoking unassigns the terminal");
+    assert_eq!(
+        engine
+            .assign_device(assistant_runtime::DeviceAssignment {
+                device_id,
+                assistant_id: None,
+                changed_at_ms: 8_000,
+            })
+            .expect_err("revoked terminal cannot be assigned")
+            .kind(),
+        StoreErrorKind::Conflict
+    );
 }

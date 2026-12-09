@@ -2,12 +2,7 @@ import { observer } from "mobx-react-lite";
 import { useEffect, useState } from "react";
 import { Icon } from "../../../components/Icon";
 import { PresenceBoundary } from "../../../components/Presence";
-import type {
-  DeviceCapabilitiesSnapshot,
-  DeviceSummarySnapshot,
-  DiscoveredDeviceSnapshot,
-  PendingDevicePairingSnapshot,
-} from "@ez-assistant/protocol";
+import type { DeviceSummarySnapshot } from "@ez-assistant/protocol";
 import { useRootStore } from "../../../stores/RootStoreContext";
 import { SessionActionDialog } from "../../sessions/SessionActionDialog";
 import { DeviceDetailPage, type ConsoleTabKey } from "./DeviceDetailPage";
@@ -33,17 +28,7 @@ export const DeviceSettingsPage = observer(function DeviceSettingsPage() {
   }, [gateway]);
 
   const paired_devices = snapshot?.devices.filter((device) => device.lifecycle === "paired") ?? [];
-  const discovered_devices = snapshot?.discovered_devices ?? [];
-  const discovered_fingerprints = new Set(
-    discovered_devices.map((device) => device.key_fingerprint.toUpperCase()),
-  );
-  const direct_pending_pairings = (snapshot?.pending_pairings ?? []).filter(
-    (pending) =>
-      pending.mode === "direct_confirm"
-      && (!pending.key_fingerprint
-        || !discovered_fingerprints.has(pending.key_fingerprint.toUpperCase())),
-  );
-  const nearby_count = discovered_devices.length + direct_pending_pairings.length;
+  const assistant_names = new Map(store.assistants.items.map((item) => [item.assistant_id, item.name]));
   const detail_device = paired_devices.find((device) => device.device_id === detail_device_id) ?? null;
   const online_native_devices = paired_devices.filter(
     (device) => device.connection?.console?.mode === "native",
@@ -98,7 +83,7 @@ export const DeviceSettingsPage = observer(function DeviceSettingsPage() {
     >
       <p className={styles.device_pause_notice} role="note">
         <Icon name="device" size={14} />
-        设备暂不可用，将在后续版本接入助理。
+        在助理的「渠道」中添加终端，对终端说话就是和这个助理私聊。
       </p>
       <article className={styles.device_gateway_card}>
         <div>
@@ -163,6 +148,11 @@ export const DeviceSettingsPage = observer(function DeviceSettingsPage() {
                       {device.display_name}
                     </button>
                   ) : null}
+                  <small className={pageStyles.owner}>
+                    {device.assistant_id
+                      ? "属于" + (assistant_names.get(device.assistant_id) ?? "助理")
+                      : "未加入助理"}
+                  </small>
                 </div>
                 <div className={styles.paired_device_actions}>
                   {editing_device !== device.device_id ? (
@@ -206,45 +196,6 @@ export const DeviceSettingsPage = observer(function DeviceSettingsPage() {
         ) : <p className={styles.device_empty}>尚未配对 Mosaico 终端。</p>}
       </section>
 
-      <section className={styles.device_section}>
-        <header>
-          <h4>附近可连接的设备</h4>
-          <span className={styles.device_count}>{nearby_count}</span>
-        </header>
-        {nearby_count > 0 ? (
-          <>
-            {discovered_devices.length > 0 ? (
-              <div className={styles.discovered_device_list}>
-                {discovered_devices.map((device) => (
-                  <DiscoveredDeviceRow
-                    device={device}
-                    gateway={gateway}
-                    key={device.discovery_id}
-                  />
-                ))}
-              </div>
-            ) : null}
-            {direct_pending_pairings.length > 0 ? (
-              <div className={styles.pending_device_list}>
-                {direct_pending_pairings.map((pending) => (
-                  <DirectConfirmPairingRow
-                    gateway={gateway}
-                    key={pending.pairing_request_id}
-                    pending={pending}
-                  />
-                ))}
-              </div>
-            ) : null}
-          </>
-        ) : paired_devices.length > 0 ? (
-          <p className={pageStyles.nearby_empty_compact}>
-            未发现新的 Mosaico 终端，新设备开机连上同一 Wi-Fi 后会自动出现。
-          </p>
-        ) : (
-          <p className={styles.device_empty}>Mosaico 终端开机连上同一 Wi-Fi 后会自动出现在这里。</p>
-        )}
-      </section>
-
       {online_native_devices.map((device) => (
         <WakeSettingsCard
           api_prefix={device.connection?.console?.api_prefix ?? "/api/v1"}
@@ -272,96 +223,10 @@ export const DeviceSettingsPage = observer(function DeviceSettingsPage() {
           title="解除这个设备的配对？"
         >
           <p><strong>{revoking_device.display_name}</strong> 将不能继续连接、提交输入或接收回复。</p>
-          <p>如果它是 PC 输出托管目标，托管会同时解除；已有 Conversation 不受影响。</p>
+          <p>如果它已加入助理，会同时从该助理的渠道中移出；聊天记录不受影响。</p>
         </SessionActionDialog>
       )}
       </PresenceBoundary>
     </SettingsPageContainer>
-  );
-});
-
-const DirectConfirmPairingRow = observer(function DirectConfirmPairingRow(props: Readonly<{
-  gateway: ReturnType<typeof useRootStore>["device_gateway"];
-  pending: PendingDevicePairingSnapshot;
-}>) {
-  const pending_action = props.gateway.pending_action === `pairing:${props.pending.pairing_request_id}`;
-  const subtitle = [
-    capabilityLabel(props.pending.capabilities),
-    props.pending.peer_address,
-    props.pending.key_fingerprint ? `指纹 ${props.pending.key_fingerprint}` : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-
-  return (
-    <article data-mode="direct_confirm">
-      <span className={styles.device_icon}><Icon name="device" size={18} /></span>
-      <div>
-        <strong>{props.pending.display_name}</strong>
-        <small>{subtitle}</small>
-      </div>
-      <div className={styles.pending_device_actions}>
-        <button
-          className={styles.pending_device_confirm}
-          disabled={pending_action}
-          onClick={() => void props.gateway.confirmPairing(props.pending.pairing_request_id, null, null)}
-          type="button"
-        >
-          {pending_action ? "配对中…" : "确认配对"}
-        </button>
-        <button
-          className={styles.pending_device_reject}
-          disabled={pending_action}
-          onClick={() => void props.gateway.rejectPairing(props.pending.pairing_request_id)}
-          type="button"
-        >
-          拒绝
-        </button>
-      </div>
-    </article>
-  );
-});
-
-function capabilityLabel(capabilities?: DeviceCapabilitiesSnapshot): string {
-  if (!capabilities) return "能力将在设备在线后同步";
-  const values = [
-    capabilities.input_text ? "文字输入" : null,
-    capabilities.input_pcm16_16k_mono ? "语音输入" : null,
-    capabilities.output_text ? "文字输出" : null,
-    capabilities.output_pcm16_16k_mono ? "语音播放" : null,
-  ].filter(Boolean);
-  return values.length > 0 ? values.join(" · ") : "未声明交互能力";
-}
-
-const DiscoveredDeviceRow = observer(function DiscoveredDeviceRow(props: Readonly<{
-  gateway: ReturnType<typeof useRootStore>["device_gateway"];
-  device: DiscoveredDeviceSnapshot;
-}>) {
-  const connecting = props.gateway.pending_action === `connect:${props.device.discovery_id}`;
-  const busy = props.gateway.pending_action !== null || props.gateway.stale;
-  const subtitle = [
-    props.device.model,
-    props.device.peer_address,
-    `指纹 ${props.device.key_fingerprint}`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-
-  return (
-    <article>
-      <span className={styles.device_icon}><Icon name="device" size={18} /></span>
-      <div>
-        <strong>{props.device.display_name}</strong>
-        <small>{subtitle}</small>
-      </div>
-      <button
-        className={styles.pending_device_confirm}
-        disabled={busy}
-        onClick={() => void props.gateway.connectDiscoveredDevice(props.device.discovery_id)}
-        type="button"
-      >
-        {connecting ? "连接中…" : "连接"}
-      </button>
-    </article>
   );
 });

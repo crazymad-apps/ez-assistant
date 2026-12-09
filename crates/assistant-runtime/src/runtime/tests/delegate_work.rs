@@ -405,6 +405,7 @@ async fn gates_off_deliver_directly_and_work_follows_the_assistant_settings() {
             }),
             clear_avatar: false,
             notifications_muted: None,
+            default_channel: None,
         })
         .await
         .expect("deny shell for the assistant");

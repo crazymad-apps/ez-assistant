@@ -241,6 +241,7 @@ async fn digest_interval_follows_assistant_settings() {
         work_instructions: None,
         digest_interval_minutes: Some(minutes),
         notifications_muted: None,
+        default_channel: None,
     };
     assert!(
         runtime.update_assistant(update(45)).await.is_err(),

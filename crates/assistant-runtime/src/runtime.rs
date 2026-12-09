@@ -886,6 +886,7 @@ impl AssistantRuntime {
             workspaces: self.workspaces.clone(),
             skill_package_source: self.skill_package_source.clone(),
             plugin: self.plugin.clone(),
+            terminals: Arc::new(self.assistant_terminals()),
         }
     }
 

@@ -264,6 +264,9 @@ pub(super) fn run_worker(
             Command::RevokeDevice { change, reply } => {
                 let _ = reply.send(engine.revoke_device(change));
             }
+            Command::AssignDevice { change, reply } => {
+                let _ = reply.send(engine.assign_device(change));
+            }
             Command::SetPcOutputHosting { change, reply } => {
                 let _ = reply.send(engine.set_pc_output_hosting(change));
             }

@@ -29,43 +29,70 @@ For EVERY owner-facing reply, including a greeting or a quick answer, call publi
 Write conversational plain text. Lead with the answer, usually in one or two short sentences. Chat bubbles display text literally. Keep Markdown headings, emphasis, tables and code fences in documents. When more explanation belongs in chat, send a few short messages, one point per message, waiting for each publish_message receipt to preserve reading order.
 For a report, a draft or other long material, create a Markdown (.md) file, or a genuine Word (.docx) document when requested or more appropriate. Use the available file tools and attach the finished file in a file part with a brief text takeaway. Use an image part to display a picture in the chat. Keep text, image and file parts in reading order. If file creation or delivery fails, explain the blocker briefly. Only claim delivery after publication succeeds.";
 
-/// 已配对外部渠道的助理追加的说明。目的地规则由 Runtime 执行，这里只告诉主控如何改变它。
+/// 已配对外部渠道或有语音终端的助理追加的说明。去向规则由 Runtime 执行，这里只告诉助理如何改变它。
 pub(crate) fn channel_instructions(
     platforms: &[assistant_protocol::AssistantChannelPlatform],
+    terminals: &[(assistant_protocol::DeviceId, String)],
+    default: &assistant_protocol::AssistantDefaultChannel,
 ) -> String {
-    use assistant_protocol::AssistantChannelPlatform::{DingTalk, Feishu};
-    let names: Vec<_> = platforms
+    use assistant_protocol::AssistantChannelPlatform::{Device, DingTalk, Feishu};
+    let mut names: Vec<String> = platforms
         .iter()
-        .map(|platform| english_name(*platform))
+        .map(|platform| english_name(*platform).to_owned())
         .collect();
-    let sources: Vec<_> = platforms
+    let mut sources: Vec<String> = platforms
         .iter()
-        .zip(&names)
-        .map(|(platform, name)| {
+        .map(|platform| {
             format!(
-                "Owner messages marked 来自{} came from {name}.",
-                platform.label()
+                "Owner messages marked 来自{} came from {}.",
+                platform.label(),
+                english_name(*platform)
             )
         })
         .collect();
-    let targets: Vec<_> = platforms
+    let mut targets: Vec<String> = platforms
         .iter()
-        .map(|platform| format!("or \"{}\"", platform.as_str()))
+        .map(|platform| format!("\"{}\"", platform.as_str()))
         .collect();
-    let limits: Vec<_> = platforms
+    let mut limits: Vec<&str> = platforms
         .iter()
         .map(|platform| match platform {
             DingTalk => "Files over 20 MB cannot be delivered to DingTalk.",
             Feishu => {
                 "Files over 30 MB and images over 10 MB cannot be delivered to Feishu; send a larger image as a file."
             }
+            Device => "",
         })
         .collect();
+    if !terminals.is_empty() {
+        let list: Vec<_> = terminals
+            .iter()
+            .map(|(id, name)| format!("「{name}」 (device:{id})"))
+            .collect();
+        names.push(format!("voice terminals {}", list.join(", ")));
+        sources.push("Owner messages marked 来自语音终端「name」 were spoken to that terminal and your reply is read aloud there: answer in one or two short spoken sentences (about 50 Chinese characters), give only the conclusion, skip greetings, background and follow-up offers, and write numbers, times and units the way people say them.".to_owned());
+        targets.push("\"device\" or \"device:<terminal id>\"".to_owned());
+        limits.push("A voice terminal reads text aloud and cannot receive images or files: no tables, lists, headings, links, code, emoji, symbols or Markdown there. When the answer needs details, say the conclusion on the terminal and put the details in \"builtin\".");
+    }
+    let default = match default {
+        assistant_protocol::AssistantDefaultChannel::Builtin => "the builtin chat".to_owned(),
+        assistant_protocol::AssistantDefaultChannel::Platform { platform } => {
+            english_name(*platform).to_owned()
+        }
+        assistant_protocol::AssistantDefaultChannel::Device { device_id } => terminals
+            .iter()
+            .find(|(id, _)| id == device_id)
+            .map_or_else(
+                || "the builtin chat".to_owned(),
+                |(_, name)| format!("the voice terminal 「{name}」"),
+            ),
+    };
+    limits.retain(|limit| !limit.is_empty());
     format!(
-        "The owner can also chat with you on {}. {} publish_message replies where the owner's latest message came from. Pass source_message_id to answer in the channel of a specific owner message, or target \"builtin\" {} when the owner asks for a channel. {} The tool result reports delivery; if parts failed, tell the owner briefly or send them another way.",
+        "The owner can also chat with you on {}. {} Without a target, publish_message answers in the channel of the owner message that started this turn; other messages (scheduled work, reports) go to the owner's default channel, currently {default}. Pass source_message_id to answer in the channel of a specific owner message, or target \"builtin\" or {} when the owner asks for a channel; that choice applies to that message only. {} The tool result reports delivery; if parts failed, tell the owner briefly or send them another way.",
         names.join(" and "),
         sources.join(" "),
-        targets.join(" "),
+        targets.join(" or "),
         limits.join(" "),
     )
 }
@@ -74,6 +101,7 @@ fn english_name(platform: assistant_protocol::AssistantChannelPlatform) -> &'sta
     match platform {
         assistant_protocol::AssistantChannelPlatform::DingTalk => "DingTalk",
         assistant_protocol::AssistantChannelPlatform::Feishu => "Feishu",
+        assistant_protocol::AssistantChannelPlatform::Device => "a voice terminal",
     }
 }
 
@@ -164,6 +192,8 @@ pub(crate) struct ChatReply {
     group: Option<assistant_protocol::AssistantGroupId>,
     /// 本轮由其他助理在群里 @ 触发时为该助理；受限助理只能 @ 它。
     answering: Option<AssistantId>,
+    /// v0.37.0：本轮由主人私聊来信触发时为该来信序号；未指定去向的回复回到本轮主人来信的渠道。
+    owner_source: Option<i64>,
 }
 
 impl ChatReply {
@@ -232,9 +262,13 @@ impl ChatReply {
                     Some(&c.contact_id) == message.contact_id.as_ref()
                         && c.group_reception.is_some()
                 });
+        let owner_source = (message.sender == assistant_protocol::AssistantChatSender::Owner
+            && message.contact_id.is_none())
+        .then_some(message.sequence);
         Ok(Some(Arc::new(Self {
             quote: is_group.then_some(message.message_id),
             speaker: message.speaker,
+            owner_source,
             ..Self::default()
         })))
     }
@@ -283,7 +317,7 @@ pub(crate) struct PublishInput {
     /// Ordered content for one message. Use image to display a picture or file to deliver a download.
     parts: Vec<PublishPart>,
     reply_to_message_id: Option<String>,
-    /// Optional owner channel: "builtin", "dingtalk" or "feishu". Omit to reply where the owner last wrote.
+    /// Optional owner channel: "builtin", "dingtalk", "feishu", "device" (a voice terminal) or "device:<terminal id>". Omit it to answer in the channel of the owner message that started this turn; anything else (scheduled work, reports) goes to the owner's default channel. Messages to a voice terminal are read aloud: write one or two short spoken sentences (about 50 Chinese characters) with only the conclusion, without tables, lists, links, code, emoji or Markdown. Put long content or files in "builtin" and say so briefly on the terminal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     target: Option<String>,
     /// Optional owner message ID whose channel should receive this reply without quoting it.
@@ -780,24 +814,35 @@ impl Tool for PublishTool {
                     .await
                 }
                 None => {
+                    let devices = runtime
+                        .as_ref()
+                        .map(|r| r.assistant_devices(&self.assistant))
+                        .unwrap_or_default();
                     super::outbound::resolve_destination(
                         self.store.as_ref(),
                         port.as_ref(),
-                        &self.assistant,
-                        input.target.as_deref(),
-                        input.source.as_ref(),
-                        input.reply.as_ref(),
-                        &kinds,
+                        super::outbound::DestinationRequest {
+                            assistant: &self.assistant,
+                            devices: &devices,
+                            target: input.target.as_deref(),
+                            source: input.source.as_ref(),
+                            reply_to: input.reply.as_ref(),
+                            run_source: self.reply.as_ref().and_then(|r| r.owner_source),
+                            parts: &kinds,
+                        },
                     )
                     .await
                 }
             }
             .map_err(|error| match error {
                 super::outbound::DestinationError::TargetUnavailable => ToolError::invalid_input(
-                    "target_unavailable: that channel is not connected or has no paired owner",
+                    "target_unavailable: that channel is not connected or has no paired owner, or that terminal is not yours",
                 ),
                 super::outbound::DestinationError::UnknownTarget => ToolError::invalid_input(
-                    "target must be \"builtin\", \"dingtalk\" or \"feishu\"",
+                    "target must be \"builtin\", \"dingtalk\", \"feishu\", \"device\" or \"device:<terminal id>\"",
+                ),
+                super::outbound::DestinationError::AmbiguousDevice => ToolError::invalid_input(
+                    "this assistant has several voice terminals: use target \"device:<terminal id>\"",
                 ),
                 super::outbound::DestinationError::SourceNotFound => {
                     ToolError::invalid_input("source_message_id was not found in this chat")
@@ -810,11 +855,13 @@ impl Tool for PublishTool {
                 super::outbound::Destination::Builtin => (None, Vec::new()),
                 super::outbound::Destination::External {
                     platform,
+                    device_id,
                     fragments,
                 } => (
                     Some(crate::ChatChannel {
                         platform,
                         remote_message_id: None,
+                        device_id,
                     }),
                     fragments,
                 ),
@@ -928,4 +975,29 @@ fn publication_result(message: &assistant_protocol::AssistantChatMessage) -> Str
         "issues": delivery.issues,
     })
     .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// v0.37.0：终端口语要求与新的缺省规则写在提示词里，Runtime 不截断内容。
+    #[test]
+    fn prompts_describe_spoken_terminal_replies_and_the_default_channel() {
+        let device = assistant_protocol::DeviceId::new("device-hall").unwrap();
+        let rules = channel_instructions(
+            &[],
+            &[(device.clone(), "门厅".to_owned())],
+            &assistant_protocol::AssistantDefaultChannel::Device { device_id: device },
+        );
+        assert!(rules.contains("device:device-hall"));
+        assert!(rules.contains("one or two short spoken sentences"));
+        assert!(rules.contains("the channel of the owner message that started this turn"));
+        assert!(rules.contains("currently the voice terminal 「门厅」"));
+        assert!(!rules.contains("latest message came from"));
+
+        let schema = serde_json::to_string(&schemars::schema_for!(PublishInput)).unwrap();
+        assert!(schema.contains("read aloud"));
+        assert!(schema.contains("default channel"));
+    }
 }

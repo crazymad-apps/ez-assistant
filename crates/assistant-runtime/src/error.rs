@@ -34,6 +34,12 @@ pub enum RuntimeError {
     AssistantChannelConflict(crate::ChannelInsertConflict),
     #[error("assistant channel was not found")]
     AssistantChannelNotFound,
+    /// v0.37.0：终端已属于另一个助理，需先从原助理移出。
+    #[error("device belongs to another assistant")]
+    DeviceAssignedElsewhere,
+    /// v0.37.0：终端未加入任何助理（或所属助理已删除），来信无处可去。
+    #[error("device is not assigned to an assistant")]
+    DeviceUnassigned,
     #[error("assistant confirmation was already resolved or expired")]
     AssistantConfirmationAlreadyResolved,
     #[error("assistant confirmation attachment changed or is unavailable")]
@@ -369,6 +375,14 @@ impl RuntimeError {
             Self::AssistantChannelNotFound => RuntimeErrorInfo::new(
                 RuntimeErrorCode::InvalidRequest,
                 "assistant channel was not found",
+            ),
+            Self::DeviceAssignedElsewhere => RuntimeErrorInfo::new(
+                RuntimeErrorCode::Conflict,
+                "这台终端已属于其他助理，请先从原助理的渠道中移出。",
+            ),
+            Self::DeviceUnassigned => RuntimeErrorInfo::new(
+                RuntimeErrorCode::InvalidRequest,
+                "这台终端还没有加入助理，请在助理的「渠道」中添加。",
             ),
             Self::AssistantConfirmationAlreadyResolved => {
                 RuntimeErrorInfo::new(RuntimeErrorCode::Conflict, "该待确认事项已处理或已失效。")

@@ -343,6 +343,21 @@ async fn dispatch_device_gateway(
                     .map_err(|error| error.to_protocol_info())?,
             })
         }
+        DeviceGatewayCommand::AssignDevice(request) => {
+            services
+                .runtime
+                .assign_paired_device(request.device_id, request.assistant_id)
+                .await
+                .map_err(|error| error.to_protocol_info())?;
+            services.device_gateway.notify_changed();
+            DeviceGatewayCommandResult::AssignDevice(DeviceGatewayMutationResult {
+                snapshot: services
+                    .device_gateway
+                    .snapshot()
+                    .await
+                    .map_err(|error| error.to_protocol_info())?,
+            })
+        }
         DeviceGatewayCommand::RevokeDevice(request) => {
             services
                 .runtime

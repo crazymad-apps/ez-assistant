@@ -27,7 +27,7 @@ impl StorageEngine {
             .connection
             .prepare(
                 "SELECT device_id, display_name, public_key, lifecycle,
-                        paired_at_ms, updated_at_ms, revoked_at_ms
+                        paired_at_ms, updated_at_ms, revoked_at_ms, assistant_id
                  FROM devices ORDER BY paired_at_ms, device_id",
             )
             .map_err(|source| internal_error("devices could not be queried", source))?;
@@ -41,6 +41,7 @@ impl StorageEngine {
                     row.get::<_, i64>(4)?,
                     row.get::<_, i64>(5)?,
                     row.get::<_, Option<i64>>(6)?,
+                    row.get::<_, Option<String>>(7)?,
                 ))
             })
             .map_err(|source| internal_error("devices could not be read", source))?;
@@ -53,6 +54,7 @@ impl StorageEngine {
                 paired_at_ms,
                 updated_at_ms,
                 revoked_at_ms,
+                assistant_id,
             ) = row.map_err(|source| internal_error("device row could not be read", source))?;
             if display_name.trim().is_empty() {
                 return Err(invalid_data("stored device display name is invalid"));
@@ -74,6 +76,12 @@ impl StorageEngine {
                 paired_at_ms,
                 updated_at_ms,
                 revoked_at_ms,
+                assistant_id: assistant_id
+                    .map(assistant_protocol::AssistantId::new)
+                    .transpose()
+                    .map_err(|source| {
+                        invalid_data_with_source("stored device assistant id is invalid", source)
+                    })?,
             })
         })
         .collect()
@@ -93,42 +101,20 @@ impl StorageEngine {
         let existing = self
             .connection
             .query_row(
-                "SELECT display_name, public_key, lifecycle, paired_at_ms, updated_at_ms, revoked_at_ms
-                 FROM devices WHERE device_id = ?1",
+                "SELECT public_key, lifecycle FROM devices WHERE device_id = ?1",
                 [device.device_id.as_str()],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, Vec<u8>>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, i64>(3)?,
-                        row.get::<_, i64>(4)?,
-                        row.get::<_, Option<i64>>(5)?,
-                    ))
-                },
+                |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, String>(1)?)),
             )
             .optional()
             .map_err(|source| internal_error("device identity could not be queried", source))?;
-        if let Some((
-            display_name,
-            public_key,
-            lifecycle,
-            paired_at_ms,
-            updated_at_ms,
-            revoked_at_ms,
-        )) = existing
-        {
+        if let Some((public_key, lifecycle)) = existing {
             // 配对完成响应可能因重试而重复到达，完全相同的活跃身份应返回原记录。
             if lifecycle == "paired" && public_key.as_slice() == device.public_key.as_bytes() {
-                return Ok(PairedDevice {
-                    device_id: device.device_id,
-                    display_name,
-                    public_key: device.public_key,
-                    lifecycle: DeviceLifecycle::Paired,
-                    paired_at_ms,
-                    updated_at_ms,
-                    revoked_at_ms,
-                });
+                return self
+                    .load_devices()?
+                    .into_iter()
+                    .find(|stored| stored.device_id == device.device_id)
+                    .ok_or_else(|| invalid_data("paired device could not be loaded"));
             }
             // 硬件终端使用持久化 Ed25519 密钥对：解除配对后由用户显式重新配对时，原地重新激活原身份。
             if lifecycle == "revoked" && public_key.as_slice() == device.public_key.as_bytes() {
@@ -136,12 +122,14 @@ impl StorageEngine {
                     .execute(
                         "UPDATE devices
                          SET display_name = ?1, lifecycle = 'paired',
-                             paired_at_ms = ?2, updated_at_ms = ?2, revoked_at_ms = NULL
+                             paired_at_ms = ?2, updated_at_ms = ?2, revoked_at_ms = NULL,
+                             assistant_id = ?4
                          WHERE device_id = ?3 AND lifecycle = 'revoked'",
                         params![
                             device.display_name,
                             device.paired_at_ms,
                             device.device_id.as_str(),
+                            device.assistant_id.as_ref().map(|id| id.as_str()),
                         ],
                     )
                     .map_err(|source| {
@@ -155,6 +143,7 @@ impl StorageEngine {
                     paired_at_ms: device.paired_at_ms,
                     updated_at_ms: device.paired_at_ms,
                     revoked_at_ms: None,
+                    assistant_id: device.assistant_id,
                 });
             }
             return Err(conflict("device identity already exists"));
@@ -177,13 +166,14 @@ impl StorageEngine {
             .execute(
                 "INSERT INTO devices (
                     device_id, display_name, public_key, lifecycle,
-                    paired_at_ms, updated_at_ms, revoked_at_ms
-                 ) VALUES (?1, ?2, ?3, 'paired', ?4, ?4, NULL)",
+                    paired_at_ms, updated_at_ms, revoked_at_ms, assistant_id
+                 ) VALUES (?1, ?2, ?3, 'paired', ?4, ?4, NULL, ?5)",
                 params![
                     device.device_id.as_str(),
                     device.display_name,
                     device.public_key.as_bytes().as_slice(),
                     device.paired_at_ms,
+                    device.assistant_id.as_ref().map(|id| id.as_str()),
                 ],
             )
             .map_err(|source| database_write_error("device could not be registered", source))?;
@@ -195,6 +185,7 @@ impl StorageEngine {
             paired_at_ms: device.paired_at_ms,
             updated_at_ms: device.paired_at_ms,
             revoked_at_ms: None,
+            assistant_id: device.assistant_id,
         })
     }
 
@@ -288,7 +279,8 @@ impl StorageEngine {
         if changed {
             transaction
                 .execute(
-                    "UPDATE devices SET lifecycle = 'revoked', updated_at_ms = ?1, revoked_at_ms = ?1
+                    "UPDATE devices SET lifecycle = 'revoked', updated_at_ms = ?1, revoked_at_ms = ?1,
+                         assistant_id = NULL
                      WHERE device_id = ?2 AND lifecycle = 'paired'",
                     params![change.revoked_at_ms, change.device_id.as_str()],
                 )
@@ -307,6 +299,40 @@ impl StorageEngine {
             cleared_session_ids,
             changed,
         })
+    }
+
+    /// v0.37.0：设置或清除终端归属。只改已配对终端；相同值不更新时间。
+    ///
+    /// 助理是否存在、是否需要先移出由 Runtime 在设备变更门内判定；外键兜底拒绝不存在的助理。
+    pub(super) fn assign_device(
+        &mut self,
+        change: assistant_runtime::DeviceAssignment,
+    ) -> StorageResult<PairedDevice> {
+        let assistant = change.assistant_id.as_ref().map(|id| id.as_str());
+        let paired = self
+            .connection
+            .query_row(
+                "SELECT 1 FROM devices WHERE device_id = ?1 AND lifecycle = 'paired'",
+                [change.device_id.as_str()],
+                |_| Ok(()),
+            )
+            .optional()
+            .map_err(|source| internal_error("device lifecycle could not be queried", source))?
+            .is_some();
+        if !paired {
+            return Err(conflict("device is not paired"));
+        }
+        self.connection
+            .execute(
+                "UPDATE devices SET assistant_id = ?1, updated_at_ms = ?2
+                 WHERE device_id = ?3 AND assistant_id IS NOT ?1",
+                params![assistant, change.changed_at_ms, change.device_id.as_str()],
+            )
+            .map_err(|source| database_write_error("device could not be assigned", source))?;
+        self.load_devices()?
+            .into_iter()
+            .find(|device| device.device_id == change.device_id)
+            .ok_or_else(|| invalid_data("assigned device could not be loaded"))
     }
 
     /// 设置当前活跃 Controller 的 PC 输出托管目标。

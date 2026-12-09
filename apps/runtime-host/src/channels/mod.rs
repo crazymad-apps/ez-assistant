@@ -545,15 +545,20 @@ impl Shared {
 /// Runtime 使用的外部投递端口；由 Host 渠道服务实现平台分段与发送。
 pub(crate) struct ChannelPort {
     shared: Arc<Shared>,
+    /// v0.37.0：发往语音终端的分段交给设备网关。
+    devices: crate::device::DeviceGatewayHandle,
 }
 
 impl assistant_runtime::ChatChannelPort for ChannelPort {
     fn plan(
         &self,
-        _platform: AssistantChannelPlatform,
+        platform: AssistantChannelPlatform,
         parts: &[assistant_runtime::ChatPartKind],
     ) -> Vec<assistant_runtime::PlannedFragment> {
-        platform::plan(parts)
+        match platform {
+            AssistantChannelPlatform::Device => platform::plan_device(parts),
+            _ => platform::plan(parts),
+        }
     }
 
     fn send(
@@ -561,8 +566,17 @@ impl assistant_runtime::ChatChannelPort for ChannelPort {
         request: assistant_runtime::ChannelSendRequest,
     ) -> assistant_runtime::ChannelSendFuture {
         let shared = self.shared.clone();
+        let devices = self.devices.clone();
         Box::pin(async move {
-            let channel = &request.channel;
+            if let assistant_runtime::ChannelRecipient::Device(device_id) = &request.recipient {
+                return send_to_device(&devices, device_id, request.kind, request.content).await;
+            }
+            let Some(channel) = &request.channel else {
+                return assistant_runtime::ChannelSendOutcome::Rejected {
+                    code: "channel_removed".to_owned(),
+                    retryable: false,
+                };
+            };
             let client = shared.send_client(channel);
             let result = client
                 .lock()
@@ -608,10 +622,42 @@ impl assistant_runtime::ChatChannelPort for ChannelPort {
     }
 }
 
+/// 终端只接收文字：文字分段合并后交给网关，图片与文件明确拒绝（消息汇总为部分送达）。
+async fn send_to_device(
+    devices: &crate::device::DeviceGatewayHandle,
+    device_id: &assistant_protocol::DeviceId,
+    kind: assistant_runtime::ChatFragmentKind,
+    content: Vec<assistant_runtime::OutboundPart>,
+) -> assistant_runtime::ChannelSendOutcome {
+    let text = content
+        .into_iter()
+        .filter_map(|part| match part {
+            assistant_runtime::OutboundPart::Text(text) => Some(text),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    if kind != assistant_runtime::ChatFragmentKind::Text || text.trim().is_empty() {
+        return assistant_runtime::ChannelSendOutcome::Rejected {
+            code: "unsupported_on_device".to_owned(),
+            retryable: false,
+        };
+    }
+    let outcome = devices.deliver_chat(device_id, text).await;
+    if let assistant_runtime::ChannelSendOutcome::Rejected { code, .. } = &outcome {
+        eprintln!("event=device_chat_rejected code={code}");
+    }
+    outcome
+}
+
 impl ChannelHandle {
-    /// 供 Runtime 接入的投递端口。
-    pub(crate) fn port(&self) -> Arc<dyn assistant_runtime::ChatChannelPort> {
+    /// 供 Runtime 接入的投递端口；发往终端的分段转交设备网关。
+    pub(crate) fn port(
+        &self,
+        devices: crate::device::DeviceGatewayHandle,
+    ) -> Arc<dyn assistant_runtime::ChatChannelPort> {
         Arc::new(ChannelPort {
+            devices,
             shared: self.shared.clone(),
         })
     }
@@ -831,6 +877,7 @@ impl ChannelHandle {
                         AssistantChannelPlatform::Feishu => {
                             "飞书拒绝了这组凭据：请核对 App ID 与 App Secret。"
                         }
+                        AssistantChannelPlatform::Device => "语音终端不需要应用凭据。",
                     },
                 ))
             }

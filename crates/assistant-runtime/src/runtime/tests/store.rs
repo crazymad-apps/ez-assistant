@@ -676,6 +676,13 @@ impl RuntimeStore for FaultInjectingStore {
         self.inner.revoke_device(change)
     }
 
+    fn assign_device(
+        &self,
+        change: crate::DeviceAssignment,
+    ) -> StoreFuture<'_, crate::PairedDevice> {
+        self.inner.assign_device(change)
+    }
+
     fn set_pc_output_hosting(&self, change: crate::PcOutputHostingChange) -> StoreFuture<'_, bool> {
         self.inner.set_pc_output_hosting(change)
     }

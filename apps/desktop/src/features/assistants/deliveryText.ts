@@ -14,14 +14,27 @@ const issueText: Record<string, string> = {
   file_empty: '文件为空',
   channel_removed: '渠道已断开',
   recipient_rejected: '平台拒收',
+  unsupported_on_device: '终端只能播报文字',
+  device_offline: '终端离线',
+  device_removed: '终端已移出',
+  device_busy: '终端繁忙',
+  device_output_unavailable: '终端不能显示或播报',
   rate_limited: '发送过于频繁',
   unknown: '已发出但未拿到结果',
 };
 
-/** 气泡下的投递说明：去向与汇总状态。 */
-export function deliveryLabel(message: AssistantChatMessage) {
+/** 消息所在渠道的名称：语音终端显示终端当前名称（找不到时用“语音终端”）。 */
+export function channelName(message: AssistantChatMessage, terminals: ReadonlyMap<string, string>) {
   if (!message.channel) return '';
-  const platform = platformName[message.channel];
+  if (message.channel === 'device' && message.channel_device_id) {
+    return terminals.get(message.channel_device_id) ?? platformName.device;
+  }
+  return platformName[message.channel];
+}
+
+/** 气泡下的投递说明：去向与汇总状态。 */
+export function deliveryLabel(message: AssistantChatMessage, platform = channelName(message, new Map())) {
+  if (!message.channel) return '';
   const state = message.delivery?.state ?? 'pending';
   if (state === 'pending' || state === 'accepted' || state === 'failed') return stateText[state] + platform;
   return platform + stateText[state];

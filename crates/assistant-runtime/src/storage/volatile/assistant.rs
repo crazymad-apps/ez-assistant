@@ -163,6 +163,11 @@ impl VolatileRuntimeStore {
             .retain(|_, contact| contact.assistant_id != id);
         state.assistant_memories.remove(&id);
         state.matters.retain(|_, matter| matter.assistant_id != id);
+        for device in state.devices.values_mut() {
+            if device.assistant_id.as_ref() == Some(&id) {
+                device.assistant_id = None;
+            }
+        }
         state.matter_digests.remove(&id);
         state.remove_group_member(&id);
         let target = assistant_protocol::ScheduleReportTarget::Assistant {

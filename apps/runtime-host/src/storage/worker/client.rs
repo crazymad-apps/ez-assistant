@@ -1139,6 +1139,16 @@ impl RuntimeStore for LocalRuntimeStore {
         })
     }
 
+    fn assign_device(
+        &self,
+        change: assistant_runtime::DeviceAssignment,
+    ) -> StoreFuture<'_, PairedDevice> {
+        Box::pin(async move {
+            self.request(|reply| Command::AssignDevice { change, reply })
+                .await
+        })
+    }
+
     fn set_pc_output_hosting(&self, change: PcOutputHostingChange) -> StoreFuture<'_, bool> {
         Box::pin(async move {
             self.request(|reply| Command::SetPcOutputHosting { change, reply })

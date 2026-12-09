@@ -107,6 +107,10 @@ pub struct DeviceSummarySnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub connection: Option<DeviceConnectionSnapshot>,
+    /// v0.37.0：终端所属的助理；缺省为未归属。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub assistant_id: Option<crate::AssistantId>,
 }
 
 /// 已连接但尚未完成用户确认的配对候选。
@@ -240,6 +244,10 @@ pub struct ConfirmDevicePairingRequest {
     #[ts(optional, type = "string | null")]
     pub pairing_code: Option<SecretValue>,
     pub display_name: Option<String>,
+    /// v0.37.0：在助理渠道中配对时的归属助理；配对与归属一起登记。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub assistant_id: Option<crate::AssistantId>,
 }
 
 /// 用户在桌面端拒绝一次待确认的配对请求。
@@ -257,6 +265,10 @@ pub struct ConnectDiscoveredDeviceRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub display_name: Option<String>,
+    /// v0.37.0：从助理渠道连接时的归属助理。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub assistant_id: Option<crate::AssistantId>,
 }
 
 /// 修改已配对设备显示名称的请求。
@@ -265,6 +277,14 @@ pub struct ConnectDiscoveredDeviceRequest {
 pub struct RenameDeviceRequest {
     pub device_id: DeviceId,
     pub display_name: String,
+}
+
+/// v0.37.0：把已配对终端加入助理，或以 `None` 移出；已属于其他助理时需先移出。
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[ts(export_to = "assistant-protocol.ts")]
+pub struct AssignDeviceRequest {
+    pub device_id: DeviceId,
+    pub assistant_id: Option<crate::AssistantId>,
 }
 
 /// 吊销设备持久身份并断开其当前连接的请求。
@@ -580,6 +600,7 @@ pub enum DeviceGatewayCommand {
     ConnectDiscoveredDevice(ConnectDiscoveredDeviceRequest),
     RenameDevice(RenameDeviceRequest),
     RevokeDevice(RevokeDeviceRequest),
+    AssignDevice(AssignDeviceRequest),
     GetSpeechConfiguration(GetSpeechConfigurationRequest),
     UpdateSpeechConfiguration(UpdateSpeechConfigurationRequest),
     SaveAsrProfile(SaveAsrProfileRequest),
@@ -611,6 +632,7 @@ pub enum DeviceGatewayCommandResult {
     ConnectDiscoveredDevice(DeviceGatewayMutationResult),
     RenameDevice(DeviceGatewayMutationResult),
     RevokeDevice(DeviceGatewayMutationResult),
+    AssignDevice(DeviceGatewayMutationResult),
     GetSpeechConfiguration(SpeechConfigurationSnapshot),
     UpdateSpeechConfiguration(UpdateSpeechConfigurationResult),
     SaveAsrProfile(UpdateSpeechConfigurationResult),
@@ -631,6 +653,7 @@ mod tests {
             pairing_request_id: "pairing-1".to_owned(),
             pairing_code: Some(SecretValue::new("123456".to_owned())),
             display_name: Some("客厅终端".to_owned()),
+            assistant_id: None,
         });
         let value = serde_json::to_value(&command).expect("serialize command");
         assert_eq!(value["type"], "confirm_pairing");
@@ -642,6 +665,7 @@ mod tests {
             pairing_request_id: "pairing-2".to_owned(),
             pairing_code: None,
             display_name: None,
+            assistant_id: None,
         });
         let direct_value = serde_json::to_value(&direct).expect("serialize direct confirm");
         assert_eq!(
@@ -668,6 +692,7 @@ mod tests {
             pairing_request_id: "pairing-1".to_owned(),
             pairing_code: Some(SecretValue::new("123456".to_owned())),
             display_name: None,
+            assistant_id: None,
         });
         let debug = format!("{command:?}");
         assert!(debug.contains("<redacted>"));

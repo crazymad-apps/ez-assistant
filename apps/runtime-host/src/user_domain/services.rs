@@ -318,7 +318,7 @@ pub(super) async fn initialize(
         owner.paths.user_root.join("data/staging/uploads"),
     );
     // 渠道服务就绪后接入投递端口；Runtime 随即恢复上次未完成的外部投递。
-    runtime.attach_chat_channel_port(channel_handle.port());
+    runtime.attach_chat_channel_port(channel_handle.port(gateway_handle.clone()));
     startup.ready(ReadyServices {
         paths,
         cancellation: owner.cancellation.clone(),

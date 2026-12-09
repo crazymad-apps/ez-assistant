@@ -11,6 +11,8 @@ use crate::{
 };
 
 /// 外部渠道平台。
+///
+/// `Device`（v0.37.0）是助理的语音终端：只用于消息标注与去向，不进入连接表，因此不在 `ALL` 中。
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize, TS)]
 #[ts(export_to = "assistant-protocol.ts")]
 #[serde(rename_all = "snake_case")]
@@ -18,6 +20,7 @@ pub enum AssistantChannelPlatform {
     #[serde(rename = "dingtalk")]
     DingTalk,
     Feishu,
+    Device,
 }
 
 impl AssistantChannelPlatform {
@@ -28,6 +31,7 @@ impl AssistantChannelPlatform {
         match self {
             Self::DingTalk => "dingtalk",
             Self::Feishu => "feishu",
+            Self::Device => "device",
         }
     }
 
@@ -37,11 +41,17 @@ impl AssistantChannelPlatform {
             .find(|platform| platform.as_str() == value)
     }
 
+    /// 消息标注中的平台：可连接的平台加语音终端。
+    pub fn parse_any(value: &str) -> Option<Self> {
+        Self::parse(value).or((value == Self::Device.as_str()).then_some(Self::Device))
+    }
+
     /// 面向用户的平台名。
     pub fn label(self) -> &'static str {
         match self {
             Self::DingTalk => "钉钉",
             Self::Feishu => "飞书",
+            Self::Device => "语音终端",
         }
     }
 }

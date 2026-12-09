@@ -421,6 +421,7 @@ impl VolatileRuntimeStore {
                     && existing.public_key == device.public_key
                 {
                     existing.display_name = device.display_name;
+                    existing.assistant_id = device.assistant_id;
                     existing.lifecycle = DeviceLifecycle::Paired;
                     existing.paired_at_ms = device.paired_at_ms;
                     existing.updated_at_ms = device.paired_at_ms;
@@ -444,6 +445,7 @@ impl VolatileRuntimeStore {
                 paired_at_ms: device.paired_at_ms,
                 updated_at_ms: device.paired_at_ms,
                 revoked_at_ms: None,
+                assistant_id: device.assistant_id,
             };
             state.devices.insert(device.device_id, stored.clone());
             Ok(stored)
@@ -493,6 +495,7 @@ impl VolatileRuntimeStore {
                 device.updated_at_ms = change.revoked_at_ms;
                 device.revoked_at_ms = Some(change.revoked_at_ms);
             }
+            device.assistant_id = None;
             let device = device.clone();
             let mut cleared_session_ids = Vec::new();
             for session in state.sessions.values_mut() {
@@ -510,6 +513,27 @@ impl VolatileRuntimeStore {
                 cleared_session_ids,
                 changed,
             })
+        })
+    }
+
+    pub(super) fn assign_device(
+        &self,
+        change: crate::DeviceAssignment,
+    ) -> StoreFuture<'_, PairedDevice> {
+        Box::pin(async move {
+            let mut state = self.lock()?;
+            let device = state
+                .devices
+                .get_mut(&change.device_id)
+                .ok_or_else(|| conflict("device does not exist"))?;
+            if device.lifecycle != DeviceLifecycle::Paired {
+                return Err(conflict("device is revoked"));
+            }
+            if device.assistant_id != change.assistant_id {
+                device.assistant_id = change.assistant_id;
+                device.updated_at_ms = change.changed_at_ms;
+            }
+            Ok(device.clone())
         })
     }
 

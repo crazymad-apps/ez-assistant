@@ -99,3 +99,18 @@
   height: 24px;
   border-radius: var(--ez-radius-small);
 }
+
+// 默认渠道：标签与当前值同行，说明另起一行。
+.default_channel {
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  align-items: baseline;
+  gap: 4px 8px;
+  margin-top: 8px;
+  font-size: 13px;
+
+  > p {
+    grid-column: 1 / -1;
+    margin: 0;
+  }
+}

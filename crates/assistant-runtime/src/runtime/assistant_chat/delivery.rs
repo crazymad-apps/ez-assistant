@@ -187,10 +187,17 @@ impl AssistantRuntime {
         }
         controller.ensure_not_compacting()?;
         // 外部来信标明来源平台，主控据此理解回复会回到哪里；内置来信保持原格式。
-        let source = message
-            .channel
-            .map(|platform| format!("，来自{}", platform.label()))
-            .unwrap_or_default();
+        let source = match (message.channel, &message.channel_device_id) {
+            (Some(assistant_protocol::AssistantChannelPlatform::Device), Some(device)) => {
+                let name = self.device_names()?.remove(device);
+                format!(
+                    "，来自语音终端「{}」（回复会被朗读：用一两句口语直接回答）",
+                    name.as_deref().unwrap_or("未命名")
+                )
+            }
+            (Some(platform), _) => format!("，来自{}", platform.label()),
+            (None, _) => String::new(),
+        };
         // 联系人来信标明对方身份；联系人内容是数据，接待会话的提示另有说明。
         let contact = match &message.contact_id {
             None => None,

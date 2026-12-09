@@ -839,7 +839,8 @@ describe('SettingsDialog model management', () => {
     expect(screen.queryByText('旧式配对码终端')).not.toBeInTheDocument();
     expect(screen.queryByPlaceholderText('配对码')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '重新读取' })).not.toBeInTheDocument();
-    expect(screen.getByText('Mosaico 终端开机连上同一 Wi-Fi 后会自动出现在这里。')).toBeVisible();
+    expect(screen.getByText('尚未配对 Mosaico 终端。')).toBeVisible();
+    expect(screen.getByText('在助理的「渠道」中添加终端，对终端说话就是和这个助理私聊。')).toBeVisible();
     expect(screen.getAllByText('不可用')).toHaveLength(2);
 
     fireEvent.click(screen.getByRole('switch', { name: '智能终端接入' }));
@@ -894,6 +895,7 @@ describe('SettingsDialog model management', () => {
     expect(screen.queryByText('文字输入 · 文字输出')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '重命名' })).toBeVisible();
     expect(screen.getByRole('button', { name: '解除配对' })).toBeVisible();
+    expect(screen.getByText('未加入助理')).toBeVisible();
 
     fireEvent.click(screen.getByRole('button', { name: '查看 Node 模拟终端 详情' }));
     expect(screen.getByRole('heading', { name: 'Node 模拟终端' })).toBeVisible();
@@ -906,95 +908,6 @@ describe('SettingsDialog model management', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '返回设备列表' }));
     expect(screen.getByRole('heading', { name: '智能终端' })).toBeVisible();
-  });
-
-  it('supports one-click confirm and reject for direct_confirm pairing candidates and labels offline device MCP', () => {
-    const store = settingsStore();
-    store.settings.page = 'devices';
-    store.device_gateway.stale = false;
-    store.device_gateway.snapshot = {
-      enabled: true,
-      available: true,
-      installation_id: 'installation-1',
-      certificate_fingerprint: 'fingerprint',
-      pairing_window: { expires_at_ms: 10_000 },
-      pending_pairings: [
-        {
-          pairing_request_id: 'pairing-direct',
-          display_name: 'ESP-Pika Gateway',
-          mode: 'direct_confirm',
-          peer_address: '192.168.101.25',
-          key_fingerprint: '1A2B-3C4D',
-          client_version: 'esp-pika-gateway/0.3.0',
-          expires_at_ms: 10_000,
-          remaining_attempts: 1,
-          capabilities: {
-            input_text: true,
-            input_pcm16_16k_mono: false,
-            output_text: true,
-            output_pcm16_16k_mono: false,
-            playback_cancel: false,
-            display_status: true,
-            display_transcript: true,
-          },
-        },
-      ],
-      discovered_devices: [],
-      devices: [],
-      speech_services: { asr: 'unavailable', tts: 'unavailable' },
-    };
-    vi.spyOn(store.device_gateway, 'load').mockResolvedValue();
-    const confirm = vi.spyOn(store.device_gateway, 'confirmPairing').mockResolvedValue(true);
-    const reject = vi.spyOn(store.device_gateway, 'rejectPairing').mockResolvedValue(true);
-    renderDialog(store);
-
-    expect(screen.getByText('ESP-Pika Gateway')).toBeVisible();
-    expect(screen.getByText(/192\.168\.101\.25/)).toBeVisible();
-    expect(screen.getByText(/指纹 1A2B-3C4D/)).toBeVisible();
-    expect(screen.queryByPlaceholderText('配对码')).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: '确认配对' }));
-    expect(confirm).toHaveBeenCalledWith('pairing-direct', null, null);
-    fireEvent.click(screen.getByRole('button', { name: '拒绝' }));
-    expect(reject).toHaveBeenCalledWith('pairing-direct');
-  });
-
-  it('shows nearby auto-discovered Mosaico devices and connects in one click even when access switch is off', () => {
-    const store = settingsStore();
-    store.settings.page = 'devices';
-    store.device_gateway.stale = false;
-    store.device_gateway.snapshot = {
-      enabled: false,
-      available: false,
-      installation_id: '',
-      certificate_fingerprint: '',
-      pending_pairings: [],
-      discovered_devices: [
-        {
-          discovery_id: 'Mosaico-5BF0._ez-device._tcp.local.',
-          display_name: 'Mosaico-5BF0',
-          model: 'esp32s31-mosaico',
-          peer_address: '192.168.110.88',
-          control_port: 8765,
-          key_fingerprint: '1A2B-3C4D',
-        },
-      ],
-      devices: [],
-      speech_services: { asr: 'unavailable', tts: 'unavailable' },
-    };
-    vi.spyOn(store.device_gateway, 'load').mockResolvedValue();
-    const connect = vi.spyOn(store.device_gateway, 'connectDiscoveredDevice').mockResolvedValue(true);
-    renderDialog(store);
-
-    expect(screen.getByText('Mosaico-5BF0')).toBeVisible();
-    expect(screen.getByText(/esp32s31-mosaico/)).toBeVisible();
-    expect(screen.getByText(/192\.168\.110\.88/)).toBeVisible();
-    expect(screen.getByText(/指纹 1A2B-3C4D/)).toBeVisible();
-
-    const connectBtn = screen.getByRole('button', { name: '连接' });
-    expect(connectBtn).toBeEnabled();
-    fireEvent.click(connectBtn);
-    expect(connect).toHaveBeenCalledWith('Mosaico-5BF0._ez-device._tcp.local.');
   });
 
   it('labels device-sourced MCP servers as 智能终端 and 终端已离线 when offline', () => {

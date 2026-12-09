@@ -257,6 +257,9 @@ impl TokenCache {
                 body["openConversationId"] = json!(account);
                 "groupMessages/send"
             }
+            ChannelRecipient::Device(_) => {
+                return Err(SendFailure::Rejected("unsupported_recipient".to_owned()));
+            }
         };
         let mut refresh = false;
         loop {

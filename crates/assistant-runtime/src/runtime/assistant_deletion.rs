@@ -277,6 +277,14 @@ impl AssistantRuntime {
             .finish_assistant_deletion(id.clone())
             .await
             .map_err(storage_error)?;
+        // 存储已在同一事务中把归属它的终端改为未归属，这里同步内存登记。
+        if let Ok(mut devices) = self.devices.write() {
+            for device in devices.values_mut() {
+                if device.assistant_id.as_ref() == Some(&id) {
+                    device.assistant_id = None;
+                }
+            }
+        }
         let mut removed = Vec::with_capacity(sessions.len());
         for session in sessions {
             self.retire_deleted_session(session.id())?;

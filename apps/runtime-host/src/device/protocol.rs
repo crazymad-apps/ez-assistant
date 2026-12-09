@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use assistant_protocol::{
     DeviceCapabilitiesSnapshot, DeviceSpeechServicesSnapshot, InputId, OutputPreferenceSnapshot,
-    RunId, RunStatus, SubmitInputResult,
+    RunId,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -306,8 +306,9 @@ fn default_cooldown_ms() -> u32 {
     1500
 }
 
+/// 说话停顿超过这个时长才算说完；太短会把句中停顿当成结束。
 fn default_speech_end_silence_ms() -> u32 {
-    500
+    1200
 }
 
 fn default_turn_commit_delay_ms() -> u32 {
@@ -832,29 +833,6 @@ pub(super) struct InputAccepted {
     pub(super) queue_state: String,
 }
 
-impl InputAccepted {
-    /// 只投影已提交的输入回执；暂存阶段没有执行身份，不能为设备补造 Run。
-    pub(super) fn from_submission(client_input_id: String, result: SubmitInputResult) -> Self {
-        let queue_state = match result.run.as_ref().map(|run| run.status) {
-            None => "queued",
-            Some(RunStatus::Accepted) => "accepted",
-            Some(RunStatus::Running) => "running",
-            Some(RunStatus::Cancelling) => "cancelling",
-            Some(RunStatus::Completed) => "completed",
-            Some(RunStatus::Failed) => "failed",
-            Some(RunStatus::Cancelled) => "cancelled",
-            Some(RunStatus::Interrupted) => "interrupted",
-            Some(RunStatus::CompactionRequired) => "compaction_required",
-        };
-        Self {
-            client_input_id,
-            input_id: result.input_id,
-            run_id: result.run.map(|run| run.run_id),
-            queue_state: queue_state.to_owned(),
-        }
-    }
-}
-
 /// Host 已完整接管一段上行 PCM；终端可释放该段本地缓存。
 ///
 /// 这不是 Runtime Input 的确认，也不表示已经发起 LLM Run。
@@ -938,24 +916,6 @@ pub(super) enum ProtocolError {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn queued_acknowledgement_does_not_invent_a_run() {
-        let acknowledgement = InputAccepted::from_submission(
-            "device-input".to_owned(),
-            SubmitInputResult {
-                user_message: None,
-                generation: None,
-                not_executed: None,
-                input_id: InputId::new("queued-input").unwrap(),
-                run: None,
-            },
-        );
-        let json = serde_json::to_value(acknowledgement).unwrap();
-        assert_eq!(json["queue_state"], "queued");
-        assert_eq!(json["input_id"], "queued-input");
-        assert!(json["run_id"].is_null());
-    }
 
     #[derive(Deserialize)]
     struct EnvelopeFixture {

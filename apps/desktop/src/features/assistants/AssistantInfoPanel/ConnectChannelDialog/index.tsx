@@ -1,7 +1,7 @@
 import { useId, useRef, useState, type FormEvent, type MouseEvent } from 'react';
 import { observer } from 'mobx-react-lite';
 import { isTauri } from '@tauri-apps/api/core';
-import type { AssistantChannelPlatform, AssistantChannelSnapshot } from '@ez-assistant/protocol';
+import type { AssistantChannelSnapshot } from '@ez-assistant/protocol';
 import { Button } from '../../../../components/Button';
 import { Dialog } from '../../../../components/Dialog';
 import { TextInput } from '../../../../components/TextInput';
@@ -9,12 +9,12 @@ import { openExternalHttpUrl } from '../../../../native-bridge/openExternalUrl';
 import { useRootStore } from '../../../../stores/RootStoreContext';
 import { failureMessage } from '../../AssistantStore';
 import dialogStyles from '../../assistant.module.scss';
-import { platformName, platformSetup } from '../ChannelsSection/display';
+import { type ConnectablePlatform, platformName, platformSetup } from '../ChannelsSection/display';
 import styles from './index.module.scss';
 
 type ConnectChannelDialogProps = {
   readonly assistant_id: string;
-  readonly platform: AssistantChannelPlatform;
+  readonly platform: ConnectablePlatform;
   /** 更新已断开连接的凭据时，原应用的 ID。 */
   readonly current_client_id?: string;
   readonly on_close: () => void;

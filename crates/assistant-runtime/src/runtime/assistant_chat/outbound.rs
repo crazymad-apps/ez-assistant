@@ -10,7 +10,8 @@ use std::sync::{Arc, Weak};
 
 use assistant_protocol::{
     AssistantChannelPlatform, AssistantChatDeliveryState, AssistantChatMessage, AssistantChatPart,
-    AssistantChatSender, AssistantId, AssistantMessageId, RuntimeEvent,
+    AssistantChatSender, AssistantDefaultChannel, AssistantId, AssistantMessageId, DeviceId,
+    RuntimeEvent,
 };
 
 use super::*;
@@ -26,7 +27,7 @@ const MAX_SEND_ATTEMPTS: u32 = 3;
 const QUOTE_SUMMARY_CHARS: usize = 40;
 /// 来信引用的原文以此开头。
 const QUOTE_MARK: &str = "「引用」";
-/// 在 Runtime 最近的私聊中查找主人最近来信来源时的扫描范围。
+/// 在最近的私聊中查找本轮主人来信时的扫描范围。
 const SOURCE_SCAN_LIMIT: u32 = 50;
 
 /// 发布工具解析出的目的地。
@@ -34,6 +35,8 @@ pub(crate) enum Destination {
     Builtin,
     External {
         platform: AssistantChannelPlatform,
+        /// 平台为语音终端时的终端。
+        device_id: Option<DeviceId>,
         fragments: Vec<PlannedFragment>,
     },
 }
@@ -42,73 +45,148 @@ pub(crate) enum Destination {
 pub(crate) enum DestinationError {
     TargetUnavailable,
     UnknownTarget,
+    /// 指定了 `device`，但助理有多台终端、托管渠道也不是其中一台。
+    AmbiguousDevice,
     SourceNotFound,
     Storage(StoreError),
 }
 
-/// 按总体设计第七节解析目的地：显式目标 → 来源消息 → 引用消息 → 主人最近来信来源 → 内置 IM。
+/// 消息所在的渠道：平台与（语音终端时的）终端。
+type MessageChannel = (AssistantChannelPlatform, Option<DeviceId>);
+
+fn message_channel(message: &AssistantChatMessage) -> Option<MessageChannel> {
+    message
+        .channel
+        .map(|platform| (platform, message.channel_device_id.clone()))
+}
+
+fn default_channel(channel: &AssistantDefaultChannel) -> Option<MessageChannel> {
+    match channel {
+        AssistantDefaultChannel::Builtin => None,
+        AssistantDefaultChannel::Platform { platform } => Some((*platform, None)),
+        AssistantDefaultChannel::Device { device_id } => {
+            Some((AssistantChannelPlatform::Device, Some(device_id.clone())))
+        }
+    }
+}
+
+/// 一次发布的去向依据。
+pub(crate) struct DestinationRequest<'a> {
+    pub(crate) assistant: &'a AssistantId,
+    /// 归属该助理、仍处于配对状态的终端；终端是否在线由投递判定，不在这里改投。
+    pub(crate) devices: &'a [DeviceId],
+    pub(crate) target: Option<&'a str>,
+    pub(crate) source: Option<&'a AssistantMessageId>,
+    pub(crate) reply_to: Option<&'a AssistantMessageId>,
+    /// 触发本轮的主人私聊来信序号；本轮不是由主人私聊来信触发时为空。
+    pub(crate) run_source: Option<i64>,
+    pub(crate) parts: &'a [ChatPartKind],
+}
+
+/// v0.37.0 去向：显式目标 → 来源消息 → 引用消息 → 本轮主人来信的渠道 → 托管渠道。
 ///
-/// 隐式规则指向的外部渠道已断开或未配对主人时退回内置 IM（主人总能在桌面看到），不猜测其他受众。
+/// 本轮来源取本轮触发来信及之后并入本轮的主人私聊来信中最新的一条。定时任务、事项汇总等
+/// 不是由主人私聊触发的发布直接去托管渠道。隐式规则指向的渠道已断开、未配对主人或终端已
+/// 移出时退回内置私聊（主人总能在桌面看到），不猜测其他受众。
 pub(crate) async fn resolve_destination(
     store: &dyn RuntimeStore,
     port: Option<&Arc<dyn ChatChannelPort>>,
-    assistant: &AssistantId,
-    target: Option<&str>,
-    source: Option<&AssistantMessageId>,
-    reply_to: Option<&AssistantMessageId>,
-    parts: &[ChatPartKind],
+    request: DestinationRequest<'_>,
 ) -> Result<Destination, DestinationError> {
-    let available = |platform| async move {
-        let ready = port.is_some()
-            && store
-                .assistant_channels()
+    let DestinationRequest {
+        assistant,
+        devices,
+        target,
+        source,
+        reply_to,
+        run_source,
+        parts,
+    } = request;
+    let available = |channel: MessageChannel| async move {
+        if port.is_none() {
+            return Ok::<bool, DestinationError>(false);
+        }
+        if channel.0 == AssistantChannelPlatform::Device {
+            return Ok(channel.1.as_ref().is_some_and(|id| devices.contains(id)));
+        }
+        Ok(store
+            .assistant_channels()
+            .await
+            .map_err(DestinationError::Storage)?
+            .iter()
+            .any(|c| &c.assistant_id == assistant && c.platform == channel.0 && c.reaches_owner()))
+    };
+    let managed = || async {
+        Ok::<_, DestinationError>(
+            store
+                .assistants(crate::AssistantLookup::Id(assistant.clone()))
                 .await
                 .map_err(DestinationError::Storage)?
-                .iter()
-                .any(|c| {
-                    &c.assistant_id == assistant && c.platform == platform && c.reaches_owner()
-                });
-        Ok::<bool, DestinationError>(ready)
+                .pop()
+                .and_then(|row| default_channel(&row.item.assistant.default_channel)),
+        )
     };
-    let explicit = match target {
-        None => None,
-        Some("builtin") => return Ok(Destination::Builtin),
-        Some(value) => {
-            Some(AssistantChannelPlatform::parse(value).ok_or(DestinationError::UnknownTarget)?)
-        }
-    };
-    let platform = if let Some(platform) = explicit {
-        if !available(platform).await? {
+    let channel = if let Some(target) = target {
+        let channel = match target {
+            "builtin" => return Ok(Destination::Builtin),
+            "device" => {
+                let managed = managed()
+                    .await?
+                    .and_then(|(_, id)| id)
+                    .filter(|id| devices.contains(id));
+                let device = match (managed, devices) {
+                    (Some(id), _) => id,
+                    (None, [only]) => only.clone(),
+                    (None, []) => return Err(DestinationError::TargetUnavailable),
+                    (None, _) => return Err(DestinationError::AmbiguousDevice),
+                };
+                (AssistantChannelPlatform::Device, Some(device))
+            }
+            value => match value.strip_prefix("device:") {
+                Some(id) => (
+                    AssistantChannelPlatform::Device,
+                    Some(DeviceId::new(id).map_err(|_| DestinationError::UnknownTarget)?),
+                ),
+                None => (
+                    AssistantChannelPlatform::parse(value).ok_or(DestinationError::UnknownTarget)?,
+                    None,
+                ),
+            },
+        };
+        if !available(channel.clone()).await? {
             return Err(DestinationError::TargetUnavailable);
         }
-        Some(platform)
+        Some(channel)
     } else {
+        // 外层 Some 表示有隐式来源；内层 None 是内置私聊。
         let implied = if let Some(source) = source {
-            Some(
-                read_message(store, assistant, source)
+            Some(message_channel(
+                &read_message(store, assistant, source)
                     .await?
-                    .ok_or(DestinationError::SourceNotFound)?
-                    .channel,
-            )
+                    .ok_or(DestinationError::SourceNotFound)?,
+            ))
         } else if let Some(reply) = reply_to {
             read_message(store, assistant, reply)
                 .await?
-                .map(|m| m.channel)
+                .map(|m| message_channel(&m))
+        } else if let Some(since) = run_source {
+            run_owner_source(store, assistant, since).await?
         } else {
             None
         };
         let implied = match implied {
             Some(channel) => channel,
-            None => latest_owner_source(store, assistant).await?,
+            None => managed().await?,
         };
         match implied {
-            Some(platform) if available(platform).await? => Some(platform),
+            Some(channel) if available(channel.clone()).await? => Some(channel),
             _ => None,
         }
     };
-    Ok(match (platform, port) {
-        (Some(platform), Some(port)) => Destination::External {
+    Ok(match (channel, port) {
+        (Some((platform, device_id)), Some(port)) => Destination::External {
             platform,
+            device_id,
             fragments: port.plan(platform, parts),
         },
         _ => Destination::Builtin,
@@ -142,6 +220,7 @@ pub(crate) async fn contact_destination(
     Ok(match port {
         Some(port) => Destination::External {
             platform,
+            device_id: None,
             fragments: port.plan(platform, parts),
         },
         None => Destination::Builtin,
@@ -160,11 +239,13 @@ async fn read_message(
         .pop())
 }
 
-/// 主人最近一次私聊输入的来源；联系人来信与助理消息都不改变它。
-async fn latest_owner_source(
+/// 本轮主人来信的渠道：本轮触发来信及之后并入本轮的主人私聊来信中最新的一条。
+/// 联系人来信与助理消息都不算。
+async fn run_owner_source(
     store: &dyn RuntimeStore,
     assistant: &AssistantId,
-) -> Result<Option<AssistantChannelPlatform>, DestinationError> {
+    since: i64,
+) -> Result<Option<Option<MessageChannel>>, DestinationError> {
     Ok(store
         .chat_messages(
             assistant.clone(),
@@ -177,9 +258,9 @@ async fn latest_owner_source(
         .await
         .map_err(DestinationError::Storage)?
         .into_iter()
-        .max_by_key(|m| (m.sender == AssistantChatSender::Owner, m.sequence))
-        .filter(|m| m.sender == AssistantChatSender::Owner)
-        .and_then(|m| m.channel))
+        .filter(|m| m.sender == AssistantChatSender::Owner && m.sequence >= since)
+        .max_by_key(|m| m.sequence)
+        .map(|m| message_channel(&m)))
 }
 
 impl AssistantRuntime {
@@ -447,6 +528,41 @@ impl AssistantRuntime {
         let Some(platform) = message.channel else {
             return Ok(Err("channel_removed".to_owned()));
         };
+        // 语音终端不经连接表：终端已移出或撤销时不可达，在线与否由 Host 发送时判定。
+        if platform == AssistantChannelPlatform::Device {
+            let Some(device_id) = message.channel_device_id.clone().filter(|id| {
+                self.paired_device(id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|d| d.assistant_id.as_ref() == Some(assistant))
+            }) else {
+                return Ok(Err("device_removed".to_owned()));
+            };
+            let range =
+                delivery.fragment.part_start..delivery.fragment.part_end.min(message.parts.len());
+            let content = message.parts[range]
+                .iter()
+                .map(|part| match part {
+                    AssistantChatPart::Text { text } => OutboundPart::Text(text.clone()),
+                    AssistantChatPart::Image { file } => OutboundPart::Image {
+                        path: String::new(),
+                        name: file.original_name.clone(),
+                    },
+                    AssistantChatPart::File { file } => OutboundPart::File {
+                        path: String::new(),
+                        name: file.original_name.clone(),
+                        size_bytes: file.size_bytes,
+                    },
+                })
+                .collect();
+            return Ok(Ok(ChannelSendRequest {
+                channel: None,
+                recipient: ChannelRecipient::Device(device_id),
+                kind: delivery.fragment.kind,
+                content,
+                quote: None,
+            }));
+        }
         let channels = self.assistant_channels(Some(assistant)).await?;
         // 联系人私聊发往该联系人所在的连接；主人私聊发往已配对主人的连接。断开期间都不可达。
         let target = match &message.contact_id {
@@ -522,7 +638,7 @@ impl AssistantRuntime {
             None
         };
         Ok(Ok(ChannelSendRequest {
-            channel,
+            channel: Some(channel),
             recipient,
             kind: delivery.fragment.kind,
             content,

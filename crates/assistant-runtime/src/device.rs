@@ -1,6 +1,6 @@
 //! Runtime 持有的稳定设备登记事实。
 
-use assistant_protocol::{DeviceId, SessionId};
+use assistant_protocol::{AssistantId, DeviceId, SessionId};
 
 /// Runtime 持久设备登记的业务生命周期，与 Host 当前是否在线无关。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -41,6 +41,8 @@ pub struct PairedDevice {
     pub paired_at_ms: i64,
     pub updated_at_ms: i64,
     pub revoked_at_ms: Option<i64>,
+    /// v0.37.0：终端所属的助理；`None` 为未归属。撤销时清空。
+    pub assistant_id: Option<AssistantId>,
 }
 
 /// 完成配对协议后提交给 Store 的新设备登记。
@@ -52,6 +54,18 @@ pub struct NewPairedDevice {
     pub display_name: String,
     pub public_key: DevicePublicKey,
     pub paired_at_ms: i64,
+    /// 在助理渠道中配对时，配对与归属在同一次写入中完成。
+    pub assistant_id: Option<AssistantId>,
+}
+
+/// 把一台已配对终端加入助理或移出（`assistant_id` 为 `None`）的持久化意图。
+///
+/// 校验助理存在、终端未撤销以及“先移出再加入”由 Runtime 在设备变更门内完成。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DeviceAssignment {
+    pub device_id: DeviceId,
+    pub assistant_id: Option<AssistantId>,
+    pub changed_at_ms: i64,
 }
 
 /// 重命名一台仍处于配对状态设备的持久化意图。
@@ -96,4 +110,14 @@ pub struct PcOutputHosting {
 pub struct PcOutputHostingChange {
     pub controller_session_id: SessionId,
     pub device_id: Option<DeviceId>,
+}
+
+/// v0.37.0：终端一句话（文字或语音转写）进入所属助理的主人私聊。
+///
+/// `client_input_id` 是终端为本次输入生成的标识；重发同一输入得到同一条私聊消息。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DeviceInbound {
+    pub device_id: DeviceId,
+    pub client_input_id: String,
+    pub text: String,
 }

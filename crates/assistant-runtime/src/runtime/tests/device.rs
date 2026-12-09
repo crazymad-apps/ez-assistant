@@ -75,6 +75,7 @@ fn paired_device(device_id: &str, display_name: &str) -> NewPairedDevice {
         display_name: display_name.to_owned(),
         public_key: DevicePublicKey::new(public_key),
         paired_at_ms: 1_000,
+        assistant_id: None,
     }
 }
 
@@ -840,4 +841,325 @@ async fn trusted_device_input_can_target_a_standard_session() {
         .expect("recover device input facts");
     super::super::recovery::recover_registries(recovered)
         .expect("standard-session Device input survives Runtime recovery");
+}
+
+async fn create_assistant(
+    runtime: &AssistantRuntime,
+    name: &str,
+) -> assistant_protocol::AssistantId {
+    runtime
+        .create_assistant(
+            serde_json::from_value(json!({
+                "name": name, "idempotency_key": format!("create-{name}"),
+            }))
+            .expect("create request"),
+        )
+        .await
+        .expect("create assistant")
+        .assistant_id
+}
+
+/// v0.37.0：终端只属于一个助理；换助理需先移出，撤销与删除助理都让它回到未归属。
+#[tokio::test]
+async fn terminal_belongs_to_one_assistant_until_removed() {
+    let runtime = Arc::new(runtime(empty_model()));
+    let first = create_assistant(&runtime, "家务").await;
+    let second = create_assistant(&runtime, "写作").await;
+    let mut paired = paired_device("device-room", "客厅");
+    paired.assistant_id = Some(first.clone());
+    let device = runtime
+        .register_paired_device(paired)
+        .await
+        .expect("pair into assistant");
+    assert_eq!(device.assistant_id.as_ref(), Some(&first));
+
+    let error = runtime
+        .assign_paired_device(device.device_id.clone(), Some(second.clone()))
+        .await
+        .expect_err("already assigned elsewhere");
+    assert!(matches!(error, RuntimeError::DeviceAssignedElsewhere));
+    let same = runtime
+        .assign_paired_device(device.device_id.clone(), Some(first.clone()))
+        .await
+        .expect("same owner is a no-op");
+    assert_eq!(same.updated_at_ms, device.updated_at_ms);
+
+    runtime
+        .assign_paired_device(device.device_id.clone(), None)
+        .await
+        .expect("remove");
+    let moved = runtime
+        .assign_paired_device(device.device_id.clone(), Some(second.clone()))
+        .await
+        .expect("join another assistant");
+    assert_eq!(moved.assistant_id.as_ref(), Some(&second));
+
+    let prepared = runtime
+        .prepare_delete_assistant(assistant_protocol::PrepareDeleteAssistantRequest {
+            assistant_id: second.clone(),
+        })
+        .await
+        .expect("prepare delete");
+    runtime
+        .delete_assistant(assistant_protocol::DeleteAssistantRequest {
+            assistant_id: second.clone(),
+            confirmation_token: prepared.confirmation_token,
+        })
+        .await
+        .expect("delete assistant");
+    let device_id = device.device_id.clone();
+    assert_eq!(
+        runtime
+            .paired_device(&device_id)
+            .expect("registry")
+            .expect("still paired")
+            .assistant_id,
+        None
+    );
+
+    runtime
+        .assign_paired_device(device_id.clone(), Some(first.clone()))
+        .await
+        .expect("join again");
+    runtime
+        .revoke_paired_device(device_id.clone())
+        .await
+        .expect("revoke");
+    assert_eq!(
+        runtime
+            .registered_device(&device_id)
+            .expect("registry")
+            .expect("kept")
+            .assistant_id,
+        None
+    );
+    let missing = assistant_protocol::AssistantId::new("missing").expect("id");
+    let mut other = paired_device("device-study", "书房");
+    other.assistant_id = Some(missing);
+    assert!(matches!(
+        runtime.register_paired_device(other).await,
+        Err(RuntimeError::AssistantNotFound)
+    ));
+}
+
+/// 只做分段规划的端口：终端文字合为一段，文件单独成段；发送不在此测试。
+struct PlanOnlyPort;
+
+impl crate::ChatChannelPort for PlanOnlyPort {
+    fn plan(
+        &self,
+        _platform: assistant_protocol::AssistantChannelPlatform,
+        parts: &[crate::ChatPartKind],
+    ) -> Vec<crate::PlannedFragment> {
+        parts
+            .iter()
+            .enumerate()
+            .map(|(index, kind)| crate::PlannedFragment {
+                part_start: index,
+                part_end: index + 1,
+                kind: match kind {
+                    crate::ChatPartKind::File => crate::ChatFragmentKind::File,
+                    _ => crate::ChatFragmentKind::Text,
+                },
+            })
+            .collect()
+    }
+
+    fn send(&self, _request: crate::ChannelSendRequest) -> crate::ChannelSendFuture {
+        Box::pin(std::future::ready(crate::ChannelSendOutcome::Unknown))
+    }
+}
+
+/// v0.37.0：终端来信并入所属助理的主人私聊并标明终端；重发同一输入不重复；
+/// 未归属的终端得到明确拒绝；助理的回复回到这台终端，移出后退回内置私聊。
+#[tokio::test]
+async fn terminal_speech_joins_the_owner_chat_and_replies_go_back_to_it() {
+    let runtime = Arc::new(runtime(empty_model()));
+    let assistant = create_assistant(&runtime, "家务").await;
+    let device = runtime
+        .register_paired_device(paired_device("device-hall", "门厅"))
+        .await
+        .expect("pair");
+    let inbound = |client_input_id: &str| crate::DeviceInbound {
+        device_id: device.device_id.clone(),
+        client_input_id: client_input_id.to_owned(),
+        text: "明天几点开会".to_owned(),
+    };
+    let error = runtime
+        .accept_device_message(inbound("input-0"))
+        .await
+        .expect_err("unassigned terminal");
+    assert!(matches!(error, RuntimeError::DeviceUnassigned));
+
+    runtime
+        .assign_paired_device(device.device_id.clone(), Some(assistant.clone()))
+        .await
+        .expect("join");
+    let message = runtime
+        .accept_device_message(inbound("input-1"))
+        .await
+        .expect("accepted");
+    assert_eq!(
+        message.sender,
+        assistant_protocol::AssistantChatSender::Owner
+    );
+    assert_eq!(
+        message.channel,
+        Some(assistant_protocol::AssistantChannelPlatform::Device)
+    );
+    assert_eq!(message.channel_device_id.as_ref(), Some(&device.device_id));
+    let again = runtime
+        .accept_device_message(inbound("input-1"))
+        .await
+        .expect("retry");
+    assert_eq!(again.message_id, message.message_id);
+
+    let port: Arc<dyn crate::ChatChannelPort> = Arc::new(PlanOnlyPort);
+    let kinds = [crate::ChatPartKind::Text, crate::ChatPartKind::File];
+    let destination = |devices: Vec<assistant_protocol::DeviceId>| {
+        let runtime = runtime.clone();
+        let port = port.clone();
+        let assistant = assistant.clone();
+        async move {
+            super::assistant_chat::outbound::resolve_destination(
+                runtime.store.as_ref(),
+                Some(&port),
+                super::assistant_chat::outbound::DestinationRequest {
+                    assistant: &assistant,
+                    devices: &devices,
+                    target: None,
+                    source: None,
+                    reply_to: None,
+                    run_source: Some(message.sequence),
+                    parts: &kinds,
+                },
+            )
+            .await
+        }
+    };
+    match destination(runtime.assistant_devices(&assistant)).await {
+        Ok(super::assistant_chat::outbound::Destination::External {
+            platform,
+            device_id,
+            fragments,
+        }) => {
+            assert_eq!(
+                platform,
+                assistant_protocol::AssistantChannelPlatform::Device
+            );
+            assert_eq!(device_id.as_ref(), Some(&device.device_id));
+            assert_eq!(fragments.len(), 2);
+        }
+        _ => panic!("reply should go back to the terminal"),
+    }
+    runtime
+        .assign_paired_device(device.device_id.clone(), None)
+        .await
+        .expect("remove");
+    assert!(matches!(
+        destination(runtime.assistant_devices(&assistant)).await,
+        Ok(super::assistant_chat::outbound::Destination::Builtin)
+    ));
+}
+
+/// v0.37.0 M3：去向为显式目标 → 本轮主人来信的渠道 → 托管渠道；托管渠道指向的终端被移出后
+/// 退回内置私聊；显式 `device` 在只有一台终端时直接用它。
+#[tokio::test]
+async fn unaddressed_messages_follow_the_run_source_then_the_default_channel() {
+    use super::assistant_chat::outbound::{Destination, DestinationRequest, resolve_destination};
+    use assistant_protocol::{AssistantChannelPlatform, AssistantDefaultChannel};
+    let runtime = Arc::new(runtime(empty_model()));
+    let assistant = create_assistant(&runtime, "家务").await;
+    let mut paired = paired_device("device-hall", "门厅");
+    paired.assistant_id = Some(assistant.clone());
+    let device = runtime.register_paired_device(paired).await.expect("pair");
+    let other = create_assistant(&runtime, "写作").await;
+    let update = |id: &assistant_protocol::AssistantId, channel| {
+        serde_json::from_value::<assistant_protocol::UpdateAssistantRequest>(json!({
+            "assistant_id": id, "default_channel": channel,
+        }))
+        .expect("update request")
+    };
+    let error = runtime
+        .update_assistant(update(&other, json!({"kind": "device", "device_id": "device-hall"})))
+        .await
+        .expect_err("another assistant's terminal");
+    assert!(matches!(error, RuntimeError::InvalidRequest { .. }));
+    let error = runtime
+        .update_assistant(update(&assistant, json!({"kind": "platform", "platform": "dingtalk"})))
+        .await
+        .expect_err("not connected");
+    assert!(matches!(error, RuntimeError::InvalidRequest { .. }));
+    let snapshot = runtime
+        .update_assistant(update(&assistant, json!({"kind": "device", "device_id": "device-hall"})))
+        .await
+        .expect("terminal as default channel");
+    assert_eq!(
+        snapshot.default_channel,
+        AssistantDefaultChannel::Device {
+            device_id: device.device_id.clone()
+        }
+    );
+
+    let owner = runtime
+        .send_assistant_message(assistant_protocol::SendAssistantMessageRequest {
+            assistant_id: assistant.clone(),
+            idempotency_key: assistant_protocol::IdempotencyKey::new("desk-1").unwrap(),
+            parts: vec![assistant_protocol::AssistantChatInputPart::Text {
+                text: "帮我查一下".to_owned(),
+            }],
+            reply_to_message_id: None,
+        })
+        .await
+        .expect("desktop message");
+    let port: Arc<dyn crate::ChatChannelPort> = Arc::new(PlanOnlyPort);
+    let kinds = [crate::ChatPartKind::Text];
+    let resolve = |target: Option<&'static str>, run_source: Option<i64>| {
+        let runtime = runtime.clone();
+        let port = port.clone();
+        let assistant = assistant.clone();
+        async move {
+            let devices = runtime.assistant_devices(&assistant);
+            resolve_destination(
+                runtime.store.as_ref(),
+                Some(&port),
+                DestinationRequest {
+                    assistant: &assistant,
+                    devices: &devices,
+                    target,
+                    source: None,
+                    reply_to: None,
+                    run_source,
+                    parts: &kinds,
+                },
+            )
+            .await
+        }
+    };
+    let is_terminal = |destination: &Result<Destination, _>| {
+        matches!(destination, Ok(Destination::External { platform: AssistantChannelPlatform::Device, device_id: Some(id), .. }) if id == &device.device_id)
+    };
+    // 本轮由桌面来信触发：回到内置私聊，不去托管渠道。
+    assert!(matches!(
+        resolve(None, Some(owner.sequence)).await,
+        Ok(Destination::Builtin)
+    ));
+    // 没有本轮来源（定时任务等）：去托管渠道。
+    assert!(is_terminal(&resolve(None, None).await));
+    // 显式指定只对这一条有效。
+    assert!(is_terminal(&resolve(Some("device"), Some(owner.sequence)).await));
+    assert!(matches!(
+        resolve(Some("builtin"), None).await,
+        Ok(Destination::Builtin)
+    ));
+    assert!(matches!(
+        resolve(Some("device:device-none"), None).await,
+        Err(super::assistant_chat::outbound::DestinationError::TargetUnavailable)
+    ));
+
+    runtime
+        .assign_paired_device(device.device_id.clone(), None)
+        .await
+        .expect("remove");
+    assert!(matches!(resolve(None, None).await, Ok(Destination::Builtin)));
 }

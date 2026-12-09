@@ -276,17 +276,19 @@ pub enum OutboundPart {
     },
 }
 
-/// 分段的收件方，内容是平台上的账号或群标识。
+/// 分段的收件方，内容是平台上的账号或群标识，或助理的语音终端（v0.37.0）。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ChannelRecipient {
     User(String),
     Group(String),
+    Device(DeviceId),
 }
 
 /// 发送一个已冻结分段的请求。
 #[derive(Clone, Debug)]
 pub struct ChannelSendRequest {
-    pub channel: crate::StoredAssistantChannel,
+    /// 外部平台的连接；语音终端不经连接表，为空。
+    pub channel: Option<crate::StoredAssistantChannel>,
     pub recipient: ChannelRecipient,
     pub kind: ChatFragmentKind,
     pub content: Vec<OutboundPart>,

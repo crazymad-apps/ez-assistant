@@ -26,6 +26,8 @@ enum Opened {
 
 async fn open(app: &PlatformApp) -> Result<Opened, ApiError> {
     match app.platform {
+        // 语音终端不是平台连接，连接请求只有钉钉与飞书两种凭据。
+        AssistantChannelPlatform::Device => Err(ApiError::Unavailable),
         AssistantChannelPlatform::DingTalk => dingtalk::api::open_stream(
             &app.http,
             &app.endpoints.dingtalk,

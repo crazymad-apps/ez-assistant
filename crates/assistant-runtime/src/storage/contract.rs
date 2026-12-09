@@ -2,10 +2,10 @@ use agent_types::ConversationSnapshot;
 use assistant_protocol::{ChildTaskId, IdempotencyKey, InputId, SessionId};
 
 use crate::{
-    DeviceNameChange, DeviceRevocation, DeviceRevocationResult, MemoryContextSnapshot,
-    NewPairedDevice, PairedDevice, PcOutputHostingChange, PersonaMutation, PersonaSnapshot,
-    PinnedMemoryMutation, PinnedMemoryMutationResult, SkillNameState, SkillNameStateChange,
-    StoredSkillActivation,
+    DeviceAssignment, DeviceNameChange, DeviceRevocation, DeviceRevocationResult,
+    MemoryContextSnapshot, NewPairedDevice, PairedDevice, PcOutputHostingChange, PersonaMutation,
+    PersonaSnapshot, PinnedMemoryMutation, PinnedMemoryMutationResult, SkillNameState,
+    SkillNameStateChange, StoredSkillActivation,
 };
 
 use super::{
@@ -333,6 +333,9 @@ pub trait RuntimeStore: Send + Sync {
     fn rename_device(&self, change: DeviceNameChange) -> StoreFuture<'_, PairedDevice>;
 
     fn revoke_device(&self, change: DeviceRevocation) -> StoreFuture<'_, DeviceRevocationResult>;
+
+    /// v0.37.0：设置或清除终端归属；只对已配对终端生效，相同值为 no-op。
+    fn assign_device(&self, change: DeviceAssignment) -> StoreFuture<'_, PairedDevice>;
 
     fn set_pc_output_hosting(&self, change: PcOutputHostingChange) -> StoreFuture<'_, bool>;
 

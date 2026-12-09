@@ -16,8 +16,8 @@ pub(super) fn insert(tx: &Transaction<'_>, assistant: &NewAssistant) -> StorageR
         "INSERT INTO assistants(
              assistant_id, name, specialist_agents_json, capabilities_json, model_selection_json,
              create_idempotency_key, created_at_ms, updated_at_ms, work_model_selection_json,
-             work_instructions, digest_interval_minutes
-         ) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+             work_instructions, digest_interval_minutes, default_channel
+         ) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         params![
             snapshot.assistant_id.as_str(),
             snapshot.name,
@@ -34,6 +34,7 @@ pub(super) fn insert(tx: &Transaction<'_>, assistant: &NewAssistant) -> StorageR
                 .transpose()?,
             snapshot.work_instructions,
             snapshot.digest_interval_minutes,
+            stored_default_channel(&snapshot.default_channel),
         ],
     )
     .map_err(|error| database_write_error("assistant could not be created", error))?;
@@ -99,7 +100,7 @@ impl StorageEngine {
             "UPDATE assistants SET name = ?2, specialist_agents_json = ?3, capabilities_json = ?4,
                  model_selection_json = ?5, updated_at_ms = ?6, avatar_blob_hash = ?7,
                  notifications_muted = ?8, work_model_selection_json = ?9,
-                 work_instructions = ?10, digest_interval_minutes = ?11
+                 work_instructions = ?10, digest_interval_minutes = ?11, default_channel = ?12
              WHERE assistant_id = ?1 AND deleting_at_ms IS NULL",
             params![
                 snapshot.assistant_id.as_str(),
@@ -117,6 +118,7 @@ impl StorageEngine {
                     .transpose()?,
                 snapshot.work_instructions,
                 snapshot.digest_interval_minutes,
+                stored_default_channel(&snapshot.default_channel),
             ],
         ).map_err(|error| database_write_error("assistant could not be updated", error))?;
         if changed != 1 {
@@ -146,7 +148,7 @@ impl StorageEngine {
                         WHERE message_id=m.message_id ORDER BY position LIMIT 1
                     ), m.body_text) ELSE m.body_text END, 1, 160),
                     m.created_at_ms, a.notifications_muted, a.work_model_selection_json,
-                    a.work_instructions, a.digest_interval_minutes
+                    a.work_instructions, a.digest_interval_minutes, a.default_channel
              FROM assistants a
              JOIN sessions s ON s.assistant_id = a.assistant_id AND s.role = 'controller'
                 AND s.contact_id IS NULL
@@ -215,6 +217,7 @@ fn read_assistant(row: &rusqlite::Row<'_>, id: &str) -> StorageResult<StoredAssi
                     .transpose()?,
                 work_instructions: row.get(15).map_err(read_error)?,
                 digest_interval_minutes: row.get(16).map_err(read_error)?,
+                default_channel: read_default_channel(row.get(17).map_err(read_error)?),
                 specialist_agents: decode(
                     row.get(4).map_err(read_error)?,
                     "invalid assistant specialist selection",
@@ -392,6 +395,8 @@ impl StorageEngine {
             "DELETE FROM assistant_matters WHERE assistant_id=?1",
             // 移出所在的群；它发过的群消息保留。
             "DELETE FROM assistant_group_members WHERE assistant_id=?1",
+            // 归属它的终端回到未归属，仍保持配对。
+            "UPDATE devices SET assistant_id=NULL WHERE assistant_id=?1",
             "DELETE FROM assistants WHERE assistant_id=?1 AND deleting_at_ms IS NOT NULL",
         ] {
             tx.execute(sql, [id.as_str()]).map_err(lifecycle_error)?;
@@ -472,4 +477,34 @@ impl StorageEngine {
             bytes,
         }))
     }
+}
+
+/// 托管渠道的存储形式：NULL 为内置私聊，`dingtalk`／`feishu`，或 `device:<device_id>`。
+fn stored_default_channel(channel: &assistant_protocol::AssistantDefaultChannel) -> Option<String> {
+    match channel {
+        assistant_protocol::AssistantDefaultChannel::Builtin => None,
+        assistant_protocol::AssistantDefaultChannel::Platform { platform } => {
+            Some(platform.as_str().to_owned())
+        }
+        assistant_protocol::AssistantDefaultChannel::Device { device_id } => {
+            Some(format!("device:{device_id}"))
+        }
+    }
+}
+
+/// 无法识别的取值按内置私聊处理，不让一个设置阻断助理读取。
+fn read_default_channel(value: Option<String>) -> assistant_protocol::AssistantDefaultChannel {
+    let Some(value) = value else {
+        return assistant_protocol::AssistantDefaultChannel::Builtin;
+    };
+    if let Some(id) = value.strip_prefix("device:") {
+        return assistant_protocol::DeviceId::new(id).map_or(
+            assistant_protocol::AssistantDefaultChannel::Builtin,
+            |device_id| assistant_protocol::AssistantDefaultChannel::Device { device_id },
+        );
+    }
+    assistant_protocol::AssistantChannelPlatform::parse(&value).map_or(
+        assistant_protocol::AssistantDefaultChannel::Builtin,
+        |platform| assistant_protocol::AssistantDefaultChannel::Platform { platform },
+    )
 }
