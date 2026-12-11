@@ -1,0 +1,52 @@
+.view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  color: var(--ez-text);
+  background: var(--ez-surface-subtle);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 4px 14px;
+  border-bottom: 1px solid var(--ez-border);
+  background: var(--ez-surface);
+
+  h1 {
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+    font-size: var(--ez-font-large);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  small {
+    color: var(--ez-danger);
+    font-size: var(--ez-font-small);
+  }
+}
+
+.spacer {
+  flex: 1;
+}
+
+.workspace {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin: 48px auto;
+  color: var(--ez-text-muted);
+}

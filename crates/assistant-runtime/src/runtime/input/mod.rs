@@ -634,7 +634,12 @@ async fn run_queue(context: QueueDriverContext, session: Arc<SessionController>)
                             generation: binding.generation,
                             run_id: next.2.clone(),
                         }),
-                    resume_paused_goal: goal_resume.is_some(),
+                    resume_paused_goal: goal_resume
+                        .as_ref()
+                        .is_some_and(|resume| !resume.starts_goal),
+                    start_goal_on_claim: goal_resume
+                        .as_ref()
+                        .is_some_and(|resume| resume.starts_goal),
                     rewrite_input: None,
                     input_origin: next.1.stored.origin,
                     channel_source: next.1.stored.channel_source.clone(),
@@ -1439,14 +1444,28 @@ fn prepare_claim_goal_resume(
     input: &InputRecord,
     goal: Option<&GoalControl>,
 ) -> RuntimeResult<Option<GoalHeldInputResume>> {
-    let Some(goal) = goal.filter(|goal| matches!(goal.state, GoalState::Paused(_))) else {
-        return Ok(None);
-    };
     if input.latest_run_id.is_some()
         || input.stored.state != StoredInputState::Queued
         || input.stored.goal_binding.is_some()
-        || input.stored.origin != crate::InputOrigin::User
     {
+        return Ok(None);
+    }
+    // 主控送达工作会话的任务一律按 Goal 执行：没有 Goal 时开始新 Goal（已完成的 Goal 在结算时已删除），
+    // 暂停时恢复同一 Goal。
+    let controller_delivery = input.stored.origin == crate::InputOrigin::Runtime
+        && input.stored.cross_session.as_ref().is_some_and(|envelope| {
+            matches!(
+                envelope.binding,
+                crate::CrossSessionInputBinding::ControllerDelivery { .. }
+            )
+        });
+    if controller_delivery && goal.is_none() {
+        return prepare_claim_goal_start(session_id, input).map(Some);
+    }
+    let Some(goal) = goal.filter(|goal| matches!(goal.state, GoalState::Paused(_))) else {
+        return Ok(None);
+    };
+    if input.stored.origin != crate::InputOrigin::User && !controller_delivery {
         return Ok(None);
     }
     let mut message =
@@ -1465,7 +1484,49 @@ fn prepare_claim_goal_resume(
         expected_generation: goal.generation,
         resumed_goal: resumed.to_stored(session_id.clone()),
         message,
+        starts_goal: false,
+        reply_route: controller_delivery
+            .then(|| {
+                input
+                    .stored
+                    .cross_session
+                    .as_ref()
+                    .map(|envelope| envelope.reply_route.clone())
+            })
+            .flatten(),
     }))
+}
+
+/// 以主控送达的任务开始新 Goal；与首次认领在同一事务中提交。
+fn prepare_claim_goal_start(
+    session_id: &assistant_protocol::SessionId,
+    input: &InputRecord,
+) -> RuntimeResult<GoalHeldInputResume> {
+    let mut message =
+        input
+            .stored
+            .queued_message
+            .clone()
+            .ok_or(RuntimeError::InternalStateUnavailable {
+                component: "queued work task",
+            })?;
+    let reply_route = input
+        .stored
+        .cross_session
+        .as_ref()
+        .map(|envelope| envelope.reply_route.clone());
+    let started =
+        super::goal::prepare_goal_start(&mut message, super::now_ms()?, reply_route.clone())?;
+    Ok(GoalHeldInputResume {
+        session_id: session_id.clone(),
+        input_id: input.stored.input_id.clone(),
+        expected_goal_id: started.control.id.clone(),
+        expected_generation: 0,
+        resumed_goal: started.control.to_stored(session_id.clone()),
+        message,
+        starts_goal: true,
+        reply_route,
+    })
 }
 
 /// 同一 Session mutation 内提交首次领取；准备失败仍可记录原有未启动失败，Goal 保持原状态。
@@ -1733,7 +1794,7 @@ async fn fail_before_start(
                     goal_summary: None,
                     source_run_status: RunStatus::Failed,
                     controller_session_id: controller_id,
-                    final_text: None,
+                    deliveries: Vec::new(),
                     error: Some(error.clone()),
                     accepted_at_ms: finished_at,
                     reply_route: super::controller::reply_route_for_input(&source_input.1.stored),

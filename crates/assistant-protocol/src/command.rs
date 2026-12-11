@@ -1592,6 +1592,14 @@ pub enum RuntimeCommand {
     DeleteSession(DeleteSessionRequest),
     /// 清空空闲 Session 的历史并重建 System Context。
     ClearSession(ClearSessionRequest),
+    /// v0.37.1 调试页：一个助理的会话关系图谱。
+    GetAssistantDebugGraph(crate::GetAssistantDebugGraphRequest),
+    /// v0.37.1 调试页：两位助理之间的来往记录。
+    ListAssistantPeerExchanges(crate::ListAssistantPeerExchangesRequest),
+    /// v0.37.1 调试页：读取助理名下的会话，含隐藏会话与内部内容。
+    AssistantDebugRead(crate::AssistantDebugReadRequest),
+    /// v0.37.1 调试页：清空助理名下的会话，语义同 `ClearSession`。
+    ClearAssistantDebugSession(ClearSessionRequest),
     /// 压缩空闲 Session 的较早上下文。
     CompactSession(CompactSessionRequest),
     /// 取消仍在生成候选的手动压缩。
@@ -1825,6 +1833,10 @@ pub enum RuntimeCommandResult {
     DeleteSession(DeleteSessionResult),
     /// Session 历史已切换到新空 generation。
     ClearSession(ClearSessionResult),
+    GetAssistantDebugGraph(Box<crate::AssistantDebugGraph>),
+    ListAssistantPeerExchanges(crate::AssistantPeerExchangePage),
+    AssistantDebugRead(crate::AssistantDebugReadResult),
+    ClearAssistantDebugSession(ClearSessionResult),
     CompactSession(CompactSessionResult),
     CancelSessionCompaction(CancelSessionCompactionResult),
     /// Session 列表已返回。

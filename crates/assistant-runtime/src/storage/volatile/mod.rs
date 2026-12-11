@@ -138,7 +138,7 @@ impl InputIdentity {
 struct State {
     assistant_avatars: BTreeMap<assistant_protocol::AssistantId, crate::StoredAssistantAvatar>,
     peer_messages: BTreeMap<assistant_protocol::AssistantMessageId, crate::PeerSend>,
-    paused_chains: BTreeSet<InputId>,
+    paused_chains: BTreeMap<InputId, crate::config::CollaborationLimit>,
     chat_messages: Vec<assistant_chat::Message>,
     chat_deliveries: Vec<assistant_chat::Delivery>,
     chat_files: BTreeMap<assistant_protocol::AssistantFileId, assistant_chat::File>,
@@ -799,10 +799,15 @@ fn conversation_window(
     }
     let total = display_indices.len();
     let std::ops::Range { start, end } = turns.window(total, request.end, request.turn_limit)?;
-    let raw_start = display_indices
-        .get(start)
-        .copied()
-        .unwrap_or(snapshot.messages.len());
+    // 首页从会话开头读起，让第一条可展示消息之前的隐藏消息也随首页返回；通用投影会跳过它们。
+    let raw_start = if start == 0 {
+        0
+    } else {
+        display_indices
+            .get(start)
+            .copied()
+            .unwrap_or(snapshot.messages.len())
+    };
     let raw_end = display_indices
         .get(end)
         .copied()

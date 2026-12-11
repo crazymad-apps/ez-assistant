@@ -79,6 +79,15 @@ pub(super) struct ProjectionContext {
     feedback_by_message: HashMap<String, assistant_protocol::MessageFeedback>,
     mcp_identities: HashMap<(String, String), McpToolIdentity>,
     can_fork: bool,
+    /// 只有助理调试读取置为真：隐藏 user 消息投影为 `InternalContext`。
+    include_internal: bool,
+}
+
+impl ProjectionContext {
+    fn with_access(mut self, access: super::SessionAccess) -> Self {
+        self.include_internal = access.includes_internal();
+        self
+    }
 }
 
 #[derive(Clone)]
@@ -289,10 +298,21 @@ impl AssistantRuntime {
         &self,
         request: GetSessionViewRequest,
     ) -> RuntimeResult<GetSessionViewResult> {
+        self.session_view(request, super::SessionAccess::Product)
+            .await
+    }
+
+    pub(super) async fn session_view(
+        &self,
+        request: GetSessionViewRequest,
+        access: super::SessionAccess,
+    ) -> RuntimeResult<GetSessionViewResult> {
         let _projection = crate::request_diagnostics::request_phase(
             crate::request_diagnostics::RequestPhase::Projection,
         );
-        let session = self.prepared_session(&request.session_id).await?;
+        let session = self
+            .prepared_session_for(&request.session_id, access)
+            .await?;
         session
             .ensure_conversation_loaded(self.store.as_ref())
             .await?;
@@ -343,7 +363,8 @@ impl AssistantRuntime {
             let generation = session.lock_state()?.body_generation;
             let projection = self
                 .projection_context_with_devices(&session, &attachments, device_names)
-                .await?;
+                .await?
+                .with_access(access);
             let owner = ConversationOwner::MainSession {
                 session_id: request.session_id.clone(),
             };
@@ -438,7 +459,9 @@ impl AssistantRuntime {
                 .as_ref()
                 .map(|active| active.snapshot.clone());
             let parent_runs = page_parent_runs(&conversation);
-            let child_tasks = self.product_child_tasks(&request.session_id).await?;
+            let child_tasks = self
+                .product_child_tasks(&request.session_id, access)
+                .await?;
             let mut child_task_items = Vec::new();
             for task in child_tasks {
                 let active = !task.inherited
@@ -539,10 +562,19 @@ impl AssistantRuntime {
         &self,
         request: GetChildTaskViewRequest,
     ) -> RuntimeResult<GetChildTaskViewResult> {
+        self.child_task_view(request, super::SessionAccess::Product)
+            .await
+    }
+
+    pub(super) async fn child_task_view(
+        &self,
+        request: GetChildTaskViewRequest,
+        access: super::SessionAccess,
+    ) -> RuntimeResult<GetChildTaskViewResult> {
         let _projection = crate::request_diagnostics::request_phase(
             crate::request_diagnostics::RequestPhase::Projection,
         );
-        let session = self.session(&request.session_id).await?;
+        let session = self.session_for(&request.session_id, access).await?;
         session
             .ensure_conversation_loaded(self.store.as_ref())
             .await?;
@@ -554,7 +586,7 @@ impl AssistantRuntime {
                 SharedSnapshotSources::Configuration,
             );
             let stored = self
-                .product_child_task(&request.session_id, &request.child_task_id)
+                .product_child_task(&request.session_id, &request.child_task_id, access)
                 .await?
                 .ok_or_else(|| RuntimeError::ChildTaskNotFound {
                     session_id: request.session_id.clone(),
@@ -636,12 +668,21 @@ impl AssistantRuntime {
         &self,
         request: ListConversationPageRequest,
     ) -> RuntimeResult<ListConversationPageResult> {
+        self.conversation_page(request, super::SessionAccess::Product)
+            .await
+    }
+
+    pub(super) async fn conversation_page(
+        &self,
+        request: ListConversationPageRequest,
+        access: super::SessionAccess,
+    ) -> RuntimeResult<ListConversationPageResult> {
         let turn_limit = validated_turn_limit(request.turn_limit)?;
         let owner_session_id = match &request.owner {
             ConversationOwner::MainSession { session_id }
             | ConversationOwner::ChildTask { session_id, .. } => session_id,
         };
-        let session = self.session(owner_session_id).await?;
+        let session = self.session_for(owner_session_id, access).await?;
         session
             .ensure_conversation_loaded(self.store.as_ref())
             .await?;
@@ -653,7 +694,10 @@ impl AssistantRuntime {
                 ConversationOwner::MainSession { session_id } => {
                     let attachments = self.session_attachment_summaries(session_id)?;
                     let generation = { session.lock_state()?.body_generation };
-                    let projection = self.projection_context(&session, &attachments).await?;
+                    let projection = self
+                        .projection_context(&session, &attachments)
+                        .await?
+                        .with_access(access);
                     (generation, projection)
                 }
                 ConversationOwner::ChildTask {
@@ -661,7 +705,7 @@ impl AssistantRuntime {
                     child_task_id,
                 } => {
                     let task = self
-                        .product_child_task(session_id, child_task_id)
+                        .product_child_task(session_id, child_task_id, access)
                         .await?
                         .ok_or_else(|| RuntimeError::ChildTaskNotFound {
                             session_id: session_id.clone(),
@@ -709,7 +753,7 @@ impl AssistantRuntime {
                     &projection,
                 )?,
             )?;
-            match self.attach_page_children(&mut page).await {
+            match self.attach_page_children(&mut page, access).await {
                 Ok(()) => {}
                 Err(RuntimeError::SnapshotStale) => continue,
                 Err(error) => return Err(error),
@@ -720,7 +764,7 @@ impl AssistantRuntime {
             } = &request.owner
             {
                 let current = self
-                    .product_child_task(session_id, child_task_id)
+                    .product_child_task(session_id, child_task_id, access)
                     .await?
                     .ok_or_else(|| RuntimeError::ChildTaskNotFound {
                         session_id: session_id.clone(),
@@ -775,8 +819,17 @@ impl AssistantRuntime {
         &self,
         request: GetConversationPageAroundRunRequest,
     ) -> RuntimeResult<GetConversationPageAroundRunResult> {
+        self.conversation_page_around_run(request, super::SessionAccess::Product)
+            .await
+    }
+
+    pub(super) async fn conversation_page_around_run(
+        &self,
+        request: GetConversationPageAroundRunRequest,
+        access: super::SessionAccess,
+    ) -> RuntimeResult<GetConversationPageAroundRunResult> {
         let turn_limit = validated_turn_limit(request.turn_limit)?;
-        let session = self.session(&request.session_id).await?;
+        let session = self.session_for(&request.session_id, access).await?;
         session
             .ensure_conversation_loaded(self.store.as_ref())
             .await?;
@@ -887,10 +940,13 @@ impl AssistantRuntime {
                 project_conversation_with_history(
                     &window.conversation,
                     window.history.as_ref(),
-                    &self.projection_context(&session, &attachments).await?,
+                    &self
+                        .projection_context(&session, &attachments)
+                        .await?
+                        .with_access(access),
                 )?,
             )?;
-            match self.attach_page_children(&mut page).await {
+            match self.attach_page_children(&mut page, access).await {
                 Ok(()) => {}
                 Err(RuntimeError::SnapshotStale) => continue,
                 Err(error) => return Err(error),
@@ -1057,12 +1113,21 @@ impl AssistantRuntime {
         &self,
         request: GetConversationPageAroundMessageRequest,
     ) -> RuntimeResult<GetConversationPageAroundMessageResult> {
+        self.conversation_page_around_message(request, super::SessionAccess::Product)
+            .await
+    }
+
+    pub(super) async fn conversation_page_around_message(
+        &self,
+        request: GetConversationPageAroundMessageRequest,
+        access: super::SessionAccess,
+    ) -> RuntimeResult<GetConversationPageAroundMessageResult> {
         let turn_limit = validated_turn_limit(request.turn_limit)?;
         let session_id = match &request.owner {
             ConversationOwner::MainSession { session_id }
             | ConversationOwner::ChildTask { session_id, .. } => session_id,
         };
-        let session = self.session(session_id).await?;
+        let session = self.session_for(session_id, access).await?;
         session
             .ensure_conversation_loaded(self.store.as_ref())
             .await?;
@@ -1072,24 +1137,47 @@ impl AssistantRuntime {
             let location = self
                 .locate_conversation_message(&request.owner, &request.message_id)
                 .await?;
-            let display_ordinal = location
-                .display_ordinal
-                .ok_or(RuntimeError::InvalidRequest {
-                    reason: "conversation message is not visible in the product conversation",
-                })?;
+            // 隐藏消息没有展示序号。调试读取改用它前面最近的可展示消息定位：
+            // 窗口按原始区间读取，该区间包含锚点之后、下一批次之前的隐藏消息。
+            let display_ordinal = match location.display_ordinal {
+                Some(ordinal) => ordinal,
+                None if access.includes_internal() => location.visible_before.saturating_sub(1),
+                None => {
+                    return Err(RuntimeError::InvalidRequest {
+                        reason: "conversation message is not visible in the product conversation",
+                    });
+                }
+            };
             let ordinal =
                 usize::try_from(display_ordinal).map_err(|_| RuntimeError::InvalidRequest {
                     reason: "conversation display position is outside the supported range",
                 })?;
-            let projection = self.projection_context_for_owner(&request.owner).await?;
-            let window = self
+            let projection = self
+                .projection_context_for_owner(&request.owner, access)
+                .await?;
+            let window = match self
                 .load_product_conversation_window(
                     request.owner.clone(),
                     location.generation,
                     ConversationWindowEnd::Around(ordinal),
                     turn_limit,
                 )
-                .await?;
+                .await
+            {
+                // 会话里还没有可展示消息时只有一页，隐藏消息都在最新页。
+                Err(RuntimeError::InvalidRequest { .. })
+                    if access.includes_internal() && location.display_ordinal.is_none() =>
+                {
+                    self.load_product_conversation_window(
+                        request.owner.clone(),
+                        location.generation,
+                        ConversationWindowEnd::Latest,
+                        turn_limit,
+                    )
+                    .await?
+                }
+                result => result?,
+            };
             let mut page = page_from_window(
                 request.owner.clone(),
                 &window,
@@ -1099,7 +1187,7 @@ impl AssistantRuntime {
                     &projection,
                 )?,
             )?;
-            match self.attach_page_children(&mut page).await {
+            match self.attach_page_children(&mut page, access).await {
                 Ok(()) => {}
                 Err(RuntimeError::SnapshotStale) => continue,
                 Err(error) => return Err(error),
@@ -1153,7 +1241,9 @@ impl AssistantRuntime {
                 .map_err(|source| {
                     RuntimeError::from_store("load conversation recall window", source)
                 })?;
-            let projection = self.projection_context_for_owner(owner).await?;
+            let projection = self
+                .projection_context_for_owner(owner, super::SessionAccess::Product)
+                .await?;
             if observation.capture(|| Ok(()))?.is_some() {
                 return Ok((window, projection));
             }
@@ -1240,12 +1330,16 @@ impl AssistantRuntime {
     async fn projection_context_for_owner(
         &self,
         owner: &ConversationOwner,
+        access: super::SessionAccess,
     ) -> RuntimeResult<ProjectionContext> {
         match owner {
             ConversationOwner::MainSession { session_id } => {
-                let session = self.session(session_id).await?;
+                let session = self.session_for(session_id, access).await?;
                 let attachments = self.session_attachment_summaries(session_id)?;
-                Ok(self.projection_context(&session, &attachments).await?)
+                Ok(self
+                    .projection_context(&session, &attachments)
+                    .await?
+                    .with_access(access))
             }
             ConversationOwner::ChildTask { .. } => Ok(empty_child_projection()),
         }
@@ -1255,7 +1349,18 @@ impl AssistantRuntime {
         &self,
         request: GetToolDetailRequest,
     ) -> RuntimeResult<GetToolDetailResult> {
-        let session = self.session(owner_session_id(&request.owner)).await?;
+        self.tool_detail(request, super::SessionAccess::Product)
+            .await
+    }
+
+    pub(super) async fn tool_detail(
+        &self,
+        request: GetToolDetailRequest,
+        access: super::SessionAccess,
+    ) -> RuntimeResult<GetToolDetailResult> {
+        let session = self
+            .session_for(owner_session_id(&request.owner), access)
+            .await?;
         session
             .ensure_conversation_loaded(self.store.as_ref())
             .await?;
@@ -1294,7 +1399,7 @@ impl AssistantRuntime {
                     session_id,
                     child_task_id,
                 } => (
-                    self.child_task_conversation_snapshot(session_id, child_task_id)
+                    self.child_task_conversation_snapshot(session_id, child_task_id, access)
                         .await?,
                     None,
                 ),
@@ -1427,8 +1532,12 @@ impl AssistantRuntime {
                 (snapshot, session.environment())
             }
             ConversationOwner::ChildTask { child_task_id, .. } => (
-                self.child_task_conversation_snapshot(session_id, child_task_id)
-                    .await?,
+                self.child_task_conversation_snapshot(
+                    session_id,
+                    child_task_id,
+                    super::SessionAccess::Product,
+                )
+                .await?,
                 session.environment(),
             ),
         };
@@ -1723,6 +1832,7 @@ impl AssistantRuntime {
             feedback_by_message,
             mcp_identities: self.current_mcp_tool_identities()?,
             can_fork: true,
+            include_internal: false,
         })
     }
 
@@ -2127,6 +2237,7 @@ pub(super) fn empty_child_projection() -> ProjectionContext {
         feedback_by_message: HashMap::new(),
         mcp_identities: HashMap::new(),
         can_fork: false,
+        include_internal: false,
     }
 }
 
@@ -2730,6 +2841,12 @@ pub(super) fn project_conversation(
                     text: summary.text.clone(),
                 });
             }
+            ConversationMessage::User(user) if context.include_internal => {
+                items.push(ConversationItem::InternalContext {
+                    message_id: protocol_message_id(user.id.as_str())?,
+                    parts: internal_parts(user),
+                });
+            }
             ConversationMessage::User(_)
             | ConversationMessage::System(_)
             | ConversationMessage::Assistant(_)
@@ -2737,6 +2854,42 @@ pub(super) fn project_conversation(
         }
     }
     Ok(items)
+}
+
+/// 调试读取展示隐藏消息的内容；附件只列文件名。
+fn internal_parts(
+    user: &agent_types::UserMessage,
+) -> Vec<assistant_protocol::InternalContextPartSnapshot> {
+    user.parts
+        .iter()
+        .map(|part| match part {
+            UserPart::InternalContext(part) => assistant_protocol::InternalContextPartSnapshot {
+                kind: part.kind.clone(),
+                text: part.text.clone(),
+            },
+            UserPart::Text(text) => assistant_protocol::InternalContextPartSnapshot {
+                kind: "text".to_owned(),
+                text: text.text.clone(),
+            },
+            UserPart::Injected(text) => assistant_protocol::InternalContextPartSnapshot {
+                kind: "injected".to_owned(),
+                text: text.text.clone(),
+            },
+            UserPart::QuotedText(quote) => assistant_protocol::InternalContextPartSnapshot {
+                kind: "quoted_text".to_owned(),
+                text: quote.exact.clone(),
+            },
+            UserPart::FileReferences(files) => assistant_protocol::InternalContextPartSnapshot {
+                kind: "file_references".to_owned(),
+                text: files
+                    .files
+                    .iter()
+                    .map(|file| file.original_name.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            },
+        })
+        .collect()
 }
 
 fn project_tool_detail(
@@ -3287,7 +3440,11 @@ fn page_parent_runs(page: &ConversationPage) -> std::collections::HashSet<RunId>
 
 impl AssistantRuntime {
     /// 正文页只投影自身父 Run 的子任务。复用同一会话观察屏障，分页与右栏互不依赖。
-    async fn attach_page_children(&self, page: &mut ConversationPage) -> RuntimeResult<()> {
+    async fn attach_page_children(
+        &self,
+        page: &mut ConversationPage,
+        access: super::SessionAccess,
+    ) -> RuntimeResult<()> {
         let ConversationOwner::MainSession { session_id } = &page.owner else {
             return Ok(());
         };
@@ -3296,7 +3453,7 @@ impl AssistantRuntime {
             return Ok(());
         }
         let approvals = self.approval_queue(session_id)?;
-        for task in self.product_child_tasks(session_id).await? {
+        for task in self.product_child_tasks(session_id, access).await? {
             if parents.contains(&task.parent_run_id) {
                 page.child_tasks.push(
                     self.child_task_tree_summary(session_id, task, &approvals.items)
@@ -3313,7 +3470,12 @@ fn page_from_window(
     window: &StoredConversationWindow,
     items: Vec<ConversationItem>,
 ) -> RuntimeResult<ConversationPage> {
-    if items.len() != window.end.saturating_sub(window.start) {
+    // 调试读取附带的内部内容不占展示位置。
+    let displayed = items
+        .iter()
+        .filter(|item| !matches!(item, ConversationItem::InternalContext { .. }))
+        .count();
+    if displayed != window.end.saturating_sub(window.start) {
         return Err(RuntimeError::InternalStateUnavailable {
             component: "conversation page display boundaries",
         });

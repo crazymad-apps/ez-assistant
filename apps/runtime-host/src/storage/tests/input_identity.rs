@@ -679,7 +679,7 @@ fn v1_request_keys_transfer_only_at_publish_and_survive_restart_and_retry() {
          DROP TABLE schedule_deliveries;
          DROP TABLE schedule_executions;
          DROP TABLE schedules;
-         DELETE FROM schema_migrations WHERE version IN ('0.33.1','0.33.2','0.34.0','0.35.0','0.36.0','0.37.0');
+         DELETE FROM schema_migrations WHERE version IN ('0.33.1','0.33.2','0.34.0','0.35.0','0.36.0','0.37.0','0.37.1');
          UPDATE database_compatibility SET min_compatible_host_version='0.33.0';
          CREATE TRIGGER fail_v2_publish BEFORE INSERT ON schema_migrations
          WHEN NEW.version='0.33.1' BEGIN SELECT RAISE(ABORT,'injected v2 publish failure'); END;",

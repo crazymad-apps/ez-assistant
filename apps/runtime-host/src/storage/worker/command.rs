@@ -382,6 +382,14 @@ pub(super) enum Command {
         handoff: assistant_runtime::GroupHandoff,
         reply: oneshot::Sender<Result<(), StoreError>>,
     },
+    AssistantPeerSummaries {
+        assistant_id: assistant_protocol::AssistantId,
+        reply: oneshot::Sender<Result<Vec<assistant_protocol::AssistantDebugPeer>, StoreError>>,
+    },
+    AssistantPeerExchanges {
+        query: assistant_runtime::PeerExchangeQuery,
+        reply: oneshot::Sender<Result<Vec<assistant_protocol::AssistantPeerExchange>, StoreError>>,
+    },
     AssistantMatters {
         query: assistant_runtime::MatterQuery,
         reply: oneshot::Sender<Result<Vec<assistant_runtime::StoredMatter>, StoreError>>,

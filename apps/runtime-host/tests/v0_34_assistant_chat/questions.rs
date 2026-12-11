@@ -13,6 +13,14 @@ enum Scenario {
     Archive,
 }
 
+/// 首个任务“核对税率”。恢复同一 Goal 的消息会在上下文里带上这个原目标，需要排除。
+fn is_first_task(body: &str) -> bool {
+    body.contains("核对税率")
+        && !["回复助手的问题", "稍后复核", "按含税口径", "改按免税完成"]
+            .iter()
+            .any(|later| body.contains(later))
+}
+
 fn response(home: &Path, scene: Scenario, req: &Value, noticed: &AtomicBool) -> String {
     let msgs = req["messages"].as_array().unwrap();
     let last = msgs.last().unwrap();
@@ -52,7 +60,7 @@ fn response(home: &Path, scene: Scenario, req: &Value, noticed: &AtomicBool) -> 
                 return call(
                     "dispatch-question",
                     "send_to_work_session",
-                    json!({"session_id":work_id(),"message":"核对税率","start_goal":scene==Scenario::GoalEnd}),
+                    json!({"session_id":work_id(),"message":"核对税率"}),
                 );
             }
             Some("dispatch-question") if scene == Scenario::End => {
@@ -149,7 +157,7 @@ fn response(home: &Path, scene: Scenario, req: &Value, noticed: &AtomicBool) -> 
         return work::silent_response();
     }
     assert!(work::enabled(req, "ask_user") && !work::enabled(req, "answer_work_session_question"));
-    if tool.is_none() && body.contains("核对税率") && !body.contains("回复助手的问题") {
+    if tool.is_none() && is_first_task(&body) {
         let mode = if matches!(scene, Scenario::End | Scenario::GoalEnd) {
             "end_turn"
         } else {
@@ -161,21 +169,26 @@ fn response(home: &Path, scene: Scenario, req: &Value, noticed: &AtomicBool) -> 
             json!({"mode":mode,"questions":[{"question":"报价含税吗","options":[{"label":"含税"},{"label":"未税"}]}]}),
         );
     }
-    if scene == Scenario::GoalEnd && body.contains("按含税口径") {
+    // 派给工作会话的任务都按 Goal 执行：先完成 Goal，再给出最终回复。
+    if tool == Some("finish-tax-goal") {
+        return support::chat_text_response("goal-done", "税率已核对");
+    }
+    if tool == Some("finish-followup-goal") {
+        return support::chat_text_response("followup-final", "复核完毕");
+    }
+    if body.contains("稍后复核") {
+        return call(
+            "finish-followup-goal",
+            "update_goal",
+            json!({"status":"complete","summary":"复核完毕"}),
+        );
+    }
+    if body.contains("按含税口径") || body.contains("改按免税完成") {
         return call(
             "finish-tax-goal",
             "update_goal",
             json!({"status":"complete","summary":"税率已核对"}),
         );
-    }
-    if tool == Some("finish-tax-goal") {
-        return support::chat_text_response("goal-done", "税率已核对");
-    }
-    if body.contains("稍后复核") {
-        return support::chat_text_response("followup-final", "复核完毕");
-    }
-    if body.contains("按含税口径") || body.contains("改按免税完成") {
-        return support::chat_text_response("question-done", "税率已核对");
     }
     panic!("unexpected work input {body}");
 }
@@ -200,7 +213,7 @@ fn exercise(scene: Scenario) {
                             queued.notify_one();
                         } else if !work::enabled(&req, "create_work_session")
                             && last["role"] == "user"
-                            && last["content"].to_string().contains("核对税率")
+                            && is_first_task(&last["content"].to_string())
                         {
                             queued.notified().await;
                         }

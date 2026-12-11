@@ -545,7 +545,7 @@ test('旧消息引用按标识向前加载，重开后恢复阅读位置，模�
   const log = page.getByRole('log', { name: '私聊记录' });
   const quote = log.getByRole('button', { name: '我：第一份报价' });
   await quote.click();
-  const first = log.locator('[data-chat-id="' + original.message_id + '"]');
+  const first = log.locator('[data-message-id="' + original.message_id + '"]');
   await expect(first).toBeInViewport();
   await expectMessageSpacing(page, true, true);
   await expect(first).toBeFocused();
@@ -703,13 +703,12 @@ test('私聊输入框浮在消息之上，增高时保留末条头像和历史�
   await expect(page.getByText('草稿附件.txt', { exact: true }).locator('..')).toContainText('已上传');
   await expectBottom();
 
-  const readingTop = await log.evaluate((el) => {
-    el.scrollTop -= 400;
-    return el.scrollTop;
-  });
+  await log.hover();
+  await page.mouse.wheel(0, -400);
   await expect.poll(() => page.evaluate((id) =>
     JSON.parse(localStorage.getItem('ez-assistant:view') ?? '{}').assistant_view?.positions[id]?.following,
     assistant_id)).toBe(false);
+  const readingTop = await log.evaluate((el) => el.scrollTop);
   await expect.poll(() => log.evaluate((el) => {
     const chat = el.parentElement!;
     const surface = chat.querySelector('textarea[aria-label="输入消息"]')!.parentElement!.getBoundingClientRect();
@@ -731,7 +730,9 @@ test('私聊输入框浮在消息之上，增高时保留末条头像和历史�
 
   const lastOwner = log.locator('article[data-owner="true"]').last();
   await lastOwner.getByRole('group', { name: '消息操作' }).locator('xpath=preceding-sibling::*[1]').hover();
-  await lastOwner.getByRole('button', { name: '引用' }).click();
+  // 列表与协作模式共用跟随规则，会撤销非用户滚动；按坐标点击，避免自动化的 scrollIntoView 与之拉锯。
+  const quoteButton = (await lastOwner.getByRole('button', { name: '引用' }).boundingBox())!;
+  await page.mouse.click(quoteButton.x + quoteButton.width / 2, quoteButton.y + quoteButton.height / 2);
   const cancelQuote = page.getByRole('button', { name: '取消引用' });
   const quoteBar = cancelQuote.locator('..');
   for (const width of [960, 780]) {
@@ -756,12 +757,13 @@ test('私聊输入框浮在消息之上，增高时保留末条头像和历史�
 
   // 把主人头像滚到输入框右下圆角后面，确保该点实际露出的是聊天背景。
   const ownerFace = lastOwner.locator(':scope > span > span');
-  await ownerFace.evaluate((avatar) => {
+  await log.hover();
+  await page.mouse.wheel(0, await ownerFace.evaluate((avatar) => {
     const viewport = avatar.closest<HTMLElement>('[role="log"]')!;
     const surface = viewport.parentElement!.querySelector('textarea')!.parentElement!.getBoundingClientRect();
     const face = avatar.getBoundingClientRect();
-    viewport.scrollTop += face.top + face.height / 2 - surface.bottom;
-  });
+    return face.top + face.height / 2 - surface.bottom;
+  }));
   await expect.poll(() => ownerFace.evaluate((avatar) => {
     const chat = avatar.closest('[role="log"]')!.parentElement!;
     const surface = chat.querySelector('textarea[aria-label="输入消息"]')!.parentElement!.getBoundingClientRect();
@@ -773,6 +775,67 @@ test('私聊输入框浮在消息之上，增高时保留末条头像和历史�
       showsBackground: document.elementFromPoint(x, y) === chat,
     };
   })).toEqual({ avatarAtCorner: true, showsBackground: true });
+});
+
+test('中栏宽度变化时私聊滚动锁定在当前阅读的消息上', async ({ page }) => {
+  const name = '宽度锚定助理';
+  const { assistant_id } = await command('create_assistant', { name, idempotency_key: crypto.randomUUID() });
+  const send = (message: string) => command('send_assistant_message', {
+    assistant_id, parts: [{ type: 'text', text: message }], idempotency_key: crypto.randomUUID(),
+  });
+  await send('F01_IM_CHECK');
+  await login(page);
+  const viewport = page.viewportSize()!;
+  const resize = (width: number) => page.setViewportSize({ ...viewport, width });
+  await page.getByRole('radio', { name: '助理模式' }).click();
+  await page.getByRole('navigation', { name: '助理列表' }).getByRole('button', { name: new RegExp(name) }).click();
+  const log = page.getByRole('log', { name: '私聊记录' });
+  await expect(log.locator('article[data-owner="false"]')).toHaveCount(1);
+  // 上方长消息随宽度重新换行；停在历史中间时首条可见消息保持原视觉位置。
+  const paragraph = Array.from({ length: 20 }, () => '库存状态需要在接口文档里写明含义，并给出入库和出库示例。').join('');
+  for (const count of [2, 3, 4]) {
+    await send(paragraph);
+    await expect(log.locator('article[data-owner="false"]')).toHaveCount(count);
+  }
+  await log.hover();
+  await page.mouse.wheel(0, await log.evaluate((el) => {
+    const owner = Array.from(el.querySelectorAll('article[data-owner="true"]')).at(-2)!;
+    return owner.getBoundingClientRect().top - el.getBoundingClientRect().top - 20;
+  }));
+  const reading = () => log.evaluate((el) => {
+    const top = el.getBoundingClientRect().top;
+    const node = Array.from(el.querySelectorAll<HTMLElement>('[data-message-id]'))
+      .find((item) => item.getBoundingClientRect().bottom > top)!;
+    return { id: node.dataset.messageId, offset: node.getBoundingClientRect().top - top, end: el.scrollHeight - el.scrollTop - el.clientHeight };
+  });
+  // 等滚轮滚动结束再记录阅读位置。
+  let last = -1;
+  await expect.poll(async () => {
+    const top = await log.evaluate((el) => el.scrollTop);
+    const settled = top === last;
+    last = top;
+    return settled;
+  }, { intervals: [100] }).toBe(true);
+  const before = await reading();
+  expect(before.end).toBeGreaterThan(48);
+  // 让滚轮的用户滚动窗口结束，宽度变化不与手动滚动重叠。
+  await page.waitForTimeout(300);
+  for (const width of [960, viewport.width]) {
+    await resize(width);
+    await expect.poll(async () => {
+      const now = await reading();
+      return now.id === before.id && Math.abs(now.offset - before.offset) < 1;
+    }).toBe(true);
+  }
+  // 停在底部时宽度变化后仍贴住底部。
+  await log.hover();
+  await page.mouse.wheel(0, 100000);
+  await expect.poll(() => log.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 2)).toBe(true);
+  await page.waitForTimeout(300);
+  for (const width of [960, viewport.width]) {
+    await resize(width);
+    await expect.poll(() => log.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 2)).toBe(true);
+  }
 });
 
 test('助理交付的报告在正文下独立预览，纯附件消息可重试', async ({ page }, info) => {
@@ -1217,7 +1280,7 @@ test('F03 右侧栏：资料、文件、查找定位、免打扰、删除入口�
   await expect(hit).toContainText('报价里运费单列');
   await hit.getByRole('button').click();
   const log = page.getByRole('log', { name: '私聊记录' });
-  await expect(log.locator('[data-chat-id="' + target.message_id + '"]')).toBeInViewport();
+  await expect(log.locator('[data-message-id="' + target.message_id + '"]')).toBeInViewport();
   // 离开底部后出现「返回最新」，点击回到底部。
   const latest = page.getByRole('button', { name: '返回最新' });
   await expect(latest).toBeVisible();

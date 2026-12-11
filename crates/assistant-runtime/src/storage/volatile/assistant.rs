@@ -231,7 +231,7 @@ impl VolatileRuntimeStore {
         }
         state
             .paused_chains
-            .retain(|chain| !affected.contains(chain));
+            .retain(|chain, _| !affected.contains(chain));
         let sessions: Vec<_> = state
             .sessions
             .values()

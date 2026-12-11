@@ -76,6 +76,40 @@ pub(super) fn tool_call_events(
     })
 }
 
+/// 工作会话的任务按 Goal 执行：先用 report_to_controller 交付正文，再以 update_goal 完成 Goal，
+/// 最后给出不再转交的最终回复。
+const GOAL_DONE: &str = "finish-goal-";
+const DELIVERED: &str = "deliver-result-";
+/// 工作会话的最终回复只留在工作会话里，不应出现在主控或分身中。
+pub(super) const WORK_FINAL_REPLY: &str = "WORK-FINAL-REPLY-STAYS-HERE";
+
+/// 工作会话正处在“交付 → 完成 Goal → 最终回复”的收尾步骤中。
+pub(super) fn in_work_result(last: &str) -> bool {
+    last.contains(GOAL_DONE) || last.contains(DELIVERED)
+}
+
+pub(super) fn work_result_events(
+    idx: usize,
+    last: &str,
+    text: &str,
+) -> Vec<agent_model::ModelEvent> {
+    if last.contains(GOAL_DONE) {
+        return message_events(&assistant_text(&format!("work-{idx}"), WORK_FINAL_REPLY));
+    }
+    if last.contains(DELIVERED) {
+        return tool_call_events(
+            &format!("{GOAL_DONE}{idx}"),
+            "update_goal",
+            json!({"status": "complete", "summary": "done"}),
+        );
+    }
+    tool_call_events(
+        &format!("{DELIVERED}{idx}"),
+        "report_to_controller",
+        json!({"message": text}),
+    )
+}
+
 pub(super) fn no_reply_events(id: &str) -> Vec<agent_model::ModelEvent> {
     message_events(&assistant_text(&format!("msg-{id}"), "NO_REPLY"))
 }

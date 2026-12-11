@@ -141,36 +141,53 @@ impl State {
         &mut self,
         resume: &GoalHeldInputResume,
     ) -> Result<StoredInput, StoreError> {
-        let current_goal = self
-            .goals
-            .get(&resume.session_id)
-            .ok_or_else(|| conflict("Goal does not exist"))?;
         let goal = &resume.resumed_goal;
-        if current_goal.goal_id != resume.expected_goal_id
-            || current_goal.generation != resume.expected_generation
-            || current_goal.state != StoredGoalState::Paused
-            || goal.goal_id != current_goal.goal_id
-            || goal.session_id != current_goal.session_id
-            || goal.objective != current_goal.objective
-            || goal.state != StoredGoalState::Running
-            || goal.pause_reason.is_some()
-            || goal.generation
-                != current_goal
-                    .generation
-                    .checked_add(1)
-                    .ok_or_else(|| conflict("Goal generation is exhausted"))?
-            || goal.turn
-                != current_goal
-                    .turn
-                    .checked_add(1)
-                    .ok_or_else(|| conflict("Goal turn is exhausted"))?
-            || goal.budget != current_goal.budget
-            || goal.consecutive_failures != current_goal.consecutive_failures
-            || goal.created_at_ms != current_goal.created_at_ms
-            || goal.updated_at_ms < current_goal.updated_at_ms
-            || goal.completed_at_ms.is_some()
-        {
-            return Err(conflict("held Input Goal resume is stale"));
+        if resume.starts_goal {
+            // 只在会话没有 Goal 时开始；预期为新 Goal 的第 0 代。
+            if self.goals.contains_key(&resume.session_id)
+                || resume.expected_goal_id != goal.goal_id
+                || resume.expected_generation != 0
+                || goal.session_id != resume.session_id
+                || goal.state != StoredGoalState::Running
+                || goal.pause_reason.is_some()
+                || goal.generation != 1
+                || goal.turn != 1
+                || goal.completed_at_ms.is_some()
+                || goal.objective.source_message_id != resume.message.id
+            {
+                return Err(conflict("held Input Goal start is stale"));
+            }
+        } else {
+            let current_goal = self
+                .goals
+                .get(&resume.session_id)
+                .ok_or_else(|| conflict("Goal does not exist"))?;
+            if current_goal.goal_id != resume.expected_goal_id
+                || current_goal.generation != resume.expected_generation
+                || current_goal.state != StoredGoalState::Paused
+                || goal.goal_id != current_goal.goal_id
+                || goal.session_id != current_goal.session_id
+                || goal.objective != current_goal.objective
+                || goal.state != StoredGoalState::Running
+                || goal.pause_reason.is_some()
+                || goal.generation
+                    != current_goal
+                        .generation
+                        .checked_add(1)
+                        .ok_or_else(|| conflict("Goal generation is exhausted"))?
+                || goal.turn
+                    != current_goal
+                        .turn
+                        .checked_add(1)
+                        .ok_or_else(|| conflict("Goal turn is exhausted"))?
+                || goal.budget != current_goal.budget
+                || goal.consecutive_failures != current_goal.consecutive_failures
+                || goal.created_at_ms != current_goal.created_at_ms
+                || goal.updated_at_ms < current_goal.updated_at_ms
+                || goal.completed_at_ms.is_some()
+            {
+                return Err(conflict("held Input Goal resume is stale"));
+            }
         }
         let input = self
             .inputs
@@ -178,15 +195,21 @@ impl State {
             .ok_or_else(|| conflict("held Input does not exist"))?;
         if input.session_id != resume.session_id
             || input.state != StoredInputState::Queued
-            || input.origin != InputOrigin::User
+            || !(input.origin == InputOrigin::User || is_controller_delivery(input))
+            || (resume.starts_goal && !is_controller_delivery(input))
             || input.goal_binding.is_some()
             || input.user_message_id != resume.message.id
         {
             return Err(conflict("Input is not held user guidance"));
         }
         let binding = resume.binding();
-        validate_input_message(InputOrigin::User, Some(&binding), None, &resume.message)
-            .map_err(|_| conflict("held Goal resume message is invalid"))?;
+        validate_input_message(
+            input.origin,
+            Some(&binding),
+            input.cross_session.as_ref(),
+            &resume.message,
+        )
+        .map_err(|_| conflict("held Goal resume message is invalid"))?;
         if self
             .runs
             .values()
@@ -205,4 +228,15 @@ impl State {
             .insert(resume.session_id.clone(), resume.resumed_goal.clone());
         Ok(input)
     }
+}
+
+/// 主控送达工作会话的任务，认领时按 Goal 开始或恢复。
+fn is_controller_delivery(input: &StoredInput) -> bool {
+    input.origin == InputOrigin::Runtime
+        && input.cross_session.as_ref().is_some_and(|envelope| {
+            matches!(
+                envelope.binding,
+                CrossSessionInputBinding::ControllerDelivery { .. }
+            )
+        })
 }

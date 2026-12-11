@@ -470,6 +470,8 @@ impl AssistantRuntime {
                 expected_generation: goal.generation,
                 resumed_goal: resumed.to_stored(request.session_id.clone()),
                 message,
+                starts_goal: false,
+                reply_route: None,
             })
             .await
             .map_err(|source| {

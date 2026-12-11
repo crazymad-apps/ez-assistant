@@ -652,7 +652,8 @@ async fn completed_assistant_turn_exposes_the_reliable_run_finish_time() {
             | ConversationItem::ControlResult { .. }
             | ConversationItem::ShellSwitchResult { .. }
             | ConversationItem::SkillRefreshResult { .. }
-            | ConversationItem::ContextSummary { .. } => None,
+            | ConversationItem::ContextSummary { .. }
+            | ConversationItem::InternalContext { .. } => None,
         })
         .expect("assistant message");
 
@@ -782,7 +783,8 @@ async fn assistant_feedback_is_persisted_in_the_conversation_projection_and_can_
             | ConversationItem::ControlResult { .. }
             | ConversationItem::ShellSwitchResult { .. }
             | ConversationItem::SkillRefreshResult { .. }
-            | ConversationItem::ContextSummary { .. } => None,
+            | ConversationItem::ContextSummary { .. }
+            | ConversationItem::InternalContext { .. } => None,
         })
         .expect("assistant message");
     runtime
@@ -838,7 +840,8 @@ async fn assistant_feedback_is_persisted_in_the_conversation_projection_and_can_
             | ConversationItem::ControlResult { .. }
             | ConversationItem::ShellSwitchResult { .. }
             | ConversationItem::SkillRefreshResult { .. }
-            | ConversationItem::ContextSummary { .. } => None,
+            | ConversationItem::ContextSummary { .. }
+            | ConversationItem::InternalContext { .. } => None,
         });
     assert_eq!(cleared, Some(None));
 }

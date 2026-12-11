@@ -28,7 +28,7 @@ use crate::{
 };
 
 use super::{
-    goal::{ensure_goal_model_supported, prepare_goal_start},
+    goal::ensure_goal_model_supported,
     input::projection::{AcceptedInputProjection, project_accepted_input},
 };
 
@@ -63,7 +63,6 @@ pub(super) struct TaskDelivery<'a> {
     pub run: &'a RunId,
     pub call: &'a ToolCallId,
     pub message: String,
-    pub start_goal: bool,
 }
 
 pub(crate) struct ProxyReportDraft {
@@ -80,7 +79,8 @@ pub(crate) struct ProxyReportDraft {
     pub(crate) goal_summary: Option<String>,
     pub(crate) source_run_status: RunStatus,
     pub(crate) controller_session_id: SessionId,
-    pub(crate) final_text: Option<String>,
+    /// 工作会话在本次 Run 中用交付工具交回的正文；最终回复不再交给主控。
+    pub(crate) deliveries: Vec<String>,
     pub(crate) error: Option<RuntimeErrorInfo>,
     pub(crate) accepted_at_ms: i64,
     pub(crate) reply_route: ReplyRoute,
@@ -142,7 +142,6 @@ impl ControllerToolCoordinator {
             run: controller_run_id,
             call: controller_tool_call_id,
             message: message_text,
-            start_goal,
         } = task;
         let target_session_id = target.id();
         let message_text = message_text.trim().to_owned();
@@ -177,7 +176,7 @@ impl ControllerToolCoordinator {
         }
         target.ensure_active()?;
         let history = crate::runtime::load_identity_history(self.store.as_ref(), target).await?;
-        let (variant, input_id, model_selection) = {
+        let (variant, input_id) = {
             let state = target.lock_state()?;
             if let Some(existing) = state
                 .inputs
@@ -209,29 +208,17 @@ impl ControllerToolCoordinator {
                     session_id: target_session_id.clone(),
                 });
             }
-            if start_goal && state.goal.is_some() {
-                return Err(RuntimeError::GoalAlreadyExists {
-                    session_id: target_session_id.clone(),
-                });
-            }
-            (
-                state.current_variant,
-                allocate_input_id(&state, &history)?,
-                state.model_selection.clone(),
-            )
+            (state.current_variant, allocate_input_id(&state, &history)?)
         };
-        if start_goal {
-            let model_selection = if let Some(delivery) = &work {
-                delivery
-                    .controller
-                    .assistant(delivery.runtime)
-                    .await?
-                    .item
-                    .assistant
-                    .model_selection
-            } else {
-                model_selection
-            };
+        // 工作会话认领任务时按 Goal 执行，派工时先确认工作模型支持工具调用。
+        if let Some(delivery) = &work {
+            let model_selection = delivery
+                .controller
+                .assistant(delivery.runtime)
+                .await?
+                .item
+                .assistant
+                .model_selection;
             ensure_goal_model_supported(
                 &self.config_registry,
                 target.as_ref(),
@@ -290,17 +277,6 @@ impl ControllerToolCoordinator {
             reply_route: reply_route.clone(),
         };
         let accepted_at_ms = super::now_ms()?;
-        let prepared_goal = start_goal
-            .then(|| prepare_goal_start(&mut message, accepted_at_ms, Some(reply_route)))
-            .transpose()?;
-        let goal_binding = prepared_goal.as_ref().map(|goal| goal.binding.clone());
-        let new_goal = prepared_goal
-            .as_ref()
-            .map(|goal| goal.control.to_stored(target_session_id.clone()));
-        let goal_snapshot = prepared_goal
-            .as_ref()
-            .map(|goal| super::product::project_goal(&goal.control))
-            .transpose()?;
         let accepted = self
             .store
             .accept_input(NewStoredInput {
@@ -312,14 +288,14 @@ impl ControllerToolCoordinator {
                 idempotency_key: Some(idempotency_key),
                 agent_variant: variant,
                 origin: InputOrigin::Runtime,
-                goal_binding,
+                goal_binding: None,
                 cross_session: Some(envelope),
                 channel_source: None,
                 skill_activation: None,
                 mcp_selection: None,
 
                 message,
-                new_goal,
+                new_goal: None,
                 resumed_goal: None,
                 generated_title: None,
                 accepted_at_ms,
@@ -343,9 +319,6 @@ impl ControllerToolCoordinator {
                 if work.is_some() {
                     state.resume_required = false;
                 }
-                if let Some(goal) = prepared_goal {
-                    state.goal = Some(goal.control);
-                }
                 project_accepted_input(&mut state, accepted, None)?
             };
             if let Some(w) = &work
@@ -353,7 +326,7 @@ impl ControllerToolCoordinator {
             {
                 receipt.status = if w
                     .runtime
-                    .interrupt_work_input(target, &projection.input_id, start_goal)
+                    .interrupt_work_input(target, &projection.input_id, false)
                     .await
                     .is_ok()
                 {
@@ -362,7 +335,7 @@ impl ControllerToolCoordinator {
                     "queued"
                 };
             }
-            self.publish_and_wake_projected_input(target, projection, goal_snapshot)?;
+            self.publish_and_wake_projected_input(target, projection, None)?;
         }
         Ok(receipt)
     }
@@ -661,10 +634,10 @@ pub(super) fn proxy_report_idempotency_key(
 
 /// 给主人确认时看的汇报内容：结果或未完成的原因，以及待答复的问题。
 fn report_summary(draft: &ProxyReportDraft) -> String {
-    let mut text = match (&draft.error, draft.final_text.as_deref()) {
-        (Some(error), _) => format!("未完成：{}", error.message),
-        (None, Some(result)) => result.trim().to_owned(),
-        (None, None) => format!(
+    let mut text = match &draft.error {
+        Some(error) => format!("未完成：{}", error.message),
+        None if !draft.deliveries.is_empty() => draft.deliveries.join("\n\n"),
+        None => format!(
             "后台工作已结束（{}）",
             run_status_label(draft.source_run_status)
         ),
@@ -682,7 +655,12 @@ fn report_summary(draft: &ProxyReportDraft) -> String {
 
 fn proxy_report_text(draft: &ProxyReportDraft) -> String {
     let mut text = format!(
-        "Managed session report\nSession: {} ({})\nRun: {}\nStatus: {}",
+        "{}\nSession: {} ({})\nRun: {}\nStatus: {}",
+        if draft.deliveries.is_empty() {
+            "Work session notice"
+        } else {
+            "Work session delivery"
+        },
         draft.source_title,
         draft.source_session_id.as_str(),
         draft.source_run_id.as_str(),
@@ -704,11 +682,12 @@ fn proxy_report_text(draft: &ProxyReportDraft) -> String {
             &error.message,
             MAX_PROXY_REPORT_RESULT_BYTES,
         ));
-    } else if let Some(result) = draft.final_text.as_deref() {
-        text.push_str("\nResult:\n");
-        let result = truncate_utf8(result, MAX_PROXY_REPORT_RESULT_BYTES);
+    }
+    for delivery in &draft.deliveries {
+        text.push_str("\nDelivery:\n");
+        let result = truncate_utf8(delivery, MAX_PROXY_REPORT_RESULT_BYTES);
         text.push_str(&result);
-        if result.len() < draft.final_text.as_deref().unwrap_or_default().len() {
+        if result.len() < delivery.len() {
             text.push_str("\n[truncated: true]");
         }
     }

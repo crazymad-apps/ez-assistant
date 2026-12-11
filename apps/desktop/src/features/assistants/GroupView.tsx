@@ -17,6 +17,7 @@ import { chatExcerpt, groupFilesPath } from './AssistantStore';
 import { ChatFile } from './ChatFile';
 import { ChatText, mergeTextParts } from './ChatText';
 import { useSpeakerName } from './GroupList';
+import { useOutputFollow } from '../conversation/ConversationView/useOutputFollow';
 import { useMessageActionHover } from './useMessageActionHover';
 import styles from './assistant.module.scss';
 
@@ -82,9 +83,7 @@ const GroupChatView = observer(function GroupChatView({ group }: { group: Assist
   const image_input = useRef<HTMLInputElement>(null);
   const file_input = useRef<HTMLInputElement>(null);
   const input_method = useInputMethodGuard();
-  // 底部跟随：在底部附近时新消息自动滚到底；向前加载时按首条可见消息保持位置。
-  const following = useRef(true);
-  const anchor = useRef<{ id: string; offset: number } | null>(null);
+  const content = useRef<HTMLDivElement>(null);
   const [mention_open, setMentionOpen] = useState(false);
   const [copy_error, setCopyError] = useState('');
   const [drag, setDrag] = useState(false);
@@ -92,11 +91,21 @@ const GroupChatView = observer(function GroupChatView({ group }: { group: Assist
     void groups.refresh(id);
   }, [groups, id]);
   useMessageActionHover(log);
-  const first = chat.messages[0]?.message_id;
-  const latest = chat.messages.at(-1)?.message_id;
   const member_names = (ids: readonly string[]) =>
     ids.map((member) => store.items.find((item) => item.assistant_id === member)?.name ?? '已删除的助理');
   const typing = member_names(group.members.filter((member) => groups.typing[member]));
+  // 与私聊、协作模式共用跟随规则：底部跟随，否则按首条可见消息保持阅读位置。
+  const follow = useOutputFollow({
+    scroll: log,
+    content,
+    identity: id,
+    active: chat.loaded,
+    restore: () => undefined,
+    save: () => {
+      const el = log.current;
+      if (el && el.scrollTop < 24 && chat.cursor && !chat.error && !chat.older_loading) void groups.loadEarlier(id);
+    },
+  });
   useLayoutEffect(() => {
     const viewport = log.current;
     const overlay = dock.current;
@@ -106,35 +115,14 @@ const GroupChatView = observer(function GroupChatView({ group }: { group: Assist
     const sync = () => {
       viewport.style.setProperty('--chat-dock-height', overlay.offsetHeight + 'px');
       viewport.style.setProperty('--chat-composer-height', surface.offsetHeight + 'px');
-      if (following.current) viewport.scrollTop = viewport.scrollHeight;
+      if (follow.following.current) viewport.scrollTop = viewport.scrollHeight;
     };
     sync();
     const resize = new ResizeObserver(sync);
     resize.observe(overlay, { box: 'border-box' });
     resize.observe(surface, { box: 'border-box' });
-    resize.observe(viewport.parentElement!, { box: 'border-box' });
     return () => resize.disconnect();
-  }, []);
-  useLayoutEffect(() => {
-    const el = log.current;
-    if (!el) return;
-    const saved = anchor.current;
-    const target = saved && el.querySelector<HTMLElement>('[data-chat-id="' + CSS.escape(saved.id) + '"]');
-    if (saved && target) {
-      el.scrollTop += target.getBoundingClientRect().top - el.getBoundingClientRect().top - saved.offset;
-      anchor.current = null;
-    } else if (following.current) el.scrollTop = el.scrollHeight;
-  }, [first, latest, chat.loaded, chat.pending.length, typing.length]);
-  function onScroll() {
-    const el = log.current;
-    if (!el || !chat.loaded) return;
-    following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
-    if (el.scrollTop < 24 && chat.cursor && !chat.error && !chat.older_loading) {
-      const node = el.querySelector<HTMLElement>('[data-chat-id]');
-      if (node) anchor.current = { id: node.dataset.chatId!, offset: node.getBoundingClientRect().top - el.getBoundingClientRect().top };
-      void groups.loadEarlier(id);
-    }
-  }
+  }, [follow.following]);
   function add(files: FileList | null, mode: 'file' | 'image' | 'paste' = 'file') {
     if (!files || !store.client) return;
     let offset = input.current?.selectionStart ?? chat.text.length;
@@ -176,7 +164,8 @@ const GroupChatView = observer(function GroupChatView({ group }: { group: Assist
         add(e.dataTransfer.files);
       }}
     >
-      <div className={styles.log} role="log" aria-label="群聊记录" ref={log} onScroll={onScroll}>
+      <div className={styles.log} role="log" aria-label="群聊记录" ref={log}>
+        <div ref={content}>
         {chat.error && (
           <p role="alert">
             {chat.error} <button onClick={() => void groups.refresh(id)}>重试</button>
@@ -230,6 +219,7 @@ const GroupChatView = observer(function GroupChatView({ group }: { group: Assist
           </article>
         ))}
         {typing.length > 0 && <div className={styles.typing}>{typing.join('、')} 正在处理…</div>}
+        </div>
       </div>
       <div className={styles.composer_dock} ref={dock}>
         {copy_error && <p role="alert" className={styles.copy_error}>{copy_error}</p>}
@@ -383,7 +373,7 @@ const GroupMessage = observer(function GroupMessage(props: {
           {new Date(m.created_at_ms).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
         </time>
       )}
-      <article className={styles.message} tabIndex={-1} data-owner={owner} data-chat-id={m.message_id}>
+      <article className={styles.message} tabIndex={-1} data-owner={owner} data-message-id={m.message_id}>
         <span className={styles.face}>{face}</span>
         <div className={styles.message_body}>
           {!owner && !same_speaker && <small className={styles.speaker}>{props.speaker}</small>}

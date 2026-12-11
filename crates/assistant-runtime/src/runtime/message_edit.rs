@@ -324,6 +324,7 @@ impl AssistantRuntime {
                 cancellation: self.root_cancellation.child_token(),
                 events: self.event_sender.clone(),
                 resume_paused_goal: goal_effect.is_some(),
+                start_goal_on_claim: false,
                 goal_binding: input.goal_binding.as_ref().map(|binding| GoalRunBinding {
                     goal_id: binding.goal_id.clone(),
                     generation: binding.generation,

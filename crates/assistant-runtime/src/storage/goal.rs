@@ -105,16 +105,21 @@ pub struct GoalHeldInputResume {
     pub expected_generation: u64,
     pub resumed_goal: StoredGoal,
     pub message: UserMessage,
+    /// 认领主控送达的任务时以它开始新 Goal（第一代），此时会话没有 Goal（已完成的 Goal 在结算时
+    /// 已删除）；`expected_*` 为新 Goal 的标识与第 0 代。只接受主控送达的排队输入。
+    pub starts_goal: bool,
+    /// 主控送达的任务沿派工时的答复路线；直接用户输入为空。
+    pub reply_route: Option<crate::ReplyRoute>,
 }
 
 impl GoalHeldInputResume {
-    /// 直接用户输入沿自身通道返回，Goal 绑定只冻结本轮身份。
+    /// 直接用户输入沿自身通道返回；主控送达的任务沿派工时的答复路线。
     pub fn binding(&self) -> super::GoalInputBinding {
         super::GoalInputBinding {
             goal_id: self.resumed_goal.goal_id.clone(),
             generation: self.resumed_goal.generation,
             turn: self.resumed_goal.turn,
-            reply_route: None,
+            reply_route: self.reply_route.clone(),
         }
     }
 }

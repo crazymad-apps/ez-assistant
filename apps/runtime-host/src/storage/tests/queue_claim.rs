@@ -147,7 +147,7 @@ fn upgrade_detaches_only_unstarted_queue_controls_and_removes_successful_backup(
          ALTER TABLE session_resources DROP COLUMN sort_order;
          ALTER TABLE sessions DROP COLUMN pin_order;
          CREATE INDEX session_resources_workspace ON session_resources(workspace_id,session_id);
-         DELETE FROM schema_migrations WHERE migration_key='conversation_usage_snapshots_v1' OR version IN ('0.32.2','0.33.0','0.33.1','0.33.2','0.34.0','0.35.0','0.36.0','0.37.0');
+         DELETE FROM schema_migrations WHERE migration_key='conversation_usage_snapshots_v1' OR version IN ('0.32.2','0.33.0','0.33.1','0.33.2','0.34.0','0.35.0','0.36.0','0.37.0','0.37.1');
         DROP TABLE assistant_capability_backfill;
         DROP TABLE assistant_chat_deliveries;
         DROP TABLE assistant_contacts;
@@ -268,7 +268,7 @@ fn queue_upgrade_preserves_an_already_claimed_start_receipt_for_normal_recovery(
          ALTER TABLE session_resources DROP COLUMN sort_order;
          ALTER TABLE sessions DROP COLUMN pin_order;
          CREATE INDEX session_resources_workspace ON session_resources(workspace_id,session_id);
-         DELETE FROM schema_migrations WHERE migration_key='conversation_usage_snapshots_v1' OR version IN ('0.32.2','0.33.0','0.33.1','0.33.2','0.34.0','0.35.0','0.36.0','0.37.0');
+         DELETE FROM schema_migrations WHERE migration_key='conversation_usage_snapshots_v1' OR version IN ('0.32.2','0.33.0','0.33.1','0.33.2','0.34.0','0.35.0','0.36.0','0.37.0','0.37.1');
         DROP TABLE assistant_capability_backfill;
         DROP TABLE assistant_chat_deliveries;
         DROP TABLE assistant_contacts;

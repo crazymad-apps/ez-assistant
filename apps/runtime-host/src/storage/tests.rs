@@ -4622,6 +4622,8 @@ fn exercise_goal_run_continuation_and_resume(resume_on_claim: bool) {
         expected_generation: 2,
         resumed_goal: resumed_goal.clone(),
         message: resume_message.clone(),
+        starts_goal: false,
+        reply_route: None,
     };
     let input_id = resume.input_id.clone();
     if resume_on_claim {

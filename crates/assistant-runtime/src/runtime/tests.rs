@@ -977,6 +977,7 @@ async fn wait_for_pending_approval(
 }
 
 mod approval;
+mod assistant_debug;
 mod assistant_groups;
 mod assistant_matters;
 mod assistant_memory;
@@ -1001,6 +1002,7 @@ mod permission;
 mod product;
 mod routing;
 mod runs;
+mod work_goal;
 use routing::RoutingModelFactory;
 mod session_commands;
 mod session_management;

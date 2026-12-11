@@ -67,8 +67,6 @@ struct SendInput {
     #[serde(default)]
     files: Vec<String>,
     #[serde(default)]
-    start_goal: bool,
-    #[serde(default)]
     interrupt: bool,
 }
 
@@ -140,7 +138,6 @@ struct SendResolved {
     session: SessionId,
     message: String,
     files: Vec<PublishFile>,
-    start_goal: bool,
     interrupt: bool,
 }
 
@@ -275,7 +272,7 @@ impl Tool for SendTask {
         ToolName::new("send_to_work_session").expect("static tool name")
     }
     fn description(&self) -> String {
-        "Send a task to an owned work session, optionally with files. Use interrupt to redirect current work, or start_goal to start a long-running goal.".into()
+        "Send a task to an owned work session, optionally with files. The work session pursues each task as a goal on its own until it is done or blocked. A message sent while it is working takes effect at its next step; use interrupt to stop the current step and redirect at once.".into()
     }
     fn resolve(&self, input: SendInput) -> Result<ToolResolution<SendResolved>, ToolError> {
         let runtime = self.controller.runtime().map_err(tool_error)?;
@@ -292,7 +289,6 @@ impl Tool for SendTask {
             session: session_id(input.session_id)?,
             message: input.message,
             files,
-            start_goal: input.start_goal,
             interrupt: input.interrupt,
         };
         Ok(if paths.is_empty() {
@@ -337,11 +333,6 @@ impl Tool for SendTask {
                     .map_err(tool_error)?
                 && gates.confirm_task
             {
-                if input.start_goal {
-                    return Err(ToolError::invalid_input(
-                        "start_goal is unavailable while tasks wait for the owner's confirmation; send the task without it",
-                    ));
-                }
                 let confirmation_id = runtime
                     .hold_work_task(super::super::assistant_reception::HeldWorkTask {
                         reception: self.controller.session.clone(),
@@ -379,7 +370,6 @@ impl Tool for SendTask {
                         run: &self.controller.run,
                         call: &call,
                         message: input.message,
-                        start_goal: input.start_goal,
                     },
                     &target,
                     Some(delivery),

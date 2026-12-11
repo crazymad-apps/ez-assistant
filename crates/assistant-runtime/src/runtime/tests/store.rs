@@ -1012,6 +1012,18 @@ impl RuntimeStore for FaultInjectingStore {
     ) -> StoreFuture<'_, Vec<crate::StoredGroup>> {
         self.inner.assistant_groups(lookup)
     }
+    fn assistant_peer_summaries(
+        &self,
+        assistant_id: assistant_protocol::AssistantId,
+    ) -> StoreFuture<'_, Vec<assistant_protocol::AssistantDebugPeer>> {
+        self.inner.assistant_peer_summaries(assistant_id)
+    }
+    fn assistant_peer_exchanges(
+        &self,
+        query: crate::PeerExchangeQuery,
+    ) -> StoreFuture<'_, Vec<assistant_protocol::AssistantPeerExchange>> {
+        self.inner.assistant_peer_exchanges(query)
+    }
 
     fn save_assistant_group(
         &self,

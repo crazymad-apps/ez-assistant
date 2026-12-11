@@ -70,6 +70,14 @@ impl CollaborationConfig {
 }
 
 impl CollaborationLimit {
+    /// 调试页展示的暂停原因。
+    pub fn pause_reason(self) -> assistant_protocol::AssistantChainPauseReason {
+        match self {
+            Self::Assistants => assistant_protocol::AssistantChainPauseReason::Assistants,
+            Self::RoundTrips => assistant_protocol::AssistantChainPauseReason::RoundTrips,
+            Self::Messages => assistant_protocol::AssistantChainPauseReason::Messages,
+        }
+    }
     pub fn reason(self) -> &'static str {
         match self {
             Self::Assistants => "assistants",

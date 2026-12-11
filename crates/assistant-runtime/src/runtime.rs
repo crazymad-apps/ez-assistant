@@ -5,6 +5,7 @@ mod assistant;
 mod assistant_capability;
 mod assistant_channel;
 pub(crate) mod assistant_chat;
+mod assistant_debug;
 mod assistant_deletion;
 pub(crate) mod assistant_group;
 mod assistant_matters;
@@ -1174,6 +1175,39 @@ impl AssistantRuntime {
         self.session_loader.prepare(session_id).await
     }
 
+    /// 按读取口径加载会话。调试口径经助理内部入口加载，因此能读到工作会话与分身会话，
+    /// 但只接受助理名下的会话；定时执行会话两种口径都不可见。只加载，不改变会话状态。
+    async fn session_for(
+        &self,
+        session_id: &SessionId,
+        access: SessionAccess,
+    ) -> RuntimeResult<Arc<SessionController>> {
+        let session = match access {
+            SessionAccess::Product => self.session_loader.load(session_id).await?,
+            SessionAccess::AssistantDebug => {
+                self.session_loader.load_scoped(session_id, true).await?
+            }
+        };
+        access.check(&session)?;
+        Ok(session)
+    }
+
+    /// 与 [`Self::session_for`] 相同的口径，并准备执行状态（会话视图需要队列与实时 Run）。
+    async fn prepared_session_for(
+        &self,
+        session_id: &SessionId,
+        access: SessionAccess,
+    ) -> RuntimeResult<Arc<SessionController>> {
+        let session = match access {
+            SessionAccess::Product => self.session_loader.prepare(session_id).await?,
+            SessionAccess::AssistantDebug => {
+                self.session_loader.prepare_scoped(session_id, true).await?
+            }
+        };
+        access.check(&session)?;
+        Ok(session)
+    }
+
     fn publish(&self, event: RuntimeEvent) {
         let _ = self.event_sender.send(event);
     }
@@ -1314,3 +1348,28 @@ async fn allocate_new_run(
 mod tests;
 
 pub(crate) use mcp::management_tools::McpManagementAuthorizationFacts;
+
+/// 会话读取的访问口径。
+///
+/// 通用读取对助理的工作会话与分身会话按不存在处理；v0.37.1 的助理调试读取可以读取
+/// 助理名下的全部会话（定时执行会话除外），且会话投影包含以隐藏消息注入的内部内容。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SessionAccess {
+    Product,
+    AssistantDebug,
+}
+
+impl SessionAccess {
+    fn check(self, session: &SessionController) -> RuntimeResult<()> {
+        if self == Self::AssistantDebug && session.assistant_id.is_none() {
+            return Err(RuntimeError::SessionNotFound {
+                session_id: session.id().clone(),
+            });
+        }
+        Ok(())
+    }
+
+    fn includes_internal(self) -> bool {
+        self == Self::AssistantDebug
+    }
+}

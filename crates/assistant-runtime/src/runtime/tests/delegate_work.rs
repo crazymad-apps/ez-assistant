@@ -1,7 +1,7 @@
 //! 委托办理由接待聊天自行安排后台工作：关卡一管任务，关卡二管汇报与提问（v0.36.0 F05 M1）。
 use super::contact_confirmations::{
-    DynamicModel, SeenModelRequests, no_reply_events, runtime_with_ttl,
-    setup_assistant_and_channel, tool_call_events, wait_for,
+    DynamicModel, SeenModelRequests, in_work_result, no_reply_events, runtime_with_ttl,
+    setup_assistant_and_channel, tool_call_events, wait_for, work_result_events,
 };
 use super::*;
 use assistant_protocol::{
@@ -49,7 +49,7 @@ fn reception_turn(idx: usize, last: &str) -> Vec<agent_model::ModelEvent> {
             json!({"title": "整理报价"}),
         );
     }
-    if !last.contains("Managed session report")
+    if !last.contains("Work session ")
         && !last.contains("confirmation receipt")
         && !last.contains("pending_owner_confirmation")
         && !last.contains("already_accepted")
@@ -154,8 +154,8 @@ async fn delegated_work_passes_both_gates_and_never_reaches_the_owner_chat() {
                 return reception_turn(idx, last);
             }
             if is_work(tools) {
-                if last.contains("not confirmed by the owner") {
-                    return message_events(&assistant_text(&format!("work-{idx}"), RESULT));
+                if last.contains("not confirmed by the owner") || in_work_result(last) {
+                    return work_result_events(idx, last, RESULT);
                 }
                 if last.contains(TASK) {
                     return tool_call_events(
@@ -289,9 +289,10 @@ async fn delegated_work_passes_both_gates_and_never_reaches_the_owner_chat() {
     })
     .await;
     tokio::time::sleep(Duration::from_millis(100)).await;
+    // 提问一次，未获确认后交付、完成 Goal、最终回复，共四次；放行汇报后不再唤醒。
     assert_eq!(
         requests(&seen, is_work).len(),
-        2,
+        4,
         "work session was woken again"
     );
     assert!(confirmations(&runtime, &assistant_id).await.is_empty());
@@ -313,8 +314,8 @@ async fn rejected_work_result_reaches_the_chat_as_a_receipt() {
             if is_reception(tools) {
                 return reception_turn(idx, last);
             }
-            if is_work(tools) && last.contains(TASK) {
-                return message_events(&assistant_text(&format!("work-{idx}"), RESULT));
+            if is_work(tools) && (last.contains(TASK) || in_work_result(last)) {
+                return work_result_events(idx, last, RESULT);
             }
             no_reply_events(&format!("other-{idx}"))
         }),
@@ -372,8 +373,8 @@ async fn gates_off_deliver_directly_and_work_follows_the_assistant_settings() {
             if is_reception(tools) {
                 return reception_turn(idx, last);
             }
-            if is_work(tools) && last.contains(TASK) {
-                return message_events(&assistant_text(&format!("work-{idx}"), RESULT));
+            if is_work(tools) && (last.contains(TASK) || in_work_result(last)) {
+                return work_result_events(idx, last, RESULT);
             }
             no_reply_events(&format!("other-{idx}"))
         }),

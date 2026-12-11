@@ -37,6 +37,8 @@ pub use ui::*;
 mod assistant;
 mod assistant_channel;
 pub use assistant_channel::*;
+mod assistant_debug;
+pub use assistant_debug::*;
 mod assistant_group;
 pub use assistant_group::*;
 mod memory;
@@ -247,20 +249,20 @@ pub use product::{
     GetConversationRecallWindowRequest, GetConversationRecallWindowResult, GetSessionViewRequest,
     GetSessionViewResult, GetToolDetailRequest, GetToolDetailResult, GoalBudgetSnapshot,
     GoalPauseReasonSnapshot, GoalSnapshot, GoalStateSnapshot, ImageHandlingMode,
-    ImageInspectionDetailSnapshot, InputModalitySnapshot, InterruptRunRequest, InterruptRunResult,
-    ListConversationNavigationRequest, ListConversationNavigationResult,
-    ListConversationPageRequest, ListConversationPageResult, MessageFeedback, ObservedSnapshot,
-    OutputPreferenceSnapshot, PrioritizeQueuedInputRequest, PrioritizeQueuedInputResult,
-    QueueExecutionState, QueueSnapshot, QueuedInputSnapshot, QuotedTextSnapshot,
-    QuotedTextSourceRoleSnapshot, ReasoningEffortOptionSnapshot, ReasoningPartSnapshot,
-    ReasoningSource, RecallNavigationTarget, RecallToolDetailFailure, RecallToolDetailItem,
-    RecallToolDetailSnapshot, RejectApprovalAndStopRunRequest, RejectApprovalAndStopRunResult,
-    ResumeQueuedInputRequest, ResumeQueuedInputResult, SearchConversationHistoryRequest,
-    SearchConversationHistoryResult, SessionGroup, SessionGroupRequest, SessionGroupSnapshot,
-    SessionUsageSnapshot, SessionViewSnapshot, SessionWorkspaceSnapshot, TodoItemStatusSnapshot,
-    ToolDetailSnapshot, ToolEventSnapshot, ToolFileReference, ToolFileResourceOrigin,
-    ToolFileResourceState, ToolInputProjection, ToolInputSnapshot, UsageTotals,
-    UserMessageSnapshot, WorkPlanItemSnapshot, WorkPlanSnapshot,
+    ImageInspectionDetailSnapshot, InputModalitySnapshot, InternalContextPartSnapshot,
+    InterruptRunRequest, InterruptRunResult, ListConversationNavigationRequest,
+    ListConversationNavigationResult, ListConversationPageRequest, ListConversationPageResult,
+    MessageFeedback, ObservedSnapshot, OutputPreferenceSnapshot, PrioritizeQueuedInputRequest,
+    PrioritizeQueuedInputResult, QueueExecutionState, QueueSnapshot, QueuedInputSnapshot,
+    QuotedTextSnapshot, QuotedTextSourceRoleSnapshot, ReasoningEffortOptionSnapshot,
+    ReasoningPartSnapshot, ReasoningSource, RecallNavigationTarget, RecallToolDetailFailure,
+    RecallToolDetailItem, RecallToolDetailSnapshot, RejectApprovalAndStopRunRequest,
+    RejectApprovalAndStopRunResult, ResumeQueuedInputRequest, ResumeQueuedInputResult,
+    SearchConversationHistoryRequest, SearchConversationHistoryResult, SessionGroup,
+    SessionGroupRequest, SessionGroupSnapshot, SessionUsageSnapshot, SessionViewSnapshot,
+    SessionWorkspaceSnapshot, TodoItemStatusSnapshot, ToolDetailSnapshot, ToolEventSnapshot,
+    ToolFileReference, ToolFileResourceOrigin, ToolFileResourceState, ToolInputProjection,
+    ToolInputSnapshot, UsageTotals, UserMessageSnapshot, WorkPlanItemSnapshot, WorkPlanSnapshot,
 };
 pub use resource::{
     HostFileEntry, HostFileRequest, ListHostFilesRequest, ListHostFilesResult,

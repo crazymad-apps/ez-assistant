@@ -219,8 +219,30 @@ fn delegated_work_passes_both_gates_and_answers_in_the_original_chat() {
         let last = last_message(request);
         let last_text = message_text(&last);
         let last_tool = last_tool_name(request);
-        if is_work(&tools) && last_text.contains(TASK) {
-            return support::chat_text_response(&format!("w-{n}"), RESULT);
+        // 工作会话按 Goal 执行：交付结果，再完成 Goal；最终回复不转交（v0.37.1 F02）。
+        if is_work(&tools) {
+            match last_tool.as_deref() {
+                Some("update_goal") => {
+                    return support::chat_text_response(&format!("w-{n}"), "done");
+                }
+                Some("report_to_controller") => {
+                    return support::named_tool_response(
+                        &format!("w-{n}"),
+                        &format!("goal-{n}"),
+                        "update_goal",
+                        json!({"status": "complete", "summary": "done"}),
+                    );
+                }
+                _ if last_text.contains(TASK) => {
+                    return support::named_tool_response(
+                        &format!("w-{n}"),
+                        &format!("report-{n}"),
+                        "report_to_controller",
+                        json!({"message": RESULT}),
+                    );
+                }
+                _ => {}
+            }
         }
         if is_reception(&tools) {
             match last_tool.as_deref() {

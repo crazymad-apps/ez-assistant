@@ -25,6 +25,9 @@ pub trait ArtifactFiles: Send + Sync {
 }
 
 const TOOL_NAME: &str = "declare_artifact";
+/// 工作会话向派它的主控或分身交付结果；附带的文件按交付声明处理。
+pub(crate) const DELIVERY_TOOL_NAME: &str = "report_to_controller";
+const MAX_DELIVERY_MESSAGE_BYTES: usize = 48 * 1024;
 
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -159,12 +162,157 @@ impl Tool for DeclareArtifactTool {
     }
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DeliveryInput {
+    /// 交给主控的结果正文。
+    message: String,
+    /// 随结果交付的文件，绝对路径或相对于工作目录的路径。
+    #[serde(default)]
+    files: Vec<String>,
+}
+
+/// 一次交付的可靠事实；结算时由交付投影汇入工作汇报。
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct DeliveryRecord {
+    message: String,
+    files: Vec<ArtifactDeclaration>,
+    source_run_id: RunId,
+}
+
+/// 工作会话的交付工具；文件校验与 `declare_artifact` 的工作交付模式一致。
+pub(crate) struct WorkDeliveryTool {
+    /// 会话没有可交付的文件边界时只能交付正文。
+    files: Option<Arc<dyn ArtifactFiles>>,
+    run_id: RunId,
+    working_directory: std::path::PathBuf,
+    restricted: bool,
+}
+
+impl WorkDeliveryTool {
+    pub(crate) fn new(
+        files: Option<Arc<dyn ArtifactFiles>>,
+        run_id: RunId,
+        working_directory: &str,
+        restricted: bool,
+    ) -> Self {
+        Self {
+            files,
+            run_id,
+            working_directory: working_directory.into(),
+            restricted,
+        }
+    }
+}
+
+impl Tool for WorkDeliveryTool {
+    type Input = DeliveryInput;
+    type ResolvedInput = DeliveryRecord;
+    type Output = DeliveryRecord;
+
+    fn name(&self) -> ToolName {
+        ToolName::new(DELIVERY_TOOL_NAME).expect("static tool name")
+    }
+
+    fn description(&self) -> String {
+        "Deliver your result to the assistant that assigned this work. Write the message for that assistant: what was done, the result and anything it must know. Put the finished files the owner needs in files; they arrive attached and ready to publish, so do not list their paths in the message. Leave out intermediate files. Deliver once when the task is complete, then call update_goal with status complete. The delivery reaches the assistant when this run ends.".to_owned()
+    }
+
+    fn resolve(
+        &self,
+        input: Self::Input,
+    ) -> Result<ToolResolution<Self::ResolvedInput>, ToolError> {
+        let message = input.message.trim().to_owned();
+        if message.is_empty() || message.len() > MAX_DELIVERY_MESSAGE_BYTES {
+            return Err(ToolError::invalid_input(
+                "message must be nonempty and at most 48 KiB",
+            ));
+        }
+        let mut files = Vec::new();
+        let mut paths = Vec::new();
+        let boundary = match (&self.files, input.files.is_empty()) {
+            (Some(files), _) => Some(files),
+            (None, true) => None,
+            (None, false) => {
+                return Err(ToolError::invalid_input(
+                    "files cannot be delivered from this session",
+                ));
+            }
+        };
+        for path in input.files {
+            let locator = boundary.expect("checked file boundary").locate(&path)?;
+            if self.restricted
+                && locator.root != assistant_protocol::SessionResourceRoot::SessionPrivate
+            {
+                return Err(ToolError::invalid_input(
+                    "only session private files may be delivered",
+                ));
+            }
+            let title = std::path::Path::new(&locator.relative_path)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or(locator.relative_path.as_str())
+                .to_owned();
+            paths.push(
+                agent_tools::AbsolutePath::new(self.working_directory.join(&path))
+                    .map_err(|_| ToolError::invalid_input("invalid work deliverable path"))?,
+            );
+            files.push(ArtifactDeclaration {
+                action: ArtifactAction::Declare,
+                locator,
+                title,
+                source_run_id: self.run_id.clone(),
+            });
+        }
+        let record = DeliveryRecord {
+            message,
+            files,
+            source_run_id: self.run_id.clone(),
+        };
+        let semantic = serde_json::to_value(&record)
+            .map_err(|_| ToolError::invalid_input("delivery is invalid"))?;
+        Ok(if paths.is_empty() {
+            ToolResolution::with_facts(record, ArtifactAuthorizationFacts, semantic)
+        } else {
+            ToolResolution::with_facts(
+                record,
+                agent_tools::FileBatchAuthorizationFacts {
+                    operation: agent_tools::FileOperation::Read,
+                    paths,
+                },
+                semantic,
+            )
+        })
+    }
+
+    fn execute<'a>(
+        &'a self,
+        input: Self::ResolvedInput,
+        context: ToolContext,
+    ) -> ToolExecuteFuture<'a, Self::Output> {
+        Box::pin(async move {
+            for file in &input.files {
+                if context.cancellation.is_cancelled() {
+                    return Err(ToolError::execution("delivery cancelled"));
+                }
+                if let Some(files) = &self.files {
+                    files.check(&file.locator).await?;
+                }
+            }
+            // 与交付声明相同，Recorder 完成整批 exchange 后才成为可恢复事实。
+            Ok(input)
+        })
+    }
+}
+
 /// 可靠声明的当前净状态；只保留标题与文件定位，不保留工具正文。
+/// 交付工具附带的文件同样计为声明，交付正文按 Run 保留，供结算时汇入工作汇报。
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ArtifactProjection {
-    calls: std::collections::HashSet<agent_types::ToolCallId>,
+    calls: HashMap<agent_types::ToolCallId, bool>,
     indexes: HashMap<String, usize>,
     artifacts: Vec<Option<SessionArtifact>>,
+    deliveries: Vec<(RunId, String)>,
 }
 
 impl ArtifactProjection {
@@ -175,51 +323,80 @@ impl ArtifactProjection {
                 self.calls
                     .extend(assistant.parts.iter().filter_map(|part| match part {
                         AssistantPart::ToolCall(call) if call.name.as_str() == TOOL_NAME => {
-                            Some(call.id.clone())
+                            Some((call.id.clone(), false))
+                        }
+                        AssistantPart::ToolCall(call)
+                            if call.name.as_str() == DELIVERY_TOOL_NAME =>
+                        {
+                            Some((call.id.clone(), true))
                         }
                         _ => None,
                     }));
             }
             ConversationMessage::Tool(message) => {
-                if !self.calls.remove(&message.result.call_id)
-                    || message.result.status != ToolResultStatus::Success
-                {
+                let Some(delivery) = self.calls.remove(&message.result.call_id) else {
+                    return;
+                };
+                if message.result.status != ToolResultStatus::Success {
                     return;
                 }
                 let Some(value) = message.result.content.as_single_json() else {
                     return;
                 };
+                if delivery {
+                    let Ok(record) = serde_json::from_value::<DeliveryRecord>(value.clone()) else {
+                        return;
+                    };
+                    for declaration in record.files {
+                        self.apply(declaration);
+                    }
+                    self.deliveries.push((record.source_run_id, record.message));
+                    return;
+                }
                 let Ok(declaration) = serde_json::from_value::<ArtifactDeclaration>(value.clone())
                 else {
                     return;
                 };
-                let Ok(key) = serde_json::to_string(&declaration.locator) else {
-                    return;
-                };
-                match declaration.action {
-                    ArtifactAction::Declare => {
-                        let artifact = SessionArtifact {
-                            title: declaration.title,
-                            locator: declaration.locator,
-                            source_run_id: declaration.source_run_id,
-                        };
-                        if let Some(&index) = self.indexes.get(&key) {
-                            self.artifacts[index] = Some(artifact);
-                        } else {
-                            self.indexes.insert(key, self.artifacts.len());
-                            self.artifacts.push(Some(artifact));
-                        }
-                    }
-                    ArtifactAction::Withdraw => {
-                        if let Some(index) = self.indexes.remove(&key) {
-                            self.artifacts[index] = None;
-                        }
-                    }
-                }
+                self.apply(declaration);
             }
             _ => self.calls.clear(),
         }
     }
+
+    fn apply(&mut self, declaration: ArtifactDeclaration) {
+        let Ok(key) = serde_json::to_string(&declaration.locator) else {
+            return;
+        };
+        match declaration.action {
+            ArtifactAction::Declare => {
+                let artifact = SessionArtifact {
+                    title: declaration.title,
+                    locator: declaration.locator,
+                    source_run_id: declaration.source_run_id,
+                };
+                if let Some(&index) = self.indexes.get(&key) {
+                    self.artifacts[index] = Some(artifact);
+                } else {
+                    self.indexes.insert(key, self.artifacts.len());
+                    self.artifacts.push(Some(artifact));
+                }
+            }
+            ArtifactAction::Withdraw => {
+                if let Some(index) = self.indexes.remove(&key) {
+                    self.artifacts[index] = None;
+                }
+            }
+        }
+    }
+
+    /// 某次 Run 中按顺序交付的正文。
+    pub(crate) fn deliveries<'a>(&'a self, run_id: &'a RunId) -> impl Iterator<Item = &'a str> {
+        self.deliveries
+            .iter()
+            .filter(move |(source, _)| source == run_id)
+            .map(|(_, message)| message.as_str())
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.indexes.len()
     }

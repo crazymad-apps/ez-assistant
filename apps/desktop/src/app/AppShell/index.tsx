@@ -1,6 +1,7 @@
 import { AssistantView } from "../../features/assistants/AssistantView";
 import { AssistantDialogs } from "../../features/assistants/AssistantDialogs";
 import { AssistantSettingsPage } from "../../features/assistants/AssistantSettingsPage";
+import { AssistantDebugView } from "../../features/assistants/AssistantDebug";
 import { AssistantInfoPanel } from "../../features/assistants/AssistantInfoPanel";
 import { GroupInfoPanel } from "../../features/assistants/AssistantInfoPanel/GroupInfoPanel";
 import { GroupView } from "../../features/assistants/GroupView";
@@ -95,6 +96,11 @@ export const AppShell = observer(function AppShell() {
     return () => { unsubscribe?.(); store.assistants.connect(null); };
   }, [store, assistant_client]);
   const sidebar_expanded = navigation.effective_left_sidebar_open;
+  const assistant_debug = store.assistants.debug_open && store.assistants.debug_switch.enabled;
+  function assistantMiddle() {
+    if (group_selected) return <GroupView />;
+    return assistant_debug ? <AssistantDebugView /> : <AssistantView />;
+  }
 
   return (
     <main
@@ -124,7 +130,7 @@ export const AppShell = observer(function AppShell() {
         {!assistant_settings && sidebar_expanded && <SidebarResizeHandle side="left" />}
         {!assistant_settings && (schedules_open ? <SchedulesPage sidebar_open={sidebar_expanded}
           on_toggle_sidebar={() => store.toggleLeftSidebar()} on_close={() => setSchedulesOpen(false)} /> :
-          assistant_mode ? (group_selected ? <GroupView /> : <AssistantView />) : <section className={styles.conversation_area} data-conversation-area data-new-session={store.navigation.selected_draft_key !== null}>
+          assistant_mode ? assistantMiddle() : <section className={styles.conversation_area} data-conversation-area data-new-session={store.navigation.selected_draft_key !== null}>
           <div className={styles.conversation_headers} data-tauri-drag-region="deep">
             <SessionHeader on_search={() => setSearchDialogOpen(true)} on_toggle_sidebar={() => store.toggleLeftSidebar()} session={session} sidebar_open={sidebar_expanded} />
             <ChildTaskSubheader />

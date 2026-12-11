@@ -14,9 +14,10 @@ impl AssistantRuntime {
         &self,
         session_id: &assistant_protocol::SessionId,
         child_task_id: &assistant_protocol::ChildTaskId,
+        access: super::SessionAccess,
     ) -> RuntimeResult<agent_types::ConversationSnapshot> {
-        self.session(session_id).await?;
-        self.product_child_task(session_id, child_task_id)
+        self.session_for(session_id, access).await?;
+        self.product_child_task(session_id, child_task_id, access)
             .await?
             .ok_or_else(|| RuntimeError::ChildTaskNotFound {
                 session_id: session_id.clone(),
@@ -33,7 +34,9 @@ impl AssistantRuntime {
         request: ListChildTasksRequest,
     ) -> RuntimeResult<ListChildTasksResult> {
         let window = super::context_page::PageWindow::new(request.page)?;
-        let mut tasks = self.product_child_tasks(&request.session_id).await?;
+        let mut tasks = self
+            .product_child_tasks(&request.session_id, super::SessionAccess::Product)
+            .await?;
         let all_parents = request.parent_run_id.is_none();
         if let Some(parent) = request.parent_run_id {
             // 继承父 Run 不属于执行登记，但其文件目录证明只读归属。
@@ -84,7 +87,11 @@ impl AssistantRuntime {
     ) -> RuntimeResult<GetChildTaskResult> {
         self.session(&request.session_id).await?;
         let task = self
-            .product_child_task(&request.session_id, &request.child_task_id)
+            .product_child_task(
+                &request.session_id,
+                &request.child_task_id,
+                super::SessionAccess::Product,
+            )
             .await?
             .ok_or_else(|| RuntimeError::ChildTaskNotFound {
                 session_id: request.session_id.clone(),
@@ -105,7 +112,11 @@ impl AssistantRuntime {
         let session = self.session(&request.session_id).await?;
         let _parent = session.mutation().await;
         if let Some(history) = self
-            .product_child_task(&request.session_id, &request.child_task_id)
+            .product_child_task(
+                &request.session_id,
+                &request.child_task_id,
+                super::SessionAccess::Product,
+            )
             .await?
         {
             if history.inherited {
@@ -265,8 +276,9 @@ impl AssistantRuntime {
     pub(super) async fn product_child_tasks(
         &self,
         session_id: &assistant_protocol::SessionId,
+        access: super::SessionAccess,
     ) -> RuntimeResult<Vec<StoredChildTaskHistory>> {
-        let session = self.session(session_id).await?;
+        let session = self.session_for(session_id, access).await?;
         let controls = self.child_tasks.list_for_session(session_id)?;
         let mut tasks = std::collections::BTreeMap::new();
         if session.lock_state()?.is_conversation_available {
@@ -336,8 +348,9 @@ impl AssistantRuntime {
         &self,
         session_id: &assistant_protocol::SessionId,
         child_task_id: &assistant_protocol::ChildTaskId,
+        access: super::SessionAccess,
     ) -> RuntimeResult<Option<StoredChildTaskHistory>> {
-        let session = self.session(session_id).await?;
+        let session = self.session_for(session_id, access).await?;
         let control = self.child_tasks.get(session_id, child_task_id)?;
         if !session.lock_state()?.is_conversation_available
             && let Some(control) = control

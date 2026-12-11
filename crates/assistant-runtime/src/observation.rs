@@ -29,7 +29,6 @@ struct WatchedScope {
 
 enum EventAudience {
     Product,
-    RuntimeOnly,
     Suppressed,
 }
 
@@ -156,9 +155,6 @@ impl ObservationCoordinator {
     ) -> Result<usize, ()> {
         match state.observe(&event) {
             EventAudience::Suppressed => return Ok(0),
-            EventAudience::RuntimeOnly => {
-                return self.inner.legacy_sender.send(event).map_err(|_| ());
-            }
             EventAudience::Product => {}
         }
         let legacy_event = event.clone();
@@ -430,9 +426,9 @@ impl ObservationState {
         if session_id.is_some_and(crate::runtime::schedule::is_scheduled_session) {
             return EventAudience::Suppressed;
         }
-        if session_id.is_some_and(crate::runtime::is_work_session) {
-            return EventAudience::RuntimeOnly;
-        }
+        // v0.37.1 起工作会话事件进入产品流，供助理调试页实时刷新；工作会话不在应用快照中，
+        // 因此不使应用快照读取失效。
+        let application = application && !session_id.is_some_and(crate::runtime::is_work_session);
         self.sequence = sequence;
         if application {
             self.application = sequence;
@@ -559,24 +555,22 @@ mod tests {
     }
 
     #[test]
-    fn work_session_events_only_reach_runtime_subscribers() {
+    fn work_session_events_reach_product_without_invalidating_application() {
         let events = ObservationCoordinator::new(8);
         let mut product = events.subscribe();
-        let mut internal = events.subscribe_legacy();
+        let app = events.read_application();
         let session_id = SessionId::new("work_cd_receipt").unwrap();
         events
             .send(RuntimeEvent::SessionChanged {
                 session_id: session_id.clone(),
             })
             .unwrap();
-        assert!(
-            matches!(internal.try_recv(), Ok(RuntimeEvent::SessionChanged{session_id:id}) if id==session_id)
-        );
         assert!(matches!(
             product.try_recv(),
-            Err(broadcast::error::TryRecvError::Empty)
+            Ok(envelope) if matches!(&envelope.event, RuntimeEvent::SessionChanged { session_id: id } if *id == session_id)
         ));
-        assert_eq!(events.sequence(), 0);
+        assert_eq!(events.sequence(), 1);
+        assert!(app.capture(|| Ok(())).unwrap().is_some());
     }
 
     #[test]

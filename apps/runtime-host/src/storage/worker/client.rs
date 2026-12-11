@@ -1358,6 +1358,29 @@ impl RuntimeStore for LocalRuntimeStore {
         })
     }
 
+    fn assistant_peer_summaries(
+        &self,
+        assistant_id: assistant_protocol::AssistantId,
+    ) -> StoreFuture<'_, Vec<assistant_protocol::AssistantDebugPeer>> {
+        Box::pin(async move {
+            self.request(|reply| Command::AssistantPeerSummaries {
+                assistant_id,
+                reply,
+            })
+            .await
+        })
+    }
+
+    fn assistant_peer_exchanges(
+        &self,
+        query: assistant_runtime::PeerExchangeQuery,
+    ) -> StoreFuture<'_, Vec<assistant_protocol::AssistantPeerExchange>> {
+        Box::pin(async move {
+            self.request(|reply| Command::AssistantPeerExchanges { query, reply })
+                .await
+        })
+    }
+
     fn assistant_matters(
         &self,
         query: assistant_runtime::MatterQuery,

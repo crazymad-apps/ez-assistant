@@ -8,9 +8,9 @@ pub use assistant::{
     AssistantDeletionScope, AssistantLookup, ChatBrowse, ChatBrowseResult, ChatChannel,
     ChatDeliveryState, ChatDeliveryUpdate, ChatFileLink, ChatFileSource, ChatHandoff,
     ChatPartLayout, ChatRead, ChatReceipt, ChatSearchRow, ImportSessionFiles,
-    MAX_ASSISTANT_AVATAR_BYTES, NewAssistant, NewChatFile, NewChatMessage, PeerAdmission, PeerSend,
-    StagedBlobUpload, StoredAssistant, StoredAssistantAvatar, StoredChatDelivery, StoredChatFile,
-    summarize_deliveries,
+    MAX_ASSISTANT_AVATAR_BYTES, NewAssistant, NewChatFile, NewChatMessage, PeerAdmission,
+    PeerExchangeQuery, PeerSend, StagedBlobUpload, StoredAssistant, StoredAssistantAvatar,
+    StoredChatDelivery, StoredChatFile, summarize_deliveries,
 };
 mod card;
 mod child_task;

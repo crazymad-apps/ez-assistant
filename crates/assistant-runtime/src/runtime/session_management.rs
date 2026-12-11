@@ -605,9 +605,34 @@ impl AssistantRuntime {
         &self,
         request: ClearSessionRequest,
     ) -> RuntimeResult<ClearSessionResult> {
+        self.clear_session_as(request, super::SessionAccess::Product)
+            .await
+    }
+
+    /// 按访问口径清空。调试口径（v0.37.1）可清空助理名下的主控、分身与工作会话，
+    /// 其余步骤与通用清空完全相同；分身另外要求没有等待主人确认的事项，
+    /// 因为确认只存在内存中，清空后放行会把输入投进已无上下文的会话。
+    pub(super) async fn clear_session_as(
+        &self,
+        request: ClearSessionRequest,
+        access: super::SessionAccess,
+    ) -> RuntimeResult<ClearSessionResult> {
         let _operation = self.operation_gate.write().await;
         self.ensure_running()?;
-        let session = self.prepared_session(&request.session_id).await?;
+        let session = self
+            .prepared_session_for(&request.session_id, access)
+            .await?;
+        if let (Some(assistant_id), Some(contact_id)) = (&session.assistant_id, &session.contact_id)
+            && self
+                .contact_confirmations
+                .list(assistant_id)?
+                .iter()
+                .any(|confirmation| &confirmation.contact_id == contact_id)
+        {
+            return Err(RuntimeError::SessionNotIdle {
+                session_id: request.session_id,
+            });
+        }
         session
             .ensure_conversation_loaded(self.store.as_ref())
             .await?;

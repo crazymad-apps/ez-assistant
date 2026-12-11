@@ -403,13 +403,14 @@ async fn reception_modes_enforce_tool_whitelists_intersection_and_mcp_management
         "send_to_work_session",
         "archive_work_session",
         "answer_work_session_question",
-        "delegate_task",
     ] {
         assert!(
             first_tools.iter().any(|t| t == expected),
             "expected {expected} in self_service tools: {first_tools:?}"
         );
     }
+    // 分身随时会被新消息打断，不在本轮内委派子任务（v0.37.1 F02）。
+    assert!(!first_tools.iter().any(|t| t == "delegate_task"));
     for forbidden in [
         "shell",
         "delegate_to_owner_assistant",

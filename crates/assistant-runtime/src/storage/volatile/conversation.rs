@@ -269,13 +269,13 @@ impl VolatileRuntimeStore {
                 .iter()
                 .position(|message| message_id(message) == &request.message_id)
                 .map(|ordinal| {
-                    let display_ordinal =
-                        snapshot.messages[ordinal].is_transcript_visible().then(|| {
-                            snapshot.messages[..ordinal]
-                                .iter()
-                                .filter(|message| message.is_transcript_visible())
-                                .count()
-                        });
+                    let visible_before = snapshot.messages[..ordinal]
+                        .iter()
+                        .filter(|message| message.is_transcript_visible())
+                        .count();
+                    let display_ordinal = snapshot.messages[ordinal]
+                        .is_transcript_visible()
+                        .then_some(visible_before);
                     Ok(StoredConversationMessageLocation {
                         generation,
                         message_ordinal: u64::try_from(ordinal)
@@ -283,6 +283,9 @@ impl VolatileRuntimeStore {
                         display_ordinal: display_ordinal.map(u64::try_from).transpose().map_err(
                             |_| conflict("conversation display ordinal exceeds storage range"),
                         )?,
+                        visible_before: u64::try_from(visible_before).map_err(|_| {
+                            conflict("conversation display ordinal exceeds storage range")
+                        })?,
                     })
                 })
                 .transpose()

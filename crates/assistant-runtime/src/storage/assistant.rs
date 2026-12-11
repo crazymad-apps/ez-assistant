@@ -276,6 +276,15 @@ pub struct StoredAssistantAvatar {
 
 pub const MAX_ASSISTANT_AVATAR_BYTES: u64 = 1024 * 1024;
 
+/// v0.37.1 调试页读取两位助理之间的来往记录：按（时间，消息 ID）倒序，`before` 之前最多 `limit` 条。
+#[derive(Clone, Debug)]
+pub struct PeerExchangeQuery {
+    pub assistant_id: AssistantId,
+    pub peer_id: AssistantId,
+    pub before: Option<assistant_protocol::AssistantPeerExchangeCursor>,
+    pub limit: u32,
+}
+
 /// 由冻结的主控来源派生的协作发送。预检和最终接纳使用同一组身份。
 #[derive(Clone, Debug)]
 pub struct PeerSend {

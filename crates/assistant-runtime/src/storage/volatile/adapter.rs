@@ -743,6 +743,20 @@ impl RuntimeStore for VolatileRuntimeStore {
         VolatileRuntimeStore::record_group_handoff(self, handoff)
     }
 
+    fn assistant_peer_summaries(
+        &self,
+        assistant_id: assistant_protocol::AssistantId,
+    ) -> StoreFuture<'_, Vec<assistant_protocol::AssistantDebugPeer>> {
+        Box::pin(async move { self.peer_summaries(&assistant_id) })
+    }
+
+    fn assistant_peer_exchanges(
+        &self,
+        query: crate::PeerExchangeQuery,
+    ) -> StoreFuture<'_, Vec<assistant_protocol::AssistantPeerExchange>> {
+        Box::pin(async move { self.peer_exchanges(query) })
+    }
+
     fn assistant_matters(
         &self,
         query: crate::MatterQuery,

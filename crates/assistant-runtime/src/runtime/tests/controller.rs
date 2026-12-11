@@ -99,7 +99,6 @@ async fn work_creation_and_intervention_replay_keep_one_session_and_input() {
                 run: &owner.run,
                 call: &call,
                 message: "task".into(),
-                start_goal: false,
             },
             &target,
             Some(WorkDelivery {

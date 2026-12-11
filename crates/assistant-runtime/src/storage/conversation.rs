@@ -582,6 +582,8 @@ pub struct StoredConversationMessageLocation {
     pub message_ordinal: u64,
     /// User/Assistant 可展示消息中的零基序号；非展示消息没有该位置。
     pub display_ordinal: Option<u64>,
+    /// 该消息之前的可展示消息数。助理调试读取据此定位隐藏消息（v0.37.1）。
+    pub visible_before: u64,
 }
 
 #[cfg(test)]

@@ -22,7 +22,7 @@ export function useMessageActionHover(log: RefObject<HTMLDivElement | null>) {
     const rowAt = (target: EventTarget | null) => {
       const content = target instanceof Element && viewport.contains(target)
         ? target.closest(`.${styles.bubble_row}, .${styles.bubble}, .${styles.file}, .${styles.inline_image}`) : null;
-      return content?.closest<HTMLElement>('[data-chat-id]') ?? null;
+      return content?.closest<HTMLElement>('[data-message-id]') ?? null;
     };
     const usePointer = (event: PointerEvent) => {
       if (!document.hasFocus()) return;

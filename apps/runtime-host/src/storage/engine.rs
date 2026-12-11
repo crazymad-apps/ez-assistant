@@ -694,7 +694,7 @@ super::agent_shell::encode_environment(session.agent_shell_environment.as_ref())
             .validate_owner(&path, &request.owner, generation)?;
         self.conversation_indexes
             .locate_message(&path, &request.message_id)?
-            .map(|(ordinal, display_ordinal)| {
+            .map(|(ordinal, display_ordinal, visible_before)| {
                 Ok(StoredConversationMessageLocation {
                     generation,
                     message_ordinal: u64::try_from(ordinal).map_err(|source| {
@@ -708,6 +708,9 @@ super::agent_shell::encode_environment(session.agent_shell_environment.as_ref())
                             )
                         },
                     )?,
+                    visible_before: u64::try_from(visible_before).map_err(|source| {
+                        internal_error("conversation display ordinal exceeds storage range", source)
+                    })?,
                 })
             })
             .transpose()

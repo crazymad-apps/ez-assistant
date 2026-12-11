@@ -251,48 +251,11 @@ impl WorkController {
         self.assistant(&runtime).await?;
         let mut rows = Vec::new();
         for row in self.rows(&runtime).await? {
-            let mut running = Some(false);
-            let mut queued = row.queued_input_count as usize;
-            let mut requests = None;
-            if let Some(session) = runtime.session_loader.cached(&row.session_id)? {
-                match session.lock_state() {
-                    Ok(state) => {
-                        if state.lifecycle != assistant_protocol::SessionLifecycle::Active {
-                            continue;
-                        }
-                        running = Some(state.active_run.is_some());
-                        if state.execution_prepared {
-                            queued = state
-                                .inputs
-                                .values()
-                                .filter(|i| i.stored.state == crate::StoredInputState::Queued)
-                                .count();
-                            requests = Some(state.feedback.values().cloned().collect());
-                        }
-                    }
-                    Err(error) => {
-                        running = None;
-                        eprintln!(
-                            "event=work_execution_state_unreadable assistant_id={} session_id={} error={error}",
-                            self.owner, row.session_id
-                        );
-                    }
-                }
+            let status = execution_status(&runtime, &self.owner, &row).await;
+            if !status.active {
+                continue;
             }
-            let requests = match requests {
-                Some(rows) => Some(rows),
-                None => match runtime.store.load_feedback(&row.session_id).await {
-                    Ok(rows) => Some(rows),
-                    Err(error) => {
-                        eprintln!(
-                            "event=work_questions_unreadable assistant_id={} session_id={} error={error}",
-                            self.owner, row.session_id
-                        );
-                        None
-                    }
-                },
-            };
-            let pending = requests.map(|requests| {
+            let pending = status.requests.map(|requests| {
                 requests
                     .into_iter()
                     .filter(|r| r.status == assistant_protocol::FeedbackStatus::Pending)
@@ -308,8 +271,8 @@ impl WorkController {
                 title: row.title,
                 workspace_id: row.workspace_id,
                 specialist: row.custom_agent,
-                running,
-                queued,
+                running: status.running,
+                queued: status.queued,
                 pending_questions: pending,
             });
         }
@@ -385,4 +348,70 @@ impl WorkController {
         runtime.ui_tools.retire_session(id);
         Ok(())
     }
+}
+
+/// 助理名下会话的当前执行状态，供派工工具的工作会话列表与调试图谱共用。
+pub(in crate::runtime) struct ExecutionStatus {
+    /// 已加载时取内存生命周期；未加载时按 Store 摘要。
+    pub(in crate::runtime) active: bool,
+    /// 未加载的会话不在执行；状态锁不可读时为空。
+    pub(in crate::runtime) running: Option<bool>,
+    pub(in crate::runtime) queued: usize,
+    /// 全部提问（含已结束的）；读取失败时为空。
+    pub(in crate::runtime) requests: Option<Vec<assistant_protocol::FeedbackRequestSnapshot>>,
+}
+
+/// 已加载并准备执行的会话读内存状态，否则用 Store 摘要与提问记录。只读；读取失败只记日志并留空对应项。
+pub(in crate::runtime) async fn execution_status(
+    runtime: &AssistantRuntime,
+    owner: &AssistantId,
+    row: &assistant_protocol::SessionSummary,
+) -> ExecutionStatus {
+    let mut status = ExecutionStatus {
+        active: row.lifecycle == assistant_protocol::SessionLifecycle::Active,
+        running: Some(false),
+        queued: row.queued_input_count as usize,
+        requests: None,
+    };
+    match runtime.session_loader.cached(&row.session_id) {
+        Ok(Some(session)) => match session.lock_state() {
+            Ok(state) => {
+                status.active = state.lifecycle == assistant_protocol::SessionLifecycle::Active;
+                status.running = Some(state.active_run.is_some());
+                if state.execution_prepared {
+                    status.queued = state
+                        .inputs
+                        .values()
+                        .filter(|i| i.stored.state == crate::StoredInputState::Queued)
+                        .count();
+                    status.requests = Some(state.feedback.values().cloned().collect());
+                }
+            }
+            Err(error) => {
+                status.running = None;
+                eprintln!(
+                    "event=work_execution_state_unreadable assistant_id={owner} session_id={} error={error}",
+                    row.session_id
+                );
+            }
+        },
+        Ok(None) => {}
+        Err(error) => {
+            status.running = None;
+            eprintln!(
+                "event=work_execution_state_unreadable assistant_id={owner} session_id={} error={error}",
+                row.session_id
+            );
+        }
+    }
+    if status.requests.is_none() {
+        match runtime.store.load_feedback(&row.session_id).await {
+            Ok(rows) => status.requests = Some(rows),
+            Err(error) => eprintln!(
+                "event=work_questions_unreadable assistant_id={owner} session_id={} error={error}",
+                row.session_id
+            ),
+        }
+    }
+    status
 }

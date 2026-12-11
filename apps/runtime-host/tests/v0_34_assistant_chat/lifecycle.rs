@@ -69,33 +69,54 @@ fn confirmed_delete_cancels_busy_controller_and_keeps_shared_files() {
             let path = path.clone();
             async move {
                 let last = request["messages"].as_array().unwrap().last().unwrap();
-                let parent = request["tools"].as_array().is_some_and(|tools| {
-                    tools.iter().any(|tool| tool["function"]["name"] == "delegate_task")
-                });
-                let response = if last["role"] == "user" && last["content"].to_string().contains("setup-owned-work") {
-                    support::named_tool_response("setup", "make-owned", "create_work_session", json!({"title":"owned standard session"}))
+                let response = if last["role"] == "user"
+                    && last["content"].to_string().contains("setup-owned-work")
+                {
+                    support::named_tool_response(
+                        "setup",
+                        "make-owned",
+                        "create_work_session",
+                        json!({"title":"owned standard session"}),
+                    )
                 } else if last["tool_call_id"] == "make-owned" && cfg!(unix) {
-                    let work: String = read_db(&path).query_row("SELECT session_id FROM sessions WHERE title='owned standard session'",[],|r|r.get(0)).unwrap();
-                    support::named_tool_response("seed", "start-work", "send_to_work_session", json!({"session_id":work,"message":"background-work"}))
-                } else if last["tool_call_id"] == "start-work" || last["tool_call_id"] == "make-owned"
-                    || (last["role"] == "user" && last["content"].to_string().contains("Managed session report")) {
+                    let work: String = read_db(&path)
+                        .query_row(
+                            "SELECT session_id FROM sessions WHERE title='owned standard session'",
+                            [],
+                            |r| r.get(0),
+                        )
+                        .unwrap();
+                    support::named_tool_response(
+                        "seed",
+                        "start-work",
+                        "send_to_work_session",
+                        json!({"session_id":work,"message":"background-work"}),
+                    )
+                } else if last["tool_call_id"] == "start-work"
+                    || last["tool_call_id"] == "make-owned"
+                    || (last["role"] == "user"
+                        && last["content"].to_string().contains("Work session "))
+                {
                     work::silent_response()
                 } else if last["role"] == "user"
                     && last["content"].to_string().contains("background-work")
                 {
                     support::named_tool_response(
-                        "lifecycle-shell", "shell-call", "shell",
+                        "lifecycle-shell",
+                        "shell-call",
+                        "shell",
                         json!({"command": "sleep 45", "process_mode": "background", "wait_ms": 0}),
                     )
                 } else if last["tool_call_id"] == "shell-call" {
-                    assert!(last["content"].to_string().contains("background_id"), "{}",last["content"]);
+                    assert!(
+                        last["content"].to_string().contains("background_id"),
+                        "{}",
+                        last["content"]
+                    );
                     registered.send(()).unwrap();
+                    work::finish_goal_response()
+                } else if work::goal_finished(&request) {
                     support::chat_text_response("work-end", "registered")
-                } else if parent {
-                    support::named_tool_response(
-                        "lifecycle-parent", "delegate", "delegate_task",
-                        json!({"title":"wait", "task":"Wait for a response", "expected_output":"done", "context":null}),
-                    )
                 } else {
                     let _ = reached.send(());
                     tokio::time::sleep(Duration::from_secs(20)).await;
@@ -453,8 +474,19 @@ fn delete_after_crash_does_not_wait_for_a_previous_process_child() {
     let provider=FakeProvider::with_router(Router::new().route("/v1/chat/completions",post(move |Json(request): Json<Value>| {
         let reached=reached.clone();
         async move {
-            let parent=request["tools"].as_array().is_some_and(|tools| tools.iter().any(|tool| tool["function"]["name"]=="delegate_task"));
-            let body=if parent {
+            let has=|name:&str| request["tools"].as_array().is_some_and(|tools| tools.iter().any(|tool| tool["function"]["name"]==name));
+            let last=request["messages"].as_array().unwrap().last().unwrap();
+            // 助理主控不再委派子任务；子任务由工作会话委派。
+            let body=if has("create_work_session") {
+                match last["tool_call_id"].as_str() {
+                    None => support::named_tool_response("setup","make-work","create_work_session",json!({"title":"cold work"})),
+                    Some("make-work") => {
+                        let work=last["content"].as_str().unwrap().trim_matches('"').to_owned();
+                        support::named_tool_response("dispatch","send-work","send_to_work_session",json!({"session_id":work,"message":"delegate work"}))
+                    }
+                    _ => work::silent_response(),
+                }
+            } else if has("report_to_controller") {
                 support::named_tool_response("before-crash","child-call","delegate_task",json!({
                     "title":"child", "task":"Wait for a response", "expected_output":"done", "context":null
                 }))

@@ -69,6 +69,9 @@ export const AssistantInfoPanel = observer(function AssistantInfoPanel({
         }} open_search={() => setView('search')} open_contact={(next) => {
           setContact(next);
           setView('contact');
+        }} open_debug={() => {
+          store.openDebug();
+          if (mode === 'overlay') close();
         }} locate={locate} />
     );
   return (
@@ -162,12 +165,14 @@ const MainView = observer(function MainView({
   open_files,
   open_search,
   open_contact,
+  open_debug,
   locate,
 }: {
   item: AssistantListItem;
   open_files(): void;
   open_search(): void;
   open_contact(contact: AssistantContactSnapshot): void;
+  open_debug(): void;
   locate(message_id: string): void;
 }) {
   const root = useRootStore();
@@ -264,6 +269,14 @@ const MainView = observer(function MainView({
           </p>
         )}
       </section>
+      {store.debug_switch.enabled && (
+        <section className={styles.section}>
+          <button type="button" className={styles.row_button} onClick={open_debug}>
+            <span>调试</span>
+            <Icon name="chevron-right" size={16} />
+          </button>
+        </section>
+      )}
       <section className={styles.section}>
         <button
           type="button"

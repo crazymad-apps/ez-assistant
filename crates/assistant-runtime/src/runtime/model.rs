@@ -845,6 +845,8 @@ pub(super) struct RunAuthorizationInput {
     pub(super) events: ObservationCoordinator,
     pub(super) goal_binding: Option<GoalRunBinding>,
     pub(super) resume_paused_goal: bool,
+    /// 认领主控送达的任务时开始新 Goal；此时会话没有 Goal。
+    pub(super) start_goal_on_claim: bool,
     /// 历史替换预编译时只使用将保留的激活与本次显式选择。
     pub(super) rewrite_input: Option<RewriteCompilationInput>,
     pub(super) input_origin: crate::InputOrigin,
@@ -1071,7 +1073,6 @@ const RECEPTION_SELF_SERVICE_TOOLS: &[&str] = &[
     "declare_artifact",
     "update_plan",
     "update_goal",
-    "delegate_task",
     "create_work_session",
     "list_work_sessions",
     "send_to_work_session",
@@ -1385,12 +1386,25 @@ pub(super) async fn compile_run_agent(
             .collect::<Vec<_>>()
     };
     let skill_activation_latch = Arc::new(SkillActivationLatch::new(active_skill_names));
-    if authorization.resume_paused_goal && !compiled.capabilities.tool_calls {
+    if (authorization.resume_paused_goal || authorization.start_goal_on_claim)
+        && !compiled.capabilities.tool_calls
+    {
         return Err(RuntimeError::GoalUnsupportedByModel {
             session_id: session.id().clone(),
         });
     }
-    let goal_signal_latch = if let Some(binding) = authorization.goal_binding.as_ref() {
+    let goal_signal_latch = if let Some(binding) = authorization.goal_binding.as_ref()
+        && authorization.start_goal_on_claim
+    {
+        let state = session.lock_state()?;
+        if state.goal.is_some() || binding.generation != 1 || binding.run_id != authorization.run_id
+        {
+            return Err(RuntimeError::InternalStateUnavailable {
+                component: "goal run binding",
+            });
+        }
+        Some(Arc::new(GoalRunSignalLatch::new(binding.clone())))
+    } else if let Some(binding) = authorization.goal_binding.as_ref() {
         let state = session.lock_state()?;
         let goal = state
             .goal
@@ -1806,7 +1820,20 @@ pub(super) async fn compile_run_agent(
                 })?,
             );
         }
-        if let Some(files) = artifact_files {
+        // 助理的工作会话用交付工具把结果和文件交回派它的主控或分身，不再单独声明交付文件。
+        if work_session && super::is_work_session(session.id()) {
+            tool_assembly.contribute(
+                RunToolContribution::tool(crate::artifact::WorkDeliveryTool::new(
+                    artifact_files.clone(),
+                    authorization.run_id.clone(),
+                    &session.environment().working_directory,
+                    deny_file_access,
+                ))
+                .map_err(|_| RuntimeError::InternalStateUnavailable {
+                    component: "work delivery tool definition",
+                })?,
+            );
+        } else if let Some(files) = artifact_files {
             let mut declare =
                 crate::artifact::DeclareArtifactTool::new(files, authorization.run_id.clone());
             if work_session {
@@ -1999,13 +2026,18 @@ pub(super) async fn compile_run_agent(
                 resource_projection: resource_projection.for_child(),
                 shell_context,
             }));
-        tool_assembly.contribute(
-            RunToolContribution::tool(DelegateTaskTool::new(delegation_controller)).map_err(
-                |_| RuntimeError::InternalStateUnavailable {
-                    component: "delegate task tool definition",
-                },
-            )?,
-        );
+        // 助理的主控与分身随时会被新消息打断，本轮内的子任务结果不可预期；动手的事交给工作会话。
+        let assistant_controller =
+            session.assistant_id.is_some() && session.role()? == crate::SessionRole::Controller;
+        if !assistant_controller {
+            tool_assembly.contribute(
+                RunToolContribution::tool(DelegateTaskTool::new(delegation_controller)).map_err(
+                    |_| RuntimeError::InternalStateUnavailable {
+                        component: "delegate task tool definition",
+                    },
+                )?,
+            );
+        }
     }
     let parent_tools = if schedule_report {
         // 原始任务文本和脚本输出是来源数据。整理轮没有可调用工具。

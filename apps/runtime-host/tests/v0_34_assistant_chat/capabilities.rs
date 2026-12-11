@@ -22,11 +22,10 @@ async fn model(
 ) -> ([(&'static str, &'static str); 1], String) {
     let last = request["messages"].as_array().unwrap().last().unwrap();
     let id = last["tool_call_id"].as_str();
-    let parent = has_tool(&request, "delegate_task");
     let next = last["role"] == "user" && last["content"].to_string().contains("next-turn-tools");
     let call = if !has_tool(&request, "read_file") || next {
         None
-    } else if parent {
+    } else {
         match id {
             None => {
                 f.entered.send(()).unwrap();
@@ -40,7 +39,7 @@ async fn model(
             Some("own") => Some(("outside", "read_file", json!({"path":"private.txt"}))),
             Some("outside") => Some(("parent-ask", "list_pinned_memories", json!({}))),
             Some("parent-ask") => Some(("deny", "unpin_memory", json!({"id":"fixture-memory"}))),
-            Some("child") => Some((
+            Some("mixed") => Some((
                 "report",
                 "publish_message",
                 json!({"parts":[{"type":"text","text":"文件读取受限，已跳过。"}]}),
@@ -51,16 +50,6 @@ async fn model(
                 json!({"category":"fact","content":"assistant-private-fixture"}),
             )),
             Some("pin") => Some((
-                "child",
-                "delegate_task",
-                json!({"title":"Check files","task":"Inspect the bounded tools and report","context":null,"expected_output":"done"}),
-            )),
-            _ => None,
-        }
-    } else {
-        match id {
-            None => Some(("child-ask", "list_pinned_memories", json!({}))),
-            Some("child-ask") => Some((
                 "mixed",
                 "inspect_images",
                 json!({"goal":"read both","image_paths":[f.attached.get().unwrap(),"private.txt"]}),
@@ -85,7 +74,7 @@ async fn model(
 }
 
 #[test]
-fn capability_changes_freeze_parent_and_child_without_approval_events() {
+fn capability_changes_freeze_the_run_without_approval_events() {
     let home = home();
     let (tx, rx) = mpsc::sync_channel(1);
     let state = Arc::new(Fixture {
@@ -230,10 +219,10 @@ fn capability_changes_freeze_parent_and_child_without_approval_events() {
         assert!(has_tool(after, name), "next Run missing {name}");
     }
     assert!(!has_tool(after, "ask_user"));
-    let mut seen_child = false;
     let mut results = std::collections::BTreeMap::new();
     for r in first {
-        seen_child |= !has_tool(r, "delegate_task");
+        // 助理主控不在本轮内委派子任务（v0.37.1 F02）。
+        assert!(!has_tool(r, "delegate_task"));
         let private_chat_prompt =
             r["messages"].as_array().unwrap().iter().any(|m| {
                 m["role"] == "system" && m["content"].to_string().contains("private IM chat")
@@ -262,14 +251,12 @@ fn capability_changes_freeze_parent_and_child_without_approval_events() {
             results.insert(id, last["content"].to_string());
         }
     }
-    assert!(seen_child);
     for (id, expected) in [
         ("own", "attachment-fixture-content"),
         ("outside", "only read this session"),
         ("parent-ask", "cannot ask for approval"),
         ("deny", "denied by a permission rule"),
         ("pin", "assistant-private-fixture"),
-        ("child-ask", "cannot ask for approval"),
         ("mixed", "only read this session"),
     ] {
         assert!(
@@ -374,16 +361,9 @@ fn mcp_gateways_intersect_server_and_plugin_on_each_run() {
                     let last = request["messages"].as_array().unwrap().last().unwrap();
                     let call = if has_tool(&request, "call_mcp_tool") {
                         match last["tool_call_id"].as_str() {
-                            None if last["content"].to_string().contains("independent-scope") => None,
-                            None if !has_tool(&request, "delegate_task") => Some((
-                                "child-mcp", "call_mcp_tool",
-                                json!({"server":"permitted","tool":"first_tool","arguments":{}}),
-                            )),
-                            Some("allowed") => Some((
-                                "delegate", "delegate_task",
-                                json!({"title":"Read fixture","task":"Call the permitted MCP service",
-                                       "expected_output":"done","context":null}),
-                            )),
+                            None if last["content"].to_string().contains("independent-scope") => {
+                                None
+                            }
                             None => Some((
                                 "discover",
                                 "discover_mcp_tools",
@@ -404,7 +384,11 @@ fn mcp_gateways_intersect_server_and_plugin_on_each_run() {
                     } else {
                         None
                     };
-                    let final_text = if has_tool(&request, "publish_message") { "NO_REPLY" } else { "done" };
+                    let final_text = if has_tool(&request, "publish_message") {
+                        "NO_REPLY"
+                    } else {
+                        "done"
+                    };
                     let mut requests = observed.lock().unwrap();
                     let id = format!("mcp-{}", requests.len());
                     requests.push(request);
@@ -458,28 +442,14 @@ fn mcp_gateways_intersect_server_and_plugin_on_each_run() {
     let requests = observed.lock().unwrap();
     let active: Vec<_> = requests
         .iter()
-        .filter(|r| has_tool(r, "delegate_task"))
+        .filter(|r| has_tool(r, "publish_message"))
         .collect();
-    assert_eq!(active.len(), 7);
-    let other = active[6];
+    assert_eq!(active.len(), 6);
+    assert!(active.iter().all(|r| !has_tool(r, "delegate_task")));
+    let other = active[5];
     assert!(has_tool(other, "call_mcp_tool") && !has_tool(other, "shell"));
     assert!(other["messages"].to_string().contains("excluded"));
     assert!(!other["messages"].to_string().contains("permitted"));
-    let children: Vec<_> = requests
-        .iter()
-        .filter(|r| has_tool(r, "read_file") && !has_tool(r, "delegate_task"))
-        .collect();
-    assert_eq!(children.len(), 2);
-    assert!(
-        children
-            .iter()
-            .all(|r| has_tool(r, "discover_mcp_tools") && has_tool(r, "call_mcp_tool"))
-    );
-    assert!(
-        children[1]["messages"].as_array().unwrap().last().unwrap()["content"]
-            .to_string()
-            .contains("called:first_tool")
-    );
     let first = active[0]["messages"].to_string();
     assert!(first.contains("permitted"));
     assert!(!first.contains("excluded"));
@@ -495,18 +465,18 @@ fn mcp_gateways_intersect_server_and_plugin_on_each_run() {
         );
     }
     assert!(
-        active[5]["messages"]
+        active[4]["messages"]
             .to_string()
             .contains("No MCP servers are currently available for disclosure")
     );
-    assert!(has_tool(active[5], "get_mcp_configuration"));
+    assert!(has_tool(active[4], "get_mcp_configuration"));
     for tool in ["call_mcp_tool", "discover_mcp_tools"] {
         assert!(has_tool(active[0], tool));
-        assert!(!has_tool(active[5], tool));
+        assert!(!has_tool(active[4], tool));
     }
     assert_eq!(
         std::fs::read_to_string(home.path().join("allowed-calls")).unwrap(),
-        "first_tool\nfirst_tool\n"
+        "first_tool\n"
     );
     assert!(!home.path().join("excluded-calls").exists());
     c.runtime("shutdown_runtime", json!({}));

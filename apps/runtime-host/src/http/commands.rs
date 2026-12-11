@@ -558,6 +558,28 @@ async fn dispatch_runtime(
             RuntimeCommandResult::ListAssistants(runtime.list_assistants().await?),
             false,
         ),
+        RuntimeCommand::GetAssistantDebugGraph(request) => (
+            RuntimeCommandResult::GetAssistantDebugGraph(Box::new(
+                runtime.get_assistant_debug_graph(request).await?,
+            )),
+            false,
+        ),
+        RuntimeCommand::ListAssistantPeerExchanges(request) => (
+            RuntimeCommandResult::ListAssistantPeerExchanges(
+                runtime.list_assistant_peer_exchanges(request).await?,
+            ),
+            false,
+        ),
+        RuntimeCommand::AssistantDebugRead(request) => (
+            RuntimeCommandResult::AssistantDebugRead(runtime.assistant_debug_read(request).await?),
+            false,
+        ),
+        RuntimeCommand::ClearAssistantDebugSession(request) => (
+            RuntimeCommandResult::ClearAssistantDebugSession(
+                runtime.clear_assistant_debug_session(request).await?,
+            ),
+            false,
+        ),
         RuntimeCommand::ListAssistantContacts(request) => (
             RuntimeCommandResult::ListAssistantContacts(
                 runtime.list_assistant_contacts(request).await?,

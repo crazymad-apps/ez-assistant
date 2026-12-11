@@ -878,3 +878,9 @@ Markdown 正文与表格的 HTTP／HTTPS 链接在普通 Web 中使用标准 `ta
   成员“正在处理”取自主人对话的 `assistant_typing`，联系人接待不计入。
 - 群聊天与私聊共用 `AssistantChat`（泛型）、`ChatFile`（按资源前缀 `chatFilesPath`／`groupFilesPath` 读取）、`ChatText` 与操作条悬停 Hook；
   右侧栏外壳 `InfoPanelShell` 由助理与群共用。输入框里刚输入的 @ 不进正文，改为打开成员选择（`SelectionPopover`），选中的成员随消息发送。
+
+## v0.37.1 助理调试视图
+
+- 「状态与诊断」页的「助理调试」开关只控制入口，存于本机 `localStorage`（`ez-assistant:assistant-debug`），不是安全边界；隐藏会话的读写放宽由 Runtime 的调试命令执行。
+- `AssistantStore.debug_open` 决定中栏显示调试图谱；切换助理时图谱跟随，进入群聊、切到协作模式或关闭开关时关闭。图谱与抽屉状态在 `AssistantDebug/AssistantDebugStore`，只保存 Runtime 查询结果，相关产品事件合并后至少隔一秒重读，流式增量不触发重读。
+- 图谱按固定四列排布，卡片为普通 DOM，连线为按卡片实际位置绘制的 SVG，不引入图形库。画布整体用 transform 缩放平移，测量连线时屏幕距离除以缩放比例；视角保存在 `AssistantDebugStore.viewport`。界面其他位置仍不出现“主控”，调试页作为开发者视图按会话职责标注。

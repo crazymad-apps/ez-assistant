@@ -52,7 +52,7 @@ mod tests {
         )
         .unwrap();
         drop(db);
-        migrate(home.path(), "0.37.0", &entries).unwrap();
+        migrate(home.path(), DATABASE_SCHEMA_VERSION, &entries).unwrap();
         let db = Connection::open(&path).unwrap();
         let (name, owner): (String, Option<String>) = db
             .query_row(

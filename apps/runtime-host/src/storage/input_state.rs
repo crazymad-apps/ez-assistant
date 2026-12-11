@@ -1209,32 +1209,82 @@ pub(super) fn bind_held_input_to_resumed_goal(
     resume: &GoalHeldInputResume,
 ) -> StorageResult<()> {
     let binding = resume.binding();
-    // 只接受目标一致、generation 恰好递增一代的恢复，防止过期调用跨代绑定 Input。
+    // 恢复只接受目标一致、generation 恰好递增一代；开始新 Goal 时为第一代，且会话没有 Goal
+    // （插入受会话唯一约束保护）。
+    let transition_valid = if resume.starts_goal {
+        resume.resumed_goal.generation == 1
+            && resume.expected_generation == 0
+            && resume.expected_goal_id == resume.resumed_goal.goal_id
+            && resume.resumed_goal.objective.source_message_id == resume.message.id
+    } else {
+        resume.expected_goal_id == resume.resumed_goal.goal_id
+            && resume.resumed_goal.generation
+                == resume
+                    .expected_generation
+                    .checked_add(1)
+                    .ok_or_else(|| invalid_data("Goal generation is exhausted"))?
+    };
     if resume.session_id != resume.resumed_goal.session_id
-        || resume.expected_goal_id != resume.resumed_goal.goal_id
-        || resume.resumed_goal.generation
-            != resume
-                .expected_generation
-                .checked_add(1)
-                .ok_or_else(|| invalid_data("Goal generation is exhausted"))?
+        || !transition_valid
         || resume.message.id.as_str().is_empty()
     {
         return Err(invalid_data("held Input Goal resume is invalid"));
     }
-    validate_input_message(InputOrigin::User, Some(&binding), None, &resume.message)
-        .map_err(|_| invalid_data("held Goal resume message is invalid"))?;
+    let (origin, cross_session_json): (String, Option<String>) = transaction
+        .query_row(
+            "SELECT origin, cross_session_json FROM inputs WHERE input_id = ?1 AND session_id = ?2",
+            params![resume.input_id.as_str(), resume.session_id.as_str()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(|source| internal_error("held Input could not be read", source))?
+        .ok_or_else(|| conflict("Input is not held user guidance"))?;
+    let cross_session = cross_session_json
+        .as_deref()
+        .map(serde_json::from_str::<CrossSessionInputEnvelope>)
+        .transpose()
+        .map_err(|source| internal_error("held Input envelope could not be decoded", source))?;
+    let controller_delivery = origin == "runtime"
+        && cross_session.as_ref().is_some_and(|envelope| {
+            matches!(
+                envelope.binding,
+                CrossSessionInputBinding::ControllerDelivery { .. }
+            )
+        });
+    let origin = match origin.as_str() {
+        "user" if !resume.starts_goal => InputOrigin::User,
+        "runtime" if controller_delivery => InputOrigin::Runtime,
+        _ => return Err(conflict("Input is not held user guidance")),
+    };
+    validate_input_message(
+        origin,
+        Some(&binding),
+        cross_session.as_ref(),
+        &resume.message,
+    )
+    .map_err(|_| invalid_data("held Goal resume message is invalid"))?;
     let message_json = serde_json::to_string(&resume.message).map_err(|source| {
         internal_error("held Goal resume message could not be encoded", source)
     })?;
-    apply_goal_resume(transaction, &resume.resumed_goal)?;
-    // WHERE 条件同时确认这是未绑定 Goal 的排队用户输入，避免覆盖已被调度器消费的状态。
+    let reply_route_json = binding
+        .reply_route
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(|source| internal_error("Goal reply route could not be encoded", source))?;
+    if resume.starts_goal {
+        insert_new_goal(transaction, &resume.resumed_goal)?;
+    } else {
+        apply_goal_resume(transaction, &resume.resumed_goal)?;
+    }
+    // WHERE 条件同时确认这是未绑定 Goal 的排队输入，避免覆盖已被调度器消费的状态。
     let changed = transaction
         .execute(
             "UPDATE inputs
                  SET goal_id = ?1, goal_generation = ?2, goal_turn = ?3,
-                     queued_message_json = ?4
+                     queued_message_json = ?4, goal_reply_route_json = ?8
                  WHERE input_id = ?5 AND session_id = ?6 AND state = 'queued'
-                   AND origin = 'user' AND goal_id IS NULL AND goal_generation IS NULL
+                   AND goal_id IS NULL AND goal_generation IS NULL
                    AND goal_turn IS NULL AND user_message_id = ?7
                    AND NOT EXISTS (SELECT 1 FROM runs WHERE runs.input_id = inputs.input_id)",
             params![
@@ -1248,6 +1298,7 @@ pub(super) fn bind_held_input_to_resumed_goal(
                 resume.input_id.as_str(),
                 resume.session_id.as_str(),
                 resume.message.id.as_str(),
+                reply_route_json,
             ],
         )
         .map_err(|source| database_write_error("held Input could not be bound to Goal", source))?;

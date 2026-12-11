@@ -542,8 +542,14 @@ async fn settle_run_inner(
             .inputs
             .values()
             .any(|input| input.stored.state == StoredInputState::Queued);
+        // 本次 Run 有交付时总要送达；否则只在工作会话停下（队列已空或等待回答）时发结束通知。
+        let delivered = state
+            .journal
+            .as_ref()
+            .is_some_and(|journal| journal.artifacts().deliveries(run_id).next().is_some());
         let proxy_report_draft = if state.role == SessionRole::Standard
             && (source_queue_empty
+                || delivered
                 || (work_target.is_some()
                     && state.feedback.values().any(|q| {
                         q.run_id == *run_id
@@ -579,7 +585,7 @@ async fn settle_run_inner(
                 goal_summary,
                 source_run_status: settlement.status,
                 controller_session_id: controller_id,
-                final_text: settlement.text.clone(),
+                deliveries: Vec::new(),
                 error: settlement.error.clone(),
                 accepted_at_ms: finished_at_ms,
                 reply_route,

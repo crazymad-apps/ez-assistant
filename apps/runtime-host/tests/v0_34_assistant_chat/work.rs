@@ -8,6 +8,27 @@ pub(super) fn silent_response() -> String {
     )
 }
 
+/// 工作会话的任务按 Goal 执行：先以 update_goal 完成 Goal，工具结果返回后再给出最终回复。
+pub(super) fn finish_goal_response() -> String {
+    static NEXT: AtomicUsize = AtomicUsize::new(1);
+    let id = format!("finish-goal-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+    support::named_tool_response(
+        &id,
+        &id,
+        "update_goal",
+        json!({"status":"complete","summary":"done"}),
+    )
+}
+
+/// 上一轮是否刚以 update_goal 完成 Goal。
+pub(super) fn goal_finished(req: &Value) -> bool {
+    req["messages"]
+        .as_array()
+        .and_then(|messages| messages.last())
+        .and_then(|last| last["tool_call_id"].as_str())
+        .is_some_and(|id| id.starts_with("finish-goal-"))
+}
+
 pub(super) fn enabled(req: &Value, name: &str) -> bool {
     req["tools"]
         .as_array()
@@ -39,10 +60,8 @@ fn file_response(path: &Path, req: Value) -> ([(&'static str, &'static str); 1],
                     .to_string()
                     .contains("foreign-controller-check")
         });
-        let from_work = last["role"] == "user"
-            && last["content"]
-                .to_string()
-                .contains("Managed session report");
+        let from_work =
+            last["role"] == "user" && last["content"].to_string().contains("Work session ");
         match id {
             None if other => Some(("list-foreign", "list_work_sessions", json!({}))),
             Some("list-foreign") => {
@@ -80,7 +99,7 @@ fn file_response(path: &Path, req: Value) -> ([(&'static str, &'static str); 1],
                     .iter()
                     .filter(|m| m["role"] == "user")
                     .map(|m| m["content"].to_string())
-                    .filter(|body| body.contains("Managed session report"))
+                    .filter(|body| body.contains("Work session delivery"))
                     .collect::<Vec<_>>()
                     .join("\n");
                 if reports.contains("Delivered file:") && reports.contains("复核已完成") {
@@ -89,7 +108,8 @@ fn file_response(path: &Path, req: Value) -> ([(&'static str, &'static str); 1],
                         [], |r| r.get(0),
                     ).unwrap();
                     assert!(reports.contains(&file));
-                    assert!(reports.contains("Unavailable file: 缺失交付"));
+                    assert!(reports.contains("报价已核对"));
+                    assert!(reports.contains("Unavailable file: vanishing.md"));
                     Some((
                         "publish-report",
                         "publish_message",
@@ -162,13 +182,30 @@ fn file_response(path: &Path, req: Value) -> ([(&'static str, &'static str); 1],
         }
     } else {
         assert!(!enabled(&req, "publish_message") && !enabled(&req, "list_work_sessions"));
-        if messages.iter().any(|m| {
+        // 工作会话用交付工具交回结果和文件，不再单独声明交付文件（v0.37.1 F02）。
+        assert!(enabled(&req, "report_to_controller") && !enabled(&req, "declare_artifact"));
+        let review = messages.iter().any(|m| {
             m["role"] == "system" && m["content"].to_string().contains("WORK_REVIEW_FIXTURE")
-        }) {
+        });
+        if goal_finished(&req) {
+            return ([("content-type", "text/event-stream")], silent_response());
+        }
+        if review {
+            if id == Some("report-review") {
+                return (
+                    [("content-type", "text/event-stream")],
+                    finish_goal_response(),
+                );
+            }
             assert!(last["content"].to_string().contains("另行复核"));
             return (
                 [("content-type", "text/event-stream")],
-                support::chat_text_response("review-final", "复核已完成"),
+                support::named_tool_response(
+                    "report-review",
+                    "report-review",
+                    "report_to_controller",
+                    json!({"message":"复核已完成"}),
+                ),
             );
         }
         match id {
@@ -181,26 +218,25 @@ fn file_response(path: &Path, req: Value) -> ([(&'static str, &'static str); 1],
                 ))
             }
             Some("write-result") => Some((
-                "declare-result",
-                "declare_artifact",
-                json!({"action":"declare","path":"报价.md","title":"交付报价"}),
-            )),
-            Some("declare-result") => Some((
                 "write-vanishing",
                 "write_file",
                 json!({"path":"vanishing.md","content":"temporary fixture"}),
             )),
             Some("write-vanishing") => Some((
-                "declare-vanishing",
-                "declare_artifact",
-                json!({"action":"declare","path":"vanishing.md","title":"缺失交付"}),
+                "report-result",
+                "report_to_controller",
+                json!({"message":"报价已核对","files":["报价.md","vanishing.md"]}),
             )),
-            Some("declare-vanishing") => {
+            // 交付后、结算导入前文件消失，汇报保留文字并注明该文件不可用。
+            Some("report-result") => {
                 let directory:String=db.query_row("SELECT working_directory FROM session_resources JOIN sessions USING(session_id) WHERE title='报价核对'",[],|r|r.get(0)).unwrap();
                 let file = Path::new(&directory).join("vanishing.md");
                 assert!(file.starts_with(path));
                 std::fs::remove_file(file).unwrap();
-                None
+                return (
+                    [("content-type", "text/event-stream")],
+                    finish_goal_response(),
+                );
             }
             other => panic!("unexpected worker receipt {other:?}"),
         }
@@ -418,6 +454,9 @@ async fn specialist_response(
             _ => None,
         }
     } else {
+        if goal_finished(&req) {
+            return ([("content-type", "text/event-stream")], silent_response());
+        }
         assert!(
             messages
                 .iter()
@@ -425,11 +464,12 @@ async fn specialist_response(
                 .any(|m| m["content"].to_string().contains("PRICE_SPECIALIST"))
         );
         assert!(!enabled(&req, "shell") && !enabled(&req, "publish_message"));
+        // 恢复同一 Goal 时上下文会带上原目标，先匹配新送达的任务。
         let task = [
-            "hold-this-run",
             "redirect-first",
             "queued-later",
             "hold-for-archive",
+            "hold-this-run",
         ]
         .into_iter()
         .find(|m| body.contains(m))
@@ -453,7 +493,10 @@ async fn specialist_response(
         } else if task == "hold-for-archive" {
             archive_gate.notified().await;
         }
-        None
+        return (
+            [("content-type", "text/event-stream")],
+            finish_goal_response(),
+        );
     };
     let data = match next {
         Some((id, name, args)) => support::named_tool_response(id, id, name, args),

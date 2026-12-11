@@ -318,13 +318,13 @@ fn batched_frames_preserve_raw_and_visible_ordinals_without_counting_metadata() 
         cache
             .locate_message(&path, &MessageId::new("second").unwrap())
             .unwrap(),
-        Some((2, Some(1)))
+        Some((2, Some(1), 1))
     );
     assert_eq!(
         cache
             .locate_message(&path, &MessageId::new("internal").unwrap())
             .unwrap(),
-        Some((1, None))
+        Some((1, None, 1))
     );
 }
 

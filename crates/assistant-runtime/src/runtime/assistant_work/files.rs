@@ -62,6 +62,14 @@ pub(in crate::runtime) async fn report_files(
 ) -> RuntimeResult<()> {
     let (artifacts, resources) = {
         let state = source.lock_state()?;
+        // 交付正文与文件都来自交付投影；最终回复只留在工作会话里。
+        draft.deliveries = state
+            .journal
+            .as_ref()
+            .into_iter()
+            .flat_map(|j| j.artifacts().deliveries(&draft.source_run_id))
+            .map(str::to_owned)
+            .collect();
         let artifacts = state
             .journal
             .as_ref()

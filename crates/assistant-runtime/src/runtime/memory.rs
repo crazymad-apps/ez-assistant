@@ -174,9 +174,18 @@ impl AssistantRuntime {
         &self,
         request: GetSystemContextRequest,
     ) -> RuntimeResult<GetSystemContextResult> {
+        self.system_context(request, super::SessionAccess::Product)
+            .await
+    }
+
+    pub(super) async fn system_context(
+        &self,
+        request: GetSystemContextRequest,
+        access: super::SessionAccess,
+    ) -> RuntimeResult<GetSystemContextResult> {
         let _operation = self.operation_gate.read().await;
         self.ensure_running()?;
-        let session = self.session(&request.session_id).await?;
+        let session = self.session_for(&request.session_id, access).await?;
         let summary = session.summary()?;
         let prompt = session.current_system_prompt()?;
         Ok(GetSystemContextResult {

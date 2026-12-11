@@ -211,7 +211,7 @@ impl ContactConfirmationRegistry {
         Ok(self.lock_state()?.by_receipt.get(&receipt_key).cloned())
     }
 
-    pub(super) fn list(
+    pub(in crate::runtime) fn list(
         &self,
         assistant_id: &AssistantId,
     ) -> RuntimeResult<Vec<AssistantConfirmationSnapshot>> {

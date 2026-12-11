@@ -12,6 +12,8 @@ import type {
 import type { NavigationStore } from '../../stores/NavigationStore';
 import type { RuntimeClient } from '../../runtime-client/RuntimeClient';
 import { GroupStore } from './GroupStore';
+import { AssistantDebugStore } from './AssistantDebug/AssistantDebugStore';
+import { AssistantDebugSwitch } from './AssistantDebug/AssistantDebugSwitch';
 
 export type AssistantSettingsTarget = { kind: 'create'; agent?: CustomAgentSelection } | { kind: 'edit'; id: string };
 export type AssistantDialog =
@@ -114,6 +116,11 @@ export class AssistantStore {
   /** 内置群；选中群时中栏与右侧栏显示该群，与选中助理互斥。 */
   readonly groups = new GroupStore(() => this.client);
   selected_group: string | null = null;
+  /** v0.37.1 开发者开关与调试图谱；开关关闭时调试页不显示。 */
+  readonly debug_switch = new AssistantDebugSwitch();
+  readonly debug = new AssistantDebugStore(() => this.client);
+  /** 中栏显示选中助理的调试图谱；切换助理时跟随，离开助理私聊时关闭。 */
+  debug_open = false;
   navigation_revision = 0;
   positions: Record<string, ReadingPosition> = {};
   /** 外部渠道连接的变化计数；连接列表由右侧栏按此重读，不在 Store 保存 Runtime 投影副本。 */
@@ -138,7 +145,7 @@ export class AssistantStore {
   ) {
     makeAutoObservable(
       this,
-      { client: observableRef, items: observableShallow, dialog: observableRef, settings: observableRef, pending_leave: observableRef, navigation: false, save: false, groups: false },
+      { client: observableRef, items: observableShallow, dialog: observableRef, settings: observableRef, pending_leave: observableRef, navigation: false, save: false, groups: false, debug_switch: false, debug: false },
       { autoBind: true },
     );
   }
@@ -236,8 +243,22 @@ export class AssistantStore {
   clearJump(revision: number) {
     if (this.jump_request?.revision === revision) this.jump_request = null;
   }
+  /** 打开选中助理的调试图谱。 */
+  openDebug() {
+    if (!this.selected || !this.debug_switch.enabled) return;
+    this.leaveSettings(() => {
+      this.debug_open = true;
+      this.selected_group = null;
+      if (this.selected) this.debug.open(this.selected);
+    });
+  }
+  closeDebug() {
+    this.debug_open = false;
+    this.debug.close();
+  }
   setMode(mode: typeof this.mode) {
     this.leaveSettings(() => {
+      if (mode !== 'assistant') this.closeDebug();
       this.navigation.mode = mode;
       this.save();
       if (mode === 'assistant' && this.selected) void this.refresh(this.selected);
@@ -253,11 +274,14 @@ export class AssistantStore {
       this.navigation.mode = 'assistant';
       this.save();
       if (id) void this.refresh(id);
+      if (this.debug_open && id) this.debug.open(id);
+      else if (this.debug_open) this.closeDebug();
     });
   }
   /** 打开内置群；保留选中的助理，回到助理时仍是原来那位。 */
   selectGroup(id: string) {
     this.leaveSettings(() => {
+      this.closeDebug();
       this.navigation_revision += 1;
       this.selected_group = id;
       this.deleted = null;
@@ -295,6 +319,7 @@ export class AssistantStore {
     this.client = client;
     this.groups.connect(client, changed);
     if (!client) return;
+    if (changed && this.debug.assistant_id) void this.debug.refresh();
     for (const [id, chat] of this.chats) {
       void this.refresh(id, false, true);
       void this.retryChat(id, chat, client);
@@ -316,6 +341,7 @@ export class AssistantStore {
     this.items = [];
     this.dialog = null;
     this.closeSettings();
+    this.closeDebug();
     this.groups.dispose();
     this.#older_reads.clear();
     this.#typing_events.clear();
@@ -432,6 +458,7 @@ export class AssistantStore {
   }
   observe(event: RuntimeEvent) {
     this.groups.observe(event);
+    this.debug.observe(event);
     if (
       (event.type === 'assistant_typing' || event.type === 'assistant_chat_changed') &&
       event.contact_id

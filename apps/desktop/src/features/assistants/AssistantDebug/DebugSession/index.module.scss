@@ -1,0 +1,149 @@
+.detail {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--ez-surface);
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 4px 14px;
+  border-bottom: 1px solid var(--ez-border);
+
+  h2 {
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+    font-size: var(--ez-font-base);
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  small {
+    color: var(--ez-text-muted);
+    font-size: var(--ez-font-small);
+  }
+}
+
+.kind {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--ez-border);
+  border-radius: var(--ez-radius-small);
+  color: var(--ez-text-secondary);
+  font-size: var(--ez-font-small);
+}
+
+.spacer {
+  flex: 1;
+}
+
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ez-text-secondary);
+  font-size: var(--ez-font-small);
+  cursor: pointer;
+}
+
+.hint,
+.error {
+  margin: 0;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--ez-border);
+  color: var(--ez-text-secondary);
+  font-size: var(--ez-font-small);
+}
+
+.error {
+  color: var(--ez-danger);
+}
+
+.list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.column {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 16px 20px 32px;
+
+  > button {
+    align-self: center;
+  }
+}
+
+.state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin: 48px auto;
+  color: var(--ez-text-muted);
+}
+
+.notice {
+  margin: 0;
+  color: var(--ez-text-muted);
+  font-size: var(--ez-font-small);
+  text-align: center;
+}
+
+.internal {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px dashed var(--ez-border-strong);
+  border-radius: var(--ez-radius-medium);
+  background: var(--ez-surface-muted);
+
+  &[data-navigation-highlight] {
+    border-style: solid;
+    border-color: var(--ez-primary);
+  }
+}
+
+.internal_label {
+  color: var(--ez-text-muted);
+  font-size: var(--ez-font-small);
+}
+
+.internal_part {
+  summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--ez-text-secondary);
+    font-size: var(--ez-font-small);
+    cursor: pointer;
+
+    span {
+      color: var(--ez-text-muted);
+    }
+  }
+
+  pre {
+    max-height: 480px;
+    margin: 6px 0 0;
+    overflow: auto;
+    font-family: inherit;
+    font-size: var(--ez-font-small);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}

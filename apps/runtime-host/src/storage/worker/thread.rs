@@ -328,6 +328,15 @@ pub(super) fn run_worker(
             Command::RecordGroupHandoff { handoff, reply } => {
                 let _ = reply.send(engine.record_group_handoff(handoff));
             }
+            Command::AssistantPeerSummaries {
+                assistant_id,
+                reply,
+            } => {
+                let _ = reply.send(engine.assistant_peer_summaries(assistant_id));
+            }
+            Command::AssistantPeerExchanges { query, reply } => {
+                let _ = reply.send(engine.assistant_peer_exchanges(query));
+            }
             Command::AssistantMatters { query, reply } => {
                 let _ = reply.send(engine.assistant_matters(query));
             }

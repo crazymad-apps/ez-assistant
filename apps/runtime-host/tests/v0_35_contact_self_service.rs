@@ -359,7 +359,8 @@ fn self_service_effective_capabilities_intersection_and_mode_switch() {
     };
     assert!(m1_tools.iter().any(|t| t == "write_file"));
     assert!(m1_tools.iter().any(|t| t == "create_work_session"));
-    assert!(m1_tools.iter().any(|t| t == "delegate_task"));
+    // 分身随时会被新消息打断，不在本轮内委派子任务（v0.37.1 F02）。
+    assert!(!m1_tools.iter().any(|t| t == "delegate_task"));
     assert!(m1_tools.iter().any(|t| t == "publish_message"));
     for forbidden in [
         "shell",
@@ -565,6 +566,25 @@ fn self_service_effective_capabilities_intersection_and_mode_switch() {
 
 #[test]
 fn self_service_work_session_lifecycle_isolation_quota_and_restart() {
+    /// 工作会话交付结果与文件。
+    fn report(seq: usize, message: &str, files: &[&str]) -> String {
+        support::named_tool_response(
+            &format!("report-{seq}"),
+            &format!("tc-report-{seq}"),
+            "report_to_controller",
+            json!({"message": message, "files": files}),
+        )
+    }
+
+    fn finish_goal(seq: usize) -> String {
+        support::named_tool_response(
+            &format!("w-goal-{seq}"),
+            &format!("tc-goal-{seq}"),
+            "update_goal",
+            json!({"status": "complete", "summary": "done"}),
+        )
+    }
+
     #[derive(Default)]
     struct State {
         owner_workspace_id: String,
@@ -611,7 +631,11 @@ fn self_service_work_session_lifecycle_isolation_quota_and_restart() {
                             if guard.work_tools.is_empty() {
                                 guard.work_tools = tools.clone();
                             }
-                            if last_tool.is_none() && last_text.contains("ZHANG-WORK-TASK") {
+                            // 回答恢复同一 Goal 时上下文会带上原任务，以答复内容区分。
+                            if last_tool.is_none()
+                                && last_text.contains("ZHANG-WORK-TASK")
+                                && !last_text.contains("含税")
+                            {
                                 support::named_tool_response(
                                     &format!("w-write-{seq}"),
                                     &format!("tc-write-{seq}"),
@@ -619,13 +643,6 @@ fn self_service_work_session_lifecycle_isolation_quota_and_restart() {
                                     json!({"path": "quote.txt", "content": "zhang-quote-9900"}),
                                 )
                             } else if last_tool.as_deref() == Some("write_file") {
-                                support::named_tool_response(
-                                    &format!("w-art-{seq}"),
-                                    &format!("tc-art-{seq}"),
-                                    "declare_artifact",
-                                    json!({"action": "declare", "path": "quote.txt", "title": "报价单"}),
-                                )
-                            } else if last_tool.as_deref() == Some("declare_artifact") {
                                 support::named_tool_response(
                                     &format!("w-ask-{seq}"),
                                     &format!("tc-ask-{seq}"),
@@ -643,20 +660,26 @@ fn self_service_work_session_lifecycle_isolation_quota_and_restart() {
                                     &format!("w-wait-{seq}"),
                                     "等待确认税率口径。",
                                 )
+                            } else if last_tool.as_deref() == Some("update_goal") {
+                                // 最终回复只留在工作会话里。
+                                support::chat_text_response(&format!("w-done-{seq}"), "done")
+                            } else if last_tool.as_deref() == Some("report_to_controller") {
+                                finish_goal(seq)
                             } else if last_text.contains("含税") {
-                                support::chat_text_response(
-                                    &format!("w-done-{seq}"),
-                                    "ZHANG-WORK-FINISHED 报价 9900 元含税",
-                                )
+                                // 派给工作会话的任务按 Goal 执行：先交付结果与文件，再完成 Goal。
+                                report(seq, "ZHANG-WORK-FINISHED 报价 9900 元含税", &["quote.txt"])
                             } else {
                                 support::chat_text_response(&format!("w-other-{seq}"), "ok")
                             }
                         } else {
-                            // 主人工作会话：直接返回完成。
-                            support::chat_text_response(
-                                &format!("owner-w-done-{seq}"),
-                                "OWNER-WORK-FINISHED",
-                            )
+                            // 主人工作会话：交付结果后完成 Goal。
+                            if last_tool.as_deref() == Some("update_goal") {
+                                support::chat_text_response(&format!("owner-w-done-{seq}"), "done")
+                            } else if last_tool.as_deref() == Some("report_to_controller") {
+                                finish_goal(seq)
+                            } else {
+                                report(seq, "OWNER-WORK-FINISHED", &[])
+                            }
                         }
                     } else if last_text.contains("The Runtime Host has restarted") {
                         let caller = if is_zhang {
@@ -992,7 +1015,8 @@ fn self_service_work_session_lifecycle_isolation_quota_and_restart() {
         )
     };
     assert!(work_tools.iter().any(|t| t == "write_file"));
-    assert!(work_tools.iter().any(|t| t == "declare_artifact"));
+    assert!(work_tools.iter().any(|t| t == "report_to_controller"));
+    assert!(!work_tools.iter().any(|t| t == "declare_artifact"));
     assert!(work_tools.iter().any(|t| t == "ask_user"));
     for forbidden in [
         "shell",

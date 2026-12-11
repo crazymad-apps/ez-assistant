@@ -11,6 +11,7 @@ import { ComposerAttachmentButton, ComposerPrimaryButton, ComposerTextarea, comp
 import { ConnectionNotice } from '../../components/ConnectionNotice';
 import { useRootStore } from '../../stores/RootStoreContext';
 import { SessionNavigation } from '../sessions/SessionNavigation';
+import { useOutputFollow } from '../conversation/ConversationView/useOutputFollow';
 import { AssistantModel, Avatar } from './AssistantList';
 import { AssistantDraftAttachment } from './AssistantDraftAttachment';
 import { chatFilesPath, failureMessage, chatExcerpt } from './AssistantStore';
@@ -152,9 +153,7 @@ const Chat = observer(function Chat({ item, change_model }: { item: AssistantLis
   const input_method = useInputMethodGuard();
   const image_input = useRef<HTMLInputElement>(null);
   const file_input = useRef<HTMLInputElement>(null);
-  const previous = useRef<{ first?: string; last?: string; anchor?: string; offset?: number } | null>(null);
-  const following = useRef(true);
-  const last_top = useRef(0);
+  const content = useRef<HTMLDivElement>(null);
   const [new_message, setNewMessage] = useState(false);
   // 离开底部超过一屏的三分之一后显示「返回最新」。
   const [away, setAway] = useState(false);
@@ -170,32 +169,45 @@ const Chat = observer(function Chat({ item, change_model }: { item: AssistantLis
     };
   }, [store, id]);
   useMessageActionHover(log);
-  const setPosition = () => {
-    const el = log.current;
-    if (!el || !chat.loaded) return;
-    // 只有向上滚动才放弃底部跟随；图片撑高内容时 scrollTop 不变，不能据此判定离开底部。
-    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const near_bottom = distance < 48;
-    setAway(distance > Math.max(160, el.clientHeight / 3));
-    following.current = near_bottom || (following.current && el.scrollTop >= last_top.current);
-    last_top.current = el.scrollTop;
-    if (following.current) setNewMessage(false);
-    const first = Array.from(el.querySelectorAll<HTMLElement>('[data-chat-id]')).find(
-      (node) => node.getBoundingClientRect().bottom > el.getBoundingClientRect().top,
-    );
-    if (!previous.current) return;
-    if (first) {
-      previous.current.anchor = first.dataset.chatId;
-      previous.current.offset = first.getBoundingClientRect().top - el.getBoundingClientRect().top;
-    }
-    store.position(id, {
-      top: el.scrollTop,
-      following: following.current,
-      anchor: previous.current.anchor,
-      offset: previous.current.offset,
-    });
-    if (el.scrollTop < 24 && chat.cursor && !chat.error) void store.loadEarlier(id);
-  };
+  // 与协作模式共用跟随规则：意图由用户操作改变，内容与中栏尺寸变化只执行该意图。
+  const follow = useOutputFollow({
+    scroll: log,
+    content,
+    identity: id,
+    active: chat.loaded,
+    restore: () => {
+      const saved = store.positions[id];
+      if (!saved) return undefined;
+      return {
+        following: saved.following ?? false,
+        top: saved.top,
+        ...(saved.anchor ? { anchor: { message_id: saved.anchor, offset: saved.offset ?? 0 } } : {}),
+      };
+    },
+    recoverAnchor: async (message_id) => {
+      while (!chat.by_id.has(message_id) && chat.cursor && !chat.error && mounted.current) {
+        const cursor = chat.cursor;
+        await store.loadEarlier(id);
+        if (cursor === chat.cursor) break;
+      }
+      return chat.by_id.has(message_id);
+    },
+    save: (position) => {
+      const el = log.current;
+      if (!el) return;
+      const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+      // 离开底部超过一屏的三分之一后显示「返回最新」。
+      setAway(distance > Math.max(160, el.clientHeight / 3));
+      if (position.following) setNewMessage(false);
+      store.position(id, {
+        top: position.top,
+        following: position.following,
+        anchor: position.anchor?.message_id,
+        offset: position.anchor?.offset,
+      });
+      if (el.scrollTop < 24 && chat.cursor && !chat.error) void store.loadEarlier(id);
+    },
+  });
   useLayoutEffect(() => {
     const viewport = log.current;
     const overlay = dock.current;
@@ -205,43 +217,24 @@ const Chat = observer(function Chat({ item, change_model }: { item: AssistantLis
     const sync = () => {
       viewport.style.setProperty('--chat-dock-height', overlay.offsetHeight + 'px');
       viewport.style.setProperty('--chat-composer-height', surface.offsetHeight + 'px');
-      if (previous.current && following.current) viewport.scrollTop = viewport.scrollHeight;
+      if (follow.following.current) viewport.scrollTop = viewport.scrollHeight;
     };
     sync();
     const resize = new ResizeObserver(sync);
     resize.observe(overlay, { box: 'border-box' });
     resize.observe(surface, { box: 'border-box' });
-    resize.observe(viewport.parentElement!, { box: 'border-box' });
     return () => resize.disconnect();
-  }, []);
-  const latest = chat.messages.at(-1)?.message_id;
+  }, [follow.following]);
+  // 不在底部时到达的新消息只提示，不打断阅读位置。
   const first = chat.messages[0]?.message_id;
-  useLayoutEffect(() => {
-    const el = log.current;
-    if (!el || !chat.loaded) return;
-    const old = previous.current;
-    if (!old) {
-      const saved = store.positions[id];
-      const target =
-        saved?.anchor && el.querySelector<HTMLElement>('[data-chat-id="' + CSS.escape(saved.anchor) + '"]');
-      // 恢复的阅读位置自带跟随意图，不能由滚动方向推断。
-      following.current = saved?.following ?? true;
-      if (saved?.following || !saved) el.scrollTop = el.scrollHeight;
-      else if (target)
-        el.scrollTop += target.getBoundingClientRect().top - el.getBoundingClientRect().top - (saved.offset ?? 0);
-      else if (saved.anchor && chat.cursor && !chat.error && store.client) {
-        void store.loadEarlier(id);
-        return;
-      } else el.scrollTop = saved.top;
-    } else if (old.first !== first && old.anchor) {
-      const anchor = el.querySelector<HTMLElement>('[data-chat-id="' + CSS.escape(old.anchor) + '"]');
-      if (anchor)
-        el.scrollTop += anchor.getBoundingClientRect().top - el.getBoundingClientRect().top - (old.offset ?? 0);
-    } else if (following.current) el.scrollTop = el.scrollHeight;
-    else if (old.last !== latest) setNewMessage(true);
-    previous.current = { first, last: latest };
-    setPosition();
-  }, [first, latest, chat.loaded, chat.pending.length, chat.typing, chat.cursor, chat.error, store.client]);
+  const latest = chat.messages.at(-1)?.message_id;
+  const seen_latest = useRef<{ id: string; latest?: string } | null>(null);
+  useEffect(() => {
+    if (!chat.loaded) return;
+    const seen = seen_latest.current;
+    if (seen?.id === id && seen.latest !== latest && !follow.following.current) setNewMessage(true);
+    seen_latest.current = { id, latest };
+  }, [id, latest, chat.loaded, follow.following]);
   useEffect(() => {
     if (!highlight) return;
     const t = setTimeout(() => setHighlight(''), 1600);
@@ -270,14 +263,14 @@ const Chat = observer(function Chat({ item, change_model }: { item: AssistantLis
     }
     requestAnimationFrame(() => {
       const el = log.current;
-      const target = el?.querySelector<HTMLElement>('[data-chat-id="' + CSS.escape(key) + '"]');
+      const target = el?.querySelector<HTMLElement>('[data-message-id="' + CSS.escape(key) + '"]');
       if (!mounted.current || !el || !target) return;
       target.focus({ preventScroll: true });
       const viewport = el.getBoundingClientRect();
       const distance = target.getBoundingClientRect().top - viewport.top;
       const visible_height = (dock.current?.getBoundingClientRect().top ?? viewport.bottom) - viewport.top;
       el.scrollTop += distance - Math.max(0, (visible_height - target.offsetHeight) / 2);
-      setPosition();
+      follow.pause();
       setHighlight(key);
     });
   }
@@ -329,13 +322,8 @@ const Chat = observer(function Chat({ item, change_model }: { item: AssistantLis
       }}
     >
       <ConfirmationsBar assistant_id={id} />
-      <div className={styles.log} role="log" aria-label="私聊记录" ref={log} onScroll={setPosition}
-        onLoad={(event) => {
-          // 预览晚于消息到达，图片撑开后沿用当前的底部跟随意图。
-          if (following.current && event.target instanceof HTMLImageElement && event.target.closest(`.${styles.image_open}`)) {
-            event.currentTarget.scrollTop = event.currentTarget.scrollHeight;
-          }
-        }}>
+      <div className={styles.log} role="log" aria-label="私聊记录" ref={log}>
+        <div ref={content}>
         {chat.error && (
           <p role="alert">
             {chat.error} <button onClick={() => void store.refresh(id)}>重试</button>
@@ -388,7 +376,7 @@ const Chat = observer(function Chat({ item, change_model }: { item: AssistantLis
                 className={styles.message}
                 tabIndex={-1}
                 data-owner={owner}
-                data-chat-id={m.message_id}
+                data-message-id={m.message_id}
                 data-highlight={highlight === m.message_id}
               >
                 <span className={styles.face}>
@@ -495,14 +483,13 @@ const Chat = observer(function Chat({ item, change_model }: { item: AssistantLis
             正在输入…
           </div>
         )}
+        </div>
       </div>
       <div className={styles.composer_dock} ref={dock}>
         {new_message ? (
           <button
             className={styles.jump}
-            onClick={() => {
-              if (log.current) log.current.scrollTop = log.current.scrollHeight;
-            }}
+            onClick={follow.bottom}
           >
             新消息 ↓
           </button>
@@ -513,9 +500,7 @@ const Chat = observer(function Chat({ item, change_model }: { item: AssistantLis
                 type="button"
                 aria-label="返回最新"
                 className={styles.scroll_bottom}
-                onClick={() => {
-                  if (log.current) log.current.scrollTop = log.current.scrollHeight;
-                }}
+                onClick={follow.bottom}
               >
                 <Icon name="arrow-down" size={16} />
               </button>

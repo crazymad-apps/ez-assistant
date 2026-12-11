@@ -543,6 +543,19 @@ pub trait RuntimeStore: Send + Sync {
     /// 撤销并删除一条预授权条目。
     fn revoke_permission_grant(&self, grant_id: &str) -> StoreFuture<'_, bool>;
 
+    /// v0.37.1 调试图谱：与该助理有过来往的每位助理的通信汇总，最近来往在前。只读。
+    fn assistant_peer_summaries(
+        &self,
+        assistant_id: assistant_protocol::AssistantId,
+    ) -> StoreFuture<'_, Vec<assistant_protocol::AssistantDebugPeer>>;
+
+    /// v0.37.1 调试页：两位助理之间的来往记录。送达会话与消息取自目标输入；
+    /// 输入已随会话清空或删除时为空，仍在排队时没有消息。只读。
+    fn assistant_peer_exchanges(
+        &self,
+        query: crate::PeerExchangeQuery,
+    ) -> StoreFuture<'_, Vec<assistant_protocol::AssistantPeerExchange>>;
+
     /// 按过滤条件读取某助理的事项，按最后更新时间倒序。
     fn assistant_matters(
         &self,
