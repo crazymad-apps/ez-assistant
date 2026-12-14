@@ -482,6 +482,9 @@ fn preflight_response(headers: &HeaderMap, origin: Option<&str>) -> Response {
                     "x-ez-login-context",
                     "x-ez-target-device",
                     "x-ez-host-bootstrap",
+                    "x-ez-plugin-format",
+                    "x-ez-plugin-sha256",
+                    "x-ez-expected-revision",
                     assistant_protocol::CLIENT_VERSION_HEADER,
                     assistant_protocol::MIN_COMPATIBLE_VERSION_HEADER,
                 ]
@@ -516,7 +519,7 @@ fn with_cors(mut response: Response, origin: Option<&str>) -> Response {
         headers.insert(
             ACCESS_CONTROL_ALLOW_HEADERS,
             HeaderValue::from_static(
-                "authorization,content-type,range,if-range,if-none-match,if-modified-since,x-ez-client-version,x-ez-min-compatible-version,x-ez-login-context,x-ez-host-bootstrap,x-ez-target-device",
+                "authorization,content-type,range,if-range,if-none-match,if-modified-since,x-ez-client-version,x-ez-min-compatible-version,x-ez-login-context,x-ez-host-bootstrap,x-ez-target-device,x-ez-plugin-format,x-ez-plugin-sha256,x-ez-expected-revision",
             ),
         );
     }
@@ -650,6 +653,59 @@ mod tests {
             HeaderValue::from_static("PATCH"),
         );
         let rejected = preflight_response(&disallowed, Some("tauri://localhost"));
+        assert_eq!(rejected.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[test]
+    fn cors_preflight_allows_plugin_upload_and_config_headers() {
+        for (method, requested_headers) in [
+            (
+                "POST",
+                "authorization, content-type, x-ez-client-version, x-ez-min-compatible-version, x-ez-plugin-format",
+            ),
+            (
+                "PUT",
+                "authorization, content-type, x-ez-client-version, x-ez-min-compatible-version, x-ez-plugin-sha256, x-ez-expected-revision",
+            ),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                ACCESS_CONTROL_REQUEST_METHOD,
+                HeaderValue::from_static(method),
+            );
+            headers.insert(
+                ACCESS_CONTROL_REQUEST_HEADERS,
+                HeaderValue::from_static(requested_headers),
+            );
+            let response = preflight_response(&headers, Some("tauri://localhost"));
+            assert_eq!(response.status(), StatusCode::NO_CONTENT);
+            let allowed = response
+                .headers()
+                .get(ACCESS_CONTROL_ALLOW_HEADERS)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            for required in [
+                "x-ez-plugin-format",
+                "x-ez-plugin-sha256",
+                "x-ez-expected-revision",
+            ] {
+                assert!(
+                    allowed.contains(required),
+                    "expected {required} in Access-Control-Allow-Headers: {allowed}"
+                );
+            }
+        }
+
+        let mut unknown = HeaderMap::new();
+        unknown.insert(
+            ACCESS_CONTROL_REQUEST_METHOD,
+            HeaderValue::from_static("POST"),
+        );
+        unknown.insert(
+            ACCESS_CONTROL_REQUEST_HEADERS,
+            HeaderValue::from_static("x-ez-unknown-header"),
+        );
+        let rejected = preflight_response(&unknown, Some("tauri://localhost"));
         assert_eq!(rejected.status(), StatusCode::FORBIDDEN);
     }
 }
