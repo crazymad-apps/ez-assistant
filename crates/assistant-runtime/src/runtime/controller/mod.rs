@@ -84,6 +84,8 @@ pub(crate) struct ProxyReportDraft {
     pub(crate) error: Option<RuntimeErrorInfo>,
     pub(crate) accepted_at_ms: i64,
     pub(crate) reply_route: ReplyRoute,
+    /// 交付工具调用时立即送达：文件已由调用方导入，按这次调用去重，不等源 Run 结算。
+    pub(crate) immediate: Option<ToolCallId>,
 }
 
 pub(crate) fn reply_route_for_input(input: &crate::StoredInput) -> ReplyRoute {
@@ -409,6 +411,7 @@ impl ControllerToolCoordinator {
             (state.current_variant, allocate_input_id(&state, &history)?)
         };
         if draft.owner.is_some()
+            && draft.immediate.is_none()
             && let Some(runtime) = self.assistant_runtime.as_ref().and_then(|w| w.upgrade())
             && let Some(source) = self.session_loader.cached(&draft.source_session_id)?
         {
@@ -531,8 +534,25 @@ pub(crate) fn build_proxy_report_input(
             ),
         },
     )?;
-    let idempotency_key =
-        proxy_report_idempotency_key(&draft.source_session_id, &draft.source_run_id)?;
+    let idempotency_key = match &draft.immediate {
+        Some(call) => {
+            work_delivery_idempotency_key(&draft.source_session_id, &draft.source_run_id, call)?
+        }
+        None => proxy_report_idempotency_key(&draft.source_session_id, &draft.source_run_id)?,
+    };
+    let binding = match draft.immediate {
+        Some(_) => CrossSessionInputBinding::WorkDelivery {
+            source_session_id: draft.source_session_id,
+            source_run_id: draft.source_run_id,
+            source_goal_id: draft.source_goal_id,
+        },
+        None => CrossSessionInputBinding::ProxyReport {
+            source_session_id: draft.source_session_id,
+            source_run_id: draft.source_run_id,
+            source_goal_id: draft.source_goal_id,
+            source_run_status: draft.source_run_status,
+        },
+    };
     Ok(NewStoredInput {
         feedback_answer: None,
         agent_shell_target: None,
@@ -545,12 +565,7 @@ pub(crate) fn build_proxy_report_input(
         goal_binding: None,
         cross_session: Some(CrossSessionInputEnvelope {
             chain_id: draft.chain,
-            binding: CrossSessionInputBinding::ProxyReport {
-                source_session_id: draft.source_session_id,
-                source_run_id: draft.source_run_id,
-                source_goal_id: draft.source_goal_id,
-                source_run_status: draft.source_run_status,
-            },
+            binding,
             reply_route: draft.reply_route,
         }),
         channel_source: None,
@@ -612,6 +627,26 @@ pub(super) fn delivery_idempotency_key(
     IdempotencyKey::new(format!("cd_{}", URL_SAFE_NO_PAD.encode(hasher.finalize()))).map_err(|_| {
         RuntimeError::InternalStateUnavailable {
             component: "controller delivery idempotency key",
+        }
+    })
+}
+
+/// 立即交付按工具调用去重；同一 Run 多次交付各自送达，重试同一调用不重复。
+pub(super) fn work_delivery_idempotency_key(
+    source_session_id: &SessionId,
+    source_run_id: &RunId,
+    call: &ToolCallId,
+) -> RuntimeResult<IdempotencyKey> {
+    let mut hasher = Sha256::new();
+    hasher.update(b"work-delivery-v1\0");
+    hasher.update(source_session_id.as_str().as_bytes());
+    hasher.update(b"\0");
+    hasher.update(source_run_id.as_str().as_bytes());
+    hasher.update(b"\0");
+    hasher.update(call.as_str().as_bytes());
+    IdempotencyKey::new(format!("wd_{}", URL_SAFE_NO_PAD.encode(hasher.finalize()))).map_err(|_| {
+        RuntimeError::InternalStateUnavailable {
+            component: "work delivery idempotency key",
         }
     })
 }
@@ -725,6 +760,8 @@ fn run_status_label(status: RunStatus) -> &'static str {
         RunStatus::Failed => "failed",
         RunStatus::Cancelled => "cancelled",
         RunStatus::Interrupted => "interrupted",
+        // 立即交付时工作会话仍在收尾。
+        RunStatus::Running => "delivered, work session still finishing",
         _ => "unsupported",
     }
 }

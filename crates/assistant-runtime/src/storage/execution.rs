@@ -157,6 +157,13 @@ pub enum CrossSessionInputBinding {
     ScheduleReport {
         execution_id: assistant_protocol::ScheduleExecutionId,
     },
+    /// 工作会话调用交付工具时立即送给所属主控或接待会话的交付，不等源 Run 结算。
+    WorkDelivery {
+        source_session_id: SessionId,
+        /// 调用交付工具时仍在执行的 Run。
+        source_run_id: RunId,
+        source_goal_id: Option<GoalId>,
+    },
     /// 普通 Session 在代理任务链结束后返回主控的结构化报告来源。
     ProxyReport {
         /// 实际执行任务的普通 Session。
@@ -458,6 +465,8 @@ pub fn validate_input_message_with_channel_source(
                     ("controller_delivery", Visible)
                 }
                 CrossSessionInputBinding::ScheduleReport { .. } => ("schedule_report", Visible),
+                // 与结算报告使用同一可见报告边界。
+                CrossSessionInputBinding::WorkDelivery { .. } => ("proxy_report", Visible),
                 CrossSessionInputBinding::ProxyReport {
                     source_run_status, ..
                 } => {

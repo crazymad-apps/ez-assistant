@@ -114,7 +114,7 @@ impl Tool for UpdateGoalTool {
     }
 
     fn description(&self) -> String {
-        "Report that the current Goal is complete or blocked. Call this alone in its tool batch. The signal only takes effect after the current Run is reliably completed."
+        "Report that the current Goal is complete or blocked. Call this alone in its tool batch. The signal takes effect when the current Run ends, unless the Run is cancelled."
             .to_owned()
     }
 

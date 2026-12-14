@@ -547,14 +547,18 @@ async fn settle_run_inner(
             .journal
             .as_ref()
             .is_some_and(|journal| journal.artifacts().deliveries(run_id).next().is_some());
+        // 交付已在工具调用时送达的 Run，结算不再发结束通知；仍有待答复提问时照常汇报提问。
+        let sent = state
+            .journal
+            .as_ref()
+            .is_some_and(|journal| journal.artifacts().sent_delivery(run_id));
+        let questions_pending = work_target.is_some()
+            && state.feedback.values().any(|q| {
+                q.run_id == *run_id && q.status == assistant_protocol::FeedbackStatus::Pending
+            });
         let proxy_report_draft = if state.role == SessionRole::Standard
-            && (source_queue_empty
-                || delivered
-                || (work_target.is_some()
-                    && state.feedback.values().any(|q| {
-                        q.run_id == *run_id
-                            && q.status == assistant_protocol::FeedbackStatus::Pending
-                    })))
+            && (source_queue_empty || delivered || questions_pending)
+            && (!sent || delivered || questions_pending)
             && matches!(
                 settlement.status,
                 RunStatus::Completed
@@ -589,6 +593,7 @@ async fn settle_run_inner(
                 error: settlement.error.clone(),
                 accepted_at_ms: finished_at_ms,
                 reply_route,
+                immediate: None,
             })
         } else {
             None

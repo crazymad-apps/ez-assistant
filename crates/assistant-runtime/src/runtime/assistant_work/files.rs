@@ -75,7 +75,14 @@ pub(in crate::runtime) async fn report_files(
             .as_ref()
             .into_iter()
             .flat_map(|j| j.artifacts().entries())
-            .filter(|a| a.source_run_id == draft.source_run_id)
+            // 已随立即交付送出的文件不在结算时重复导入。
+            .filter(|a| {
+                a.source_run_id == draft.source_run_id
+                    && !state
+                        .journal
+                        .as_ref()
+                        .is_some_and(|j| j.artifacts().sent_delivery(&draft.source_run_id))
+            })
             .cloned()
             .collect::<Vec<_>>();
         (
@@ -125,4 +132,139 @@ pub(in crate::runtime) async fn report_files(
         }
     }
     Ok(())
+}
+
+/// 交付工具调用时立即把正文和文件送给所属主控或接待会话，不等源 Run 结算。
+///
+/// 委托办理开启关卡二时与结算汇报一样先登记待主人确认。同一调用重试按回执去重。
+impl AssistantRuntime {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn deliver_work_now(
+        self: &Arc<Self>,
+        source_id: &SessionId,
+        run_id: &RunId,
+        call: &ToolCallId,
+        chain: Option<InputId>,
+        message: String,
+        files: Vec<assistant_protocol::SessionResourceLocator>,
+        resources: Option<&Arc<dyn crate::ArtifactFiles>>,
+    ) -> RuntimeResult<()> {
+        let source = self
+            .session_loader
+            .cached(source_id)?
+            .ok_or(RuntimeError::ControllerUnavailable)?;
+        let controller = self.controller_tool_coordinator();
+        let target_id = controller
+            .work_report_target(&source)
+            .await?
+            .ok_or(RuntimeError::ControllerUnavailable)?;
+        let (title, goal_id, reply_route) = {
+            let state = source.lock_state()?;
+            let input = state
+                .runs
+                .get(run_id)
+                .and_then(|run| state.inputs.get(run.input_id()))
+                .ok_or(RuntimeError::InternalStateUnavailable {
+                    component: "work delivery source input",
+                })?;
+            (
+                state.title.clone(),
+                input
+                    .stored
+                    .goal_binding
+                    .as_ref()
+                    .map(|binding| binding.goal_id.clone()),
+                super::super::controller::reply_route_for_input(&input.stored),
+            )
+        };
+        let receipt =
+            super::super::controller::work_delivery_idempotency_key(source_id, run_id, call)?;
+        let mut draft = super::super::controller::ProxyReportDraft {
+            owner: source.assistant_id.clone(),
+            contact_id: source.contact_id.clone(),
+            chain,
+            files: Vec::new(),
+            file_errors: Vec::new(),
+            questions: Vec::new(),
+            source_session_id: source_id.clone(),
+            source_title: title,
+            source_run_id: run_id.clone(),
+            source_goal_id: goal_id,
+            goal_summary: None,
+            source_run_status: assistant_protocol::RunStatus::Running,
+            controller_session_id: target_id.clone(),
+            deliveries: vec![message],
+            error: None,
+            accepted_at_ms: super::super::now_ms()?,
+            reply_route,
+            immediate: Some(call.clone()),
+        };
+        for (index, locator) in files.into_iter().enumerate() {
+            let result = async {
+                let original_name = std::path::Path::new(&locator.relative_path)
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .ok_or("invalid file name")?
+                    .to_owned();
+                let file = match resources {
+                    Some(resources) => resources.open_for_publish(&locator).await.ok(),
+                    None => None,
+                };
+                let selected = match file {
+                    Some(file) => crate::ChatFileSource::Opened {
+                        original_name,
+                        file,
+                    },
+                    None => crate::ChatFileSource::ImportReceiptOnly,
+                };
+                let key = IdempotencyKey::new(format!("{}_{index}", receipt.as_str()))
+                    .map_err(|_| "invalid receipt")?;
+                import_files(self, source_id, &target_id, &key, vec![selected])
+                    .await
+                    .map_err(|_| "file cannot be read or imported")
+            }
+            .await;
+            match result {
+                Ok(imported) => draft.files.extend(imported),
+                Err(reason) => draft
+                    .file_errors
+                    .push(format!("{} ({reason})", locator.relative_path)),
+            }
+        }
+        // 关卡二已登记待确认或助理正在删除时返回 None，不直接入队。
+        let Some(mut input) = controller.prepare_proxy_report(draft).await? else {
+            return Ok(());
+        };
+        let target = self.session_loader.prepare_scoped(&target_id, true).await?;
+        let gate = target.mutation().await;
+        target.ensure_active()?;
+        target.ensure_healthy()?;
+        if self
+            .find_message_acceptance(&target, &receipt)
+            .await?
+            .is_none()
+        {
+            input.input_id = super::super::allocate_new_input(
+                self.store.as_ref(),
+                &target,
+                &mut input.message.id,
+            )
+            .await?;
+            input.agent_variant = target.lock_state()?.current_variant;
+            let accepted = self
+                .store
+                .accept_input(input)
+                .await
+                .map_err(|e| RuntimeError::from_store("accept work delivery", e))?;
+            if !accepted.is_duplicate() {
+                let mut state = target.lock_state()?;
+                super::super::input::projection::project_accepted_input(
+                    &mut state, accepted, None,
+                )?;
+                state.resume_required = false;
+            }
+        }
+        drop(gate);
+        self.wake_queue(target)
+    }
 }

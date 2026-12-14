@@ -24,6 +24,14 @@ fn local_chunked_response(
     header_delay: Duration,
     chunks: Vec<(Duration, &'static [u8])>,
 ) -> LocalResponseServer {
+    local_typed_response("application/octet-stream", header_delay, chunks)
+}
+
+fn local_typed_response(
+    content_type: &'static str,
+    header_delay: Duration,
+    chunks: Vec<(Duration, &'static [u8])>,
+) -> LocalResponseServer {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind local response server");
     let address = listener.local_addr().expect("local response address");
     let task = thread::spawn(move || {
@@ -33,7 +41,7 @@ fn local_chunked_response(
         thread::sleep(header_delay);
         if stream
             .write_all(
-                b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
+                format!("HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n").as_bytes(),
             )
             .is_err()
         {
@@ -209,6 +217,68 @@ async fn reqwest_stream_times_out_after_a_chunk_goes_idle() {
     );
     assert!(response.body.next().await.is_none());
     drop(response);
+    server.join();
+}
+
+#[tokio::test]
+async fn reqwest_sse_heartbeats_do_not_extend_the_idle_timeout() {
+    let heartbeat: &'static [u8] = b": ping\n\n";
+    let server = local_typed_response(
+        "text/event-stream",
+        Duration::ZERO,
+        vec![
+            (Duration::ZERO, b"data: {\"a\":1}\n\n"),
+            (Duration::from_millis(60), heartbeat),
+            (Duration::from_millis(60), heartbeat),
+            (Duration::from_millis(60), heartbeat),
+            (Duration::from_millis(60), heartbeat),
+            (Duration::from_millis(60), heartbeat),
+        ],
+    );
+    let transport = ReqwestTransport::with_timeouts(TransportTimeouts {
+        connect: Duration::from_millis(100),
+        request: Duration::from_millis(200),
+    })
+    .expect("transport should build");
+    let mut response = transport
+        .execute(local_transport_request(server.url.clone()))
+        .await
+        .expect("response should establish");
+    let mut timed_out = false;
+    while let Some(item) = response.body.next().await {
+        if item == Err(TransportError::Timeout) {
+            timed_out = true;
+        }
+    }
+    assert!(timed_out, "heartbeat-only SSE must time out");
+    drop(response);
+    server.join();
+}
+
+#[tokio::test]
+async fn reqwest_sse_data_split_across_chunks_keeps_the_stream_alive() {
+    let server = local_typed_response(
+        "text/event-stream",
+        Duration::ZERO,
+        vec![
+            (Duration::ZERO, b"data: {\"a\":1}\n\n"),
+            (Duration::from_millis(120), b": ping\n\nda"),
+            (Duration::from_millis(10), b"ta: {\"b\":2}\n\n"),
+            (Duration::from_millis(150), b"data: [DONE]\n\n"),
+        ],
+    );
+    let transport = ReqwestTransport::with_timeouts(TransportTimeouts {
+        connect: Duration::from_millis(100),
+        request: Duration::from_millis(200),
+    })
+    .expect("transport should build");
+    let mut response = transport
+        .execute(local_transport_request(server.url.clone()))
+        .await
+        .expect("response should establish");
+    while let Some(item) = response.body.next().await {
+        item.expect("data frames keep the SSE stream alive");
+    }
     server.join();
 }
 

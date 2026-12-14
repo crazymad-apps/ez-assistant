@@ -188,7 +188,7 @@ impl Tool for Create {
         ToolName::new("create_work_session").expect("static tool name")
     }
     fn description(&self) -> String {
-        "Create an empty work session for this assistant. Optionally select an equipped specialist by exact name and source. Send its first task separately.".into()
+        "Create an empty work session for this assistant, only for a task unrelated to existing sessions or that must run in parallel; continue related work (revisions, follow-ups, next steps on its files) in the session that did it with send_to_work_session. Optionally select an equipped specialist by exact name and source. Send its first task separately.".into()
     }
     fn resolve(&self, input: CreateInput) -> Result<ToolResolution<CreateInput>, ToolError> {
         facts(input)
@@ -272,7 +272,7 @@ impl Tool for SendTask {
         ToolName::new("send_to_work_session").expect("static tool name")
     }
     fn description(&self) -> String {
-        "Send a task to an owned work session, optionally with files. The work session pursues each task as a goal on its own until it is done or blocked. A message sent while it is working takes effect at its next step; use interrupt to stop the current step and redirect at once.".into()
+        "Send a task to an owned work session, optionally with files. Prefer the session that did related earlier work: it keeps its files and context after finishing. The work session pursues each task as a goal on its own until it is done or blocked. A message sent while it is working takes effect at its next step; use interrupt to stop the current step and redirect at once.".into()
     }
     fn resolve(&self, input: SendInput) -> Result<ToolResolution<SendResolved>, ToolError> {
         let runtime = self.controller.runtime().map_err(tool_error)?;

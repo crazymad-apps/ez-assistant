@@ -200,6 +200,7 @@ pub struct TransportTimeouts {
     /// 等待响应建立以及相邻响应正文 chunk 的最长空闲时间。
     ///
     /// 该值不是流式响应的总生命周期上限；每收到一个正文 chunk 都会重新计时。
+    /// SSE 响应只按带 `data` 行的 chunk 计时，只有心跳注释的流同样会超时。
     pub request: Duration,
 }
 
@@ -384,12 +385,30 @@ impl Transport for ReqwestTransport {
                     )
                 })
                 .collect();
+            let sse = response
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok())
+                .is_some_and(|value| value.trim_start().starts_with("text/event-stream"));
             let mut body = response.bytes_stream();
             let request_timeout = self.request_timeout;
             let body = async_stream::stream! {
+                let mut scan = SseDataScan::default();
+                let mut last_data = tokio::time::Instant::now();
                 loop {
-                    match tokio::time::timeout(request_timeout, body.next()).await {
-                        Ok(Some(Ok(chunk))) => yield Ok(chunk.to_vec()),
+                    // 中转持续发送心跳却不给正文时，SSE 截止时间不随心跳顺延。
+                    let deadline = if sse {
+                        last_data + request_timeout
+                    } else {
+                        tokio::time::Instant::now() + request_timeout
+                    };
+                    match tokio::time::timeout_at(deadline, body.next()).await {
+                        Ok(Some(Ok(chunk))) => {
+                            if !sse || scan.has_data(&chunk) {
+                                last_data = tokio::time::Instant::now();
+                            }
+                            yield Ok(chunk.to_vec());
+                        }
                         Ok(Some(Err(error))) => {
                             yield Err(body_error(error));
                             return;
@@ -408,6 +427,31 @@ impl Transport for ReqwestTransport {
                 body: Box::pin(body),
             })
         })
+    }
+}
+
+/// 跨 chunk 识别 SSE `data` 字段行；`:` 开头的心跳注释和其他字段不算正文进展。
+#[derive(Default)]
+struct SseDataScan {
+    /// 上一段末尾的几个字节，用于识别被 chunk 边界切开的 `\ndata`。
+    tail: Vec<u8>,
+    started: bool,
+}
+
+impl SseDataScan {
+    fn has_data(&mut self, chunk: &[u8]) -> bool {
+        let mut joined = Vec::with_capacity(self.tail.len() + chunk.len() + 1);
+        // 流开头视同行首。
+        if !self.started {
+            joined.push(b'\n');
+            self.started = true;
+        }
+        joined.extend_from_slice(&self.tail);
+        joined.extend_from_slice(chunk);
+        let found = joined.windows(5).any(|window| window == b"\ndata");
+        let keep = joined.len().min(4);
+        self.tail = joined[joined.len() - keep..].to_vec();
+        found
     }
 }
 

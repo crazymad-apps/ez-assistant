@@ -48,6 +48,7 @@ pub(crate) fn resolve_output_cycle_deliveries(
                 if matches!(
                     envelope.binding,
                     crate::CrossSessionInputBinding::ProxyReport { .. }
+                        | crate::CrossSessionInputBinding::WorkDelivery { .. }
                 ) =>
             {
                 match &envelope.reply_route {

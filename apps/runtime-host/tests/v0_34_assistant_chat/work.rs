@@ -109,7 +109,9 @@ fn file_response(path: &Path, req: Value) -> ([(&'static str, &'static str); 1],
                     ).unwrap();
                     assert!(reports.contains(&file));
                     assert!(reports.contains("报价已核对"));
-                    assert!(reports.contains("Unavailable file: vanishing.md"));
+                    // 交付在调用时即导入文件，之后源文件被删也不影响已送达的附件。
+                    assert!(reports.contains("Delivered file: vanishing.md"));
+                    assert!(!reports.contains("Unavailable file"));
                     Some((
                         "publish-report",
                         "publish_message",
@@ -227,7 +229,7 @@ fn file_response(path: &Path, req: Value) -> ([(&'static str, &'static str); 1],
                 "report_to_controller",
                 json!({"message":"报价已核对","files":["报价.md","vanishing.md"]}),
             )),
-            // 交付后、结算导入前文件消失，汇报保留文字并注明该文件不可用。
+            // 交付后源文件消失：交付已在调用时送达，附件不受影响。
             Some("report-result") => {
                 let directory:String=db.query_row("SELECT working_directory FROM session_resources JOIN sessions USING(session_id) WHERE title='报价核对'",[],|r|r.get(0)).unwrap();
                 let file = Path::new(&directory).join("vanishing.md");
@@ -344,8 +346,10 @@ fn owned_work_dispatches_reports_and_publishes_the_declared_file() {
         2
     );
     // 终态输入的权威事实已转入各 Session 的 Conversation 文件，控制表只保留在途行。
-    let reports = internal_inputs(home.path(), &controller(&db, &owner), "proxy_report");
+    // 交付在调用交付工具时立即送达；已送达的 Run 结算时不再补发报告。
+    let reports = internal_inputs(home.path(), &controller(&db, &owner), "work_delivery");
     assert_eq!(reports.len(), 2);
+    assert!(internal_inputs(home.path(), &controller(&db, &owner), "proxy_report").is_empty());
     let chain = await_bound(&db, &sent);
     for title in ["报价核对", "独立复核"] {
         let work = work_id(&db, title);

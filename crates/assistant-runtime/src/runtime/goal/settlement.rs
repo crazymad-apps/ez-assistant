@@ -136,7 +136,8 @@ pub(crate) fn prepare_goal_run_decision(facts: GoalRunFacts<'_>) -> RuntimeResul
         )
         .map(GoalRunDecision::Settle);
     }
-    if status == RunStatus::Completed
+    // 终态信号在工具执行时已可靠记录；之后只剩收尾回复，回复失败（如模型流卡住超时）不推翻已报告的结果。
+    if matches!(status, RunStatus::Completed | RunStatus::Failed)
         && let Some(signal) = signal
     {
         return match signal.status {

@@ -982,6 +982,7 @@ async fn run_queue(context: QueueDriverContext, session: Arc<SessionController>)
                                 matches!(
                                     envelope.binding,
                                     crate::CrossSessionInputBinding::ProxyReport { .. }
+                                        | crate::CrossSessionInputBinding::WorkDelivery { .. }
                                 )
                             });
                     if starts_output_cycle && state.output_cycle.is_none() {
@@ -1760,7 +1761,12 @@ async fn fail_before_start(
             input.stored.state == StoredInputState::Queued
                 && input.stored.input_id != source_input.1.stored.input_id
         });
-        (state.role == crate::SessionRole::Standard && queue_empty_after_settlement)
+        // 交付已在工具调用时送达的 Run 不再补发失败通知。
+        let sent = state
+            .journal
+            .as_ref()
+            .is_some_and(|journal| journal.artifacts().sent_delivery(run_id));
+        (state.role == crate::SessionRole::Standard && queue_empty_after_settlement && !sent)
             .then(|| {
                 work_target.map(|controller_id| super::controller::ProxyReportDraft {
                     owner: session.assistant_id.clone(),
@@ -1798,6 +1804,7 @@ async fn fail_before_start(
                     error: Some(error.clone()),
                     accepted_at_ms: finished_at,
                     reply_route: super::controller::reply_route_for_input(&source_input.1.stored),
+                    immediate: None,
                 })
             })
             .flatten()

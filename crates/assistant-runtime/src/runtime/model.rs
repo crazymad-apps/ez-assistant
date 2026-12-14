@@ -1822,17 +1822,27 @@ pub(super) async fn compile_run_agent(
         }
         // 助理的工作会话用交付工具把结果和文件交回派它的主控或分身，不再单独声明交付文件。
         if work_session && super::is_work_session(session.id()) {
-            tool_assembly.contribute(
-                RunToolContribution::tool(crate::artifact::WorkDeliveryTool::new(
-                    artifact_files.clone(),
-                    authorization.run_id.clone(),
-                    &session.environment().working_directory,
-                    deny_file_access,
-                ))
-                .map_err(|_| RuntimeError::InternalStateUnavailable {
-                    component: "work delivery tool definition",
-                })?,
+            let mut delivery = crate::artifact::WorkDeliveryTool::new(
+                artifact_files.clone(),
+                authorization.run_id.clone(),
+                &session.environment().working_directory,
+                deny_file_access,
             );
+            if let Some(runtime) = resources.assistant_runtime.clone() {
+                delivery = delivery.delivering_now(
+                    runtime,
+                    session.id().clone(),
+                    authorization
+                        .cross_session
+                        .as_ref()
+                        .and_then(|e| e.chain_id.clone()),
+                );
+            }
+            tool_assembly.contribute(RunToolContribution::tool(delivery).map_err(|_| {
+                RuntimeError::InternalStateUnavailable {
+                    component: "work delivery tool definition",
+                }
+            })?);
         } else if let Some(files) = artifact_files {
             let mut declare =
                 crate::artifact::DeclareArtifactTool::new(files, authorization.run_id.clone());

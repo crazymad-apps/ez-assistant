@@ -387,7 +387,8 @@ impl VolatileRuntimeStore {
                 CrossSessionInputBinding::AssistantHostRestart
                 | CrossSessionInputBinding::AssistantMatterDigest
                 | CrossSessionInputBinding::WorkResultConfirmed { .. }
-                | CrossSessionInputBinding::WorkSessionQuestion { .. },
+                | CrossSessionInputBinding::WorkSessionQuestion { .. }
+                | CrossSessionInputBinding::WorkDelivery { .. },
             ) => {
                 let controller = state.sessions.get(&input.session_id).filter(|s| {
                     s.role == SessionRole::Controller
@@ -419,6 +420,19 @@ impl VolatileRuntimeStore {
                     if !valid {
                         return Err(conflict("work question is no longer pending"));
                     }
+                }
+                // 立即交付只能来自同一助理、同一接待对象下仍有效的工作会话。
+                if let Some(CrossSessionInputBinding::WorkDelivery {
+                    source_session_id, ..
+                }) = input.cross_session.as_ref().map(|e| &e.binding)
+                    && !state.sessions.get(source_session_id).is_some_and(|s| {
+                        s.role == SessionRole::Standard
+                            && s.lifecycle == StoredSessionLifecycle::Active
+                            && s.assistant_id.as_ref() == owner
+                            && s.contact_id.as_ref() == controller_contact
+                    })
+                {
+                    return Err(conflict("work delivery source is unavailable"));
                 }
                 if let Some(CrossSessionInputBinding::WorkResultConfirmed {
                     source_session_id, ..

@@ -1742,7 +1742,8 @@ pub(super) fn apply_input_acceptance(
             CrossSessionInputBinding::AssistantHostRestart
             | CrossSessionInputBinding::AssistantMatterDigest
             | CrossSessionInputBinding::WorkResultConfirmed { .. }
-            | CrossSessionInputBinding::WorkSessionQuestion { .. },
+            | CrossSessionInputBinding::WorkSessionQuestion { .. }
+            | CrossSessionInputBinding::WorkDelivery { .. },
         ) => {
             let question = input.cross_session.as_ref().and_then(|e| match &e.binding {
                 CrossSessionInputBinding::WorkSessionQuestion {
@@ -1751,6 +1752,24 @@ pub(super) fn apply_input_acceptance(
                 } => Some((source_session_id.as_str(), request_id.as_str())),
                 _ => None,
             });
+            // 立即交付只能来自同一助理、同一接待对象下仍有效的工作会话。
+            if let Some(CrossSessionInputBinding::WorkDelivery {
+                source_session_id, ..
+            }) = input.cross_session.as_ref().map(|e| &e.binding)
+            {
+                let valid: bool = transaction
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM sessions c JOIN sessions w ON w.session_id=?2
+                           WHERE c.session_id=?1 AND w.role='standard' AND w.lifecycle='active'
+                             AND w.assistant_id=c.assistant_id AND w.contact_id IS c.contact_id)",
+                        params![input.session_id.as_str(), source_session_id.as_str()],
+                        |r| r.get(0),
+                    )
+                    .map_err(|e| internal_error("work delivery source unavailable", e))?;
+                if !valid {
+                    return Err(conflict("work delivery source is unavailable"));
+                }
+            }
             // 确认后的工作汇报只能来自同一助理、同一联系人的工作会话。
             if let Some(CrossSessionInputBinding::WorkResultConfirmed {
                 source_session_id, ..

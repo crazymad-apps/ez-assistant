@@ -178,6 +178,9 @@ pub(crate) struct DeliveryRecord {
     message: String,
     files: Vec<ArtifactDeclaration>,
     source_run_id: RunId,
+    /// 已在工具调用时送达主控或接待会话；旧记录缺省为否，仍由结算汇报。
+    #[serde(default)]
+    sent: bool,
 }
 
 /// 工作会话的交付工具；文件校验与 `declare_artifact` 的工作交付模式一致。
@@ -187,6 +190,12 @@ pub(crate) struct WorkDeliveryTool {
     run_id: RunId,
     working_directory: std::path::PathBuf,
     restricted: bool,
+    /// 立即送达所需的 Runtime、工作会话与委托链；缺失时只记录，由结算汇报。
+    work: Option<(
+        std::sync::Weak<crate::AssistantRuntime>,
+        assistant_protocol::SessionId,
+        Option<assistant_protocol::InputId>,
+    )>,
 }
 
 impl WorkDeliveryTool {
@@ -201,7 +210,18 @@ impl WorkDeliveryTool {
             run_id,
             working_directory: working_directory.into(),
             restricted,
+            work: None,
         }
+    }
+
+    pub(crate) fn delivering_now(
+        mut self,
+        runtime: std::sync::Weak<crate::AssistantRuntime>,
+        session_id: assistant_protocol::SessionId,
+        chain: Option<assistant_protocol::InputId>,
+    ) -> Self {
+        self.work = Some((runtime, session_id, chain));
+        self
     }
 }
 
@@ -215,7 +235,7 @@ impl Tool for WorkDeliveryTool {
     }
 
     fn description(&self) -> String {
-        "Deliver your result to the assistant that assigned this work. Write the message for that assistant: what was done, the result and anything it must know. Put the finished files the owner needs in files; they arrive attached and ready to publish, so do not list their paths in the message. Leave out intermediate files. Deliver once when the task is complete, then call update_goal with status complete. The delivery reaches the assistant when this run ends.".to_owned()
+        "Deliver your result to the assistant that assigned this work. Write the message for that assistant: what was done, the result and anything it must know. Put the finished files the owner needs in files; they arrive attached and ready to publish, so do not list their paths in the message. Leave out intermediate files. Deliver once when the task is complete, then call update_goal with status complete. The delivery reaches the assistant immediately.".to_owned()
     }
 
     fn resolve(
@@ -268,6 +288,7 @@ impl Tool for WorkDeliveryTool {
             message,
             files,
             source_run_id: self.run_id.clone(),
+            sent: false,
         };
         let semantic = serde_json::to_value(&record)
             .map_err(|_| ToolError::invalid_input("delivery is invalid"))?;
@@ -287,7 +308,7 @@ impl Tool for WorkDeliveryTool {
 
     fn execute<'a>(
         &'a self,
-        input: Self::ResolvedInput,
+        mut input: Self::ResolvedInput,
         context: ToolContext,
     ) -> ToolExecuteFuture<'a, Self::Output> {
         Box::pin(async move {
@@ -299,7 +320,28 @@ impl Tool for WorkDeliveryTool {
                     files.check(&file.locator).await?;
                 }
             }
-            // 与交付声明相同，Recorder 完成整批 exchange 后才成为可恢复事实。
+            // 交付立即送达，不依赖后续模型调用或 Run 结算；送达标记随 exchange 成为可恢复事实。
+            if let Some((runtime, session_id, chain)) = &self.work {
+                let call = context
+                    .call_id()
+                    .and_then(|id| assistant_protocol::ToolCallId::new(id.as_str()).ok())
+                    .ok_or_else(|| ToolError::execution("delivery call identity missing"))?;
+                runtime
+                    .upgrade()
+                    .ok_or_else(|| ToolError::execution("runtime stopped"))?
+                    .deliver_work_now(
+                        session_id,
+                        &self.run_id,
+                        &call,
+                        chain.clone(),
+                        input.message.clone(),
+                        input.files.iter().map(|f| f.locator.clone()).collect(),
+                        self.files.as_ref(),
+                    )
+                    .await
+                    .map_err(|e| ToolError::execution(e.to_protocol_info().message))?;
+                input.sent = true;
+            }
             Ok(input)
         })
     }
@@ -312,7 +354,7 @@ pub(crate) struct ArtifactProjection {
     calls: HashMap<agent_types::ToolCallId, bool>,
     indexes: HashMap<String, usize>,
     artifacts: Vec<Option<SessionArtifact>>,
-    deliveries: Vec<(RunId, String)>,
+    deliveries: Vec<(RunId, String, bool)>,
 }
 
 impl ArtifactProjection {
@@ -350,7 +392,8 @@ impl ArtifactProjection {
                     for declaration in record.files {
                         self.apply(declaration);
                     }
-                    self.deliveries.push((record.source_run_id, record.message));
+                    self.deliveries
+                        .push((record.source_run_id, record.message, record.sent));
                     return;
                 }
                 let Ok(declaration) = serde_json::from_value::<ArtifactDeclaration>(value.clone())
@@ -389,12 +432,19 @@ impl ArtifactProjection {
         }
     }
 
-    /// 某次 Run 中按顺序交付的正文。
+    /// 某次 Run 中按顺序交付、尚待结算汇报的正文；已立即送达的不再重复。
     pub(crate) fn deliveries<'a>(&'a self, run_id: &'a RunId) -> impl Iterator<Item = &'a str> {
         self.deliveries
             .iter()
-            .filter(move |(source, _)| source == run_id)
-            .map(|(_, message)| message.as_str())
+            .filter(move |(source, _, sent)| source == run_id && !sent)
+            .map(|(_, message, _)| message.as_str())
+    }
+
+    /// 某次 Run 是否已有交付在工具调用时送达。
+    pub(crate) fn sent_delivery(&self, run_id: &RunId) -> bool {
+        self.deliveries
+            .iter()
+            .any(|(source, _, sent)| source == run_id && *sent)
     }
 
     pub(crate) fn len(&self) -> usize {

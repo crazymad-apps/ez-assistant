@@ -67,7 +67,7 @@ export function UserMessage(props: Readonly<{
       )}
       {source.type === "proxy_report" && (
         <div className={styles.message_source_header}>
-          <strong>会话报告 · {runStatusLabel(source.source_run_status)}</strong>
+          <strong>会话报告 · {source.source_run_status === "running" ? "已交付" : runStatusLabel(source.source_run_status)}</strong>
           {source.source_goal_id && <span>关联目标</span>}
           <button disabled={!props.source_session} onClick={() => props.source_session && props.on_source_open(props.source_session)} type="button">
             {props.source_session ? `打开 ${props.source_session.title}` : "来源会话不可用"}

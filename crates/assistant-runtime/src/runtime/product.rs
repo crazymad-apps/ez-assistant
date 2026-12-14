@@ -3603,6 +3603,17 @@ fn project_input_source(
                 source_goal_id: source_goal_id.clone(),
                 source_run_status: *source_run_status,
             },
+            // 立即交付沿用会话报告展示；来源 Run 仍在收尾，状态记为执行中。
+            CrossSessionInputBinding::WorkDelivery {
+                source_session_id,
+                source_run_id,
+                source_goal_id,
+            } => ConversationInputSourceSnapshot::ProxyReport {
+                source_session_id: source_session_id.clone(),
+                source_run_id: source_run_id.clone(),
+                source_goal_id: source_goal_id.clone(),
+                source_run_status: assistant_protocol::RunStatus::Running,
+            },
         },
     })
 }
