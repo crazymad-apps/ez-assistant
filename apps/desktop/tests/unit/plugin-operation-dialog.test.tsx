@@ -22,7 +22,7 @@ it("starts installation over HTTP when randomUUID is unavailable", async () => {
   expect(screen.queryByText("crypto.randomUUID is not a function")).not.toBeInTheDocument();
 });
 
-it("keeps installation confirmation open while Host runs and closes only after cancellation settles", async () => {
+it("allows minimizing while Host runs without cancelling and closes after cancellation settles", async () => {
   const accepted: PluginOperationSnapshot = { key: "plugin-test", kind: "install", phase: "accepted",
     committed_names: [], cancel_requested: false, error_code: null, cleanup_required: false,
     received_bytes: null, total_bytes: null };
@@ -39,11 +39,12 @@ it("keeps installation confirmation open while Host runs and closes only after c
   await waitFor(() => expect(screen.getByRole("button", { name: "取消操作" })).toBeVisible());
   fireEvent.keyDown(document, { key: "Escape" });
   fireEvent.mouseDown(screen.getByRole("dialog", { name: "安装插件" }).parentElement!);
-  expect(close).not.toHaveBeenCalled();
+  expect(close).toHaveBeenCalledTimes(2);
+  expect(command).not.toHaveBeenCalledWith(expect.objectContaining({ type: "cancel_plugin_operation" }));
   fireEvent.click(screen.getByRole("button", { name: "取消操作" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "关闭" })).toBeVisible());
   fireEvent.click(screen.getByRole("button", { name: "关闭" }));
-  expect(close).toHaveBeenCalledOnce();
+  expect(close).toHaveBeenCalledTimes(3);
 });
 
 it("shows pending cleanup as a log and allows closing the operation", () => {

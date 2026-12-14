@@ -237,7 +237,7 @@ export const SessionHeader = observer(function SessionHeader({ session, sidebar_
           </DropdownMenuContent>
         </DropdownMenu>}
         <InlineIconButton
-          label={store.navigation.effective_right_sidebar_open ? "收起资源栏" : "展开资源栏"}
+          label={store.navigation.right_sidebar_visible ? "收起资源栏" : "展开资源栏"}
           className={styles.context_toggle}
           onClick={() => store.toggleRightSidebar()}
           icon="sidebar-right"

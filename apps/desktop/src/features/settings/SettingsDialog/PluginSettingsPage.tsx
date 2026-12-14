@@ -12,6 +12,12 @@ import { Icon } from "../../../components/Icon";
 import { useRootStore } from "../../../stores/RootStoreContext";
 import { SettingsPageContainer } from "./SettingsPageContainer";
 import { PluginOperationDialog, type PluginOperationIntent } from "./PluginOperationDialog";
+import {
+  isActivePluginOperation,
+  pluginOperationActionLabel,
+  pluginOperationPercent,
+  pluginOperationPhaseLabel,
+} from "../../../stores/PluginOperationsStore";
 import styles from "./PluginSettingsPage.module.scss";
 
 type OperationView = Readonly<{ intent: PluginOperationIntent | null; snapshot: PluginOperationSnapshot | null; auto_begin?: boolean }>;
@@ -43,6 +49,25 @@ export const PluginSettingsPage = observer(function PluginSettingsPage(props: Re
   const [file_value, setFileValue] = useState<File | null>(null);
   const [parameter_dirty, setParameterDirty] = useState<ReadonlySet<string>>(new Set());
   const [mcp_editing, setMcpEditing] = useState<McpServerSnapshot | null>(null);
+  const [cancelling_keys, setCancellingKeys] = useState<ReadonlySet<string>>(new Set());
+  const operations_store = root.plugin_operations ?? null;
+  const operations_revision = operations_store?.revision ?? 0;
+  const live_operations: readonly { snapshot: PluginOperationSnapshot; label: string }[] = operations_store
+    ? operations.map((item) => {
+        const tracked = operations_store.operations.get(item.key);
+        return {
+          snapshot: tracked?.snapshot ?? item,
+          label: tracked?.label ?? (item.committed_names.join("、") || item.key),
+        };
+      })
+    : operations.map((item) => ({ snapshot: item, label: item.committed_names.join("、") || item.key }));
+  const extra_active = operations_store
+    ? operations_store.active_operations
+        .filter((item) => !operations.some((existing) => existing.key === item.snapshot.key))
+        .map((item) => ({ snapshot: item.snapshot, label: item.label }))
+    : [];
+  const all_operations = [...extra_active, ...live_operations];
+  const active_operations = all_operations.filter((item) => isActivePluginOperation(item.snapshot));
   const selected = plugins.find((item) => item.name === selected_name) ?? null;
   const selected_identity = selected ? `${selected.name}:${selected.sha256 ?? ""}` : null;
   const selected_identity_ref = useRef(selected_identity);
@@ -64,6 +89,7 @@ export const PluginSettingsPage = observer(function PluginSettingsPage(props: Re
       if (owner.current !== target) return;
       setPlugins(result.payload.plugins);
       setOperations(result.payload.operations);
+      operations_store?.syncOperations(result.payload.operations);
       setCleanupBlocked(result.payload.cleanup_blocked);
       return result.payload.plugins;
     } catch (cause: unknown) {
@@ -129,7 +155,11 @@ export const PluginSettingsPage = observer(function PluginSettingsPage(props: Re
   }, [selected?.name, selected?.sha256, client]);
 
   useEffect(() => {
-    if (!client || !market || operation || busy || uploading) return;
+    if (operations_revision > 0) void reload(client);
+  }, [operations_revision, client]);
+
+  useEffect(() => {
+    if (!client || !market || operation || busy || uploading || active_operations.length > 0) return;
     const candidate = plugins.find((plugin) => {
       const latest = market.find((item) => item.name === plugin.name)?.versions[0];
       return plugin.origin.type === "center" && plugin.sha256 && plugin.version && latest && latest.sha256 !== plugin.sha256
@@ -235,6 +265,28 @@ export const PluginSettingsPage = observer(function PluginSettingsPage(props: Re
     }
   }
 
+  async function cancelBackground(key: string) {
+    if (!client || cancelling_keys.has(key)) return;
+    setCancellingKeys((current) => new Set(current).add(key));
+    setError(null);
+    try {
+      if (operations_store) {
+        await operations_store.cancelOperation(client, key);
+      } else {
+        await client.command({ type: "cancel_plugin_operation", payload: { key } });
+      }
+      await reload(client);
+    } catch (cause: unknown) {
+      if (owner.current === client) setError(message(cause));
+    } finally {
+      setCancellingKeys((current) => {
+        const next = new Set(current);
+        next.delete(key);
+        return next;
+      });
+    }
+  }
+
   if (mcp_editing) return <ServerEditor back_label="返回插件详情" key={`${mcp_editing.source.type}:${mcp_editing.server_key}`} server={mcp_editing} revision={root.settings.mcp.configuration?.revision ?? "absent"} onDirtyChange={props.onDirtyChange} onDelete={() => undefined} onDone={() => { setMcpEditing(null); void reload(); }} />;
 
   return <>
@@ -243,6 +295,48 @@ export const PluginSettingsPage = observer(function PluginSettingsPage(props: Re
       <div className={styles.page}>
         {error && <p className={styles.error} role="alert">{error}</p>}
         {cleanup_blocked && <p className={styles.error} role="status">插件目录存在待清理记录，应用会自动重试，不影响其他插件操作。</p>}
+        {active_operations.length > 0 && (
+          <section aria-label="后台进行中的插件操作" className={styles.active_operations}>
+            <header className={styles.active_operations_header}>
+              <strong>后台进行中（{active_operations.length}）</strong>
+              <small>可继续使用其他功能或关闭设置窗口，完成后会自动通知。</small>
+            </header>
+            <div className={styles.active_operations_list}>
+              {active_operations.map(({ snapshot: item, label }) => {
+                const percent = pluginOperationPercent(item);
+                const download_complete = item.phase === "preparing" && item.received_bytes != null
+                  && item.total_bytes != null && item.received_bytes >= item.total_bytes;
+                const cancelling = cancelling_keys.has(item.key);
+                return (
+                  <div className={styles.active_operation_row} key={item.key}>
+                    <div className={styles.active_operation_info}>
+                      <div className={styles.active_operation_title}>
+                        <span>{pluginOperationActionLabel(item.kind)} · {label}</span>
+                        <small>{pluginOperationPhaseLabel(item)}{percent !== null && !download_complete ? ` · ${percent}%` : ""}</small>
+                      </div>
+                      {item.received_bytes != null && (
+                        download_complete
+                          ? <progress aria-label={`正在处理 ${label}`} />
+                          : <progress aria-label={`正在传输 ${label}`} max={item.total_bytes || 1} value={item.received_bytes} />
+                      )}
+                      {item.received_bytes != null && (
+                        <small className={styles.active_operation_bytes}>
+                          {download_complete
+                            ? `已传输 ${formatBytes(item.received_bytes)}，正在校验并解包`
+                            : `${formatBytes(item.received_bytes)} / ${item.total_bytes ? formatBytes(item.total_bytes) : "总量未知"}${percent !== null ? ` · ${percent}%` : ""}`}
+                        </small>
+                      )}
+                    </div>
+                    <div className={styles.active_operation_actions}>
+                      <Button onClick={() => setOperation({ intent: null, snapshot: item })} size="small">查看详情</Button>
+                      <Button disabled={cancelling} onClick={() => void cancelBackground(item.key)} size="small">{cancelling ? "取消中…" : "取消"}</Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
         {selected ? <>
           <div className={styles.meta}><span>{selected.origin.type === "center" ? "企业中心" : "个人上传"}</span><span>{selected.version ?? "无当前版本"}</span><span>{!selected.sha256 ? "已卸载，保留数据" : selected.package_state === "available" ? selected.enabled ? "已启用" : "已停用" : "包异常"}</span></div>
           <p>{pluginFaultSummary(selected)}</p>
@@ -252,7 +346,26 @@ export const PluginSettingsPage = observer(function PluginSettingsPage(props: Re
           <label className={styles.toggle}><Checkbox checked={selected.enabled} disabled={busy} onChange={(event) => void mutate(selected, { type: "set_enabled", enabled: event.target.checked })} />整体启用</label>
           <section><h4>包内能力</h4><p>技能：{selected.skills.join("、") || "无"}</p><div>MCP：{selected.mcp.length === 0 ? "无" : selected.mcp.map((key) => <Button key={key} disabled={busy} onClick={() => void openMcp(key)}>{key}</Button>)}</div></section>
           <section><h4>配置参数</h4>{selected.configuration.length === 0 && <p>无需参数</p>}{selected.configuration.map((field) => <PluginSettingField key={`${selected.name}:${field.name}`} label={field.label} is_set={field.is_set} secret={field.secret} busy={busy} onDirtyChange={dirty => parameterDirty(`parameter:${field.name}`, dirty)} onSave={(value) => mutate(selected, { type: "set_parameter", name: field.name, value })} />)}</section>
-          <section><h4>外部软件路径</h4>{selected.external_software.length === 0 && <p>无需外部软件</p>}{selected.external_software.map((field) => <PluginSettingField key={`${selected.name}:${field.name}`} label={field.display_name} is_set={field.is_set} busy={busy} onDirtyChange={dirty => parameterDirty(`software:${field.name}`, dirty)} onSave={(value) => mutate(selected, { type: "set_software_path", name: field.name, value })} />)}</section>
+          <section><h4>外部软件路径</h4>{selected.external_software.length === 0 && <p>无需外部软件</p>}{selected.external_software.map((field) => {
+            const status_text = field.configured_path
+              ? `已设置：${field.configured_path}`
+              : field.detected_path
+                ? `已自动探测：${field.detected_path}`
+                : "未设置";
+            return <PluginSettingField
+              key={`${selected.name}:${field.name}`}
+              label={field.display_name}
+              is_set={field.is_set}
+              can_clear={Boolean(field.configured_path)}
+              status_text={status_text}
+              instructions={field.instructions}
+              download_url={field.download_url}
+              placeholder={field.detected_path && !field.configured_path ? "留空使用自动探测路径，或输入自定义路径" : "输入可执行文件绝对路径"}
+              busy={busy}
+              onDirtyChange={dirty => parameterDirty(`software:${field.name}`, dirty)}
+              onSave={(value) => mutate(selected, { type: "set_software_path", name: field.name, value })}
+            />;
+          })}</section>
           <section><h4>原生配置文件</h4><p>按插件要求填写相对路径并上传原始文件，保留文件本身格式。</p><ul className={styles.files}>{files.map((file) => <li key={file.path}>{file.path} · {formatBytes(file.size_bytes)}</li>)}</ul><div className={styles.file_form}><input aria-label="配置文件相对路径" onChange={(event) => { setFilePath(event.target.value); props.onDirtyChange(true); }} placeholder="例如 settings/config.yaml" value={file_path} /><div className={styles.file_picker}><Button disabled={busy} onClick={() => config_file_ref.current?.click()}>选择文件</Button><span title={file_value?.name}>{file_value?.name ?? "未选择文件"}</span><input aria-label="选择原生配置文件" hidden onChange={(event) => { setFileValue(event.target.files?.[0] ?? null); props.onDirtyChange(true); }} ref={config_file_ref} type="file" /></div><Button disabled={busy || !file_path.trim() || !file_value} onClick={() => void uploadConfig()}>保存文件</Button></div></section>
           <section className={styles.danger}><h4>更新与卸载</h4>{market_plugins.some((item) => item.name === selected.name) && <Button disabled={busy} onClick={() => void prepareMarket(selected.name, selected.sha256)}>检查中心更新</Button>}<p>卸载默认保留插件配置与运行数据。项目中的产物始终保留。</p><label><Checkbox checked={clear_data} onChange={(event) => setClearData(event.target.checked)} />同时清除插件配置与运行数据</label><Button disabled={busy} onClick={() => selected.sha256 && setOperation({ intent: { type: "uninstall", name: selected.name, sha256: selected.sha256, clear_data }, snapshot: null })} variant="danger">卸载插件</Button></section>
           </>}
@@ -295,11 +408,15 @@ export const PluginSettingsPage = observer(function PluginSettingsPage(props: Re
               })}
             </div> : <p className={styles.empty}>{query ? "没有匹配的插件。" : "暂无插件，可上传本地插件包。"}</p>}
           </section>
-          {operations.length > 0 && <section className={`${styles.catalog_section} ${styles.operations_section}`}><header className={styles.section_heading}><h4>近期操作</h4><span>{operations.length}</span></header><div className={styles.operation_list}>{operations.map((item) => <div className={styles.operation_row} key={item.key}><span>{item.kind === "uninstall" ? "卸载" : item.kind === "update" ? "更新" : "安装"} · {item.phase} · {item.key}</span><Button onClick={() => setOperation({ intent: null, snapshot: item })} size="small">查看</Button></div>)}</div></section>}
+          {all_operations.length > 0 && <section className={`${styles.catalog_section} ${styles.operations_section}`}><header className={styles.section_heading}><h4>近期操作</h4><span>{all_operations.length}</span></header><div className={styles.operation_list}>{all_operations.map(({ snapshot: item, label }) => {
+            const percent = pluginOperationPercent(item);
+            const active = isActivePluginOperation(item);
+            return <div className={styles.operation_row} key={item.key}><span>{pluginOperationActionLabel(item.kind)} · {pluginOperationPhaseLabel(item)}{active && percent !== null ? ` (${percent}%)` : ""} · {label}</span><Button onClick={() => setOperation({ intent: null, snapshot: item })} size="small">查看</Button></div>;
+          })}</div></section>}
         </div>}
       </div>
     </SettingsPageContainer>
-    {client && operation && <PluginOperationDialog key={operation.snapshot?.key ?? (operation.intent?.type === "install" ? operation.intent.packages.map((item) => item.sha256).join(":") : operation.intent?.name ?? "operation")} client={client} intent={operation.intent} initial_snapshot={operation.snapshot} auto_begin={operation.auto_begin} on_close={() => { setOperation(null); void reload(client); }} on_complete={() => { show_message("插件操作已完成。"); void reload(client); }} on_retry={operation.intent ? () => void retryOperation(operation) : undefined} />}
+    {client && operation && <PluginOperationDialog key={operation.snapshot?.key ?? (operation.intent?.type === "install" ? operation.intent.packages.map((item) => item.sha256).join(":") : operation.intent?.name ?? "operation")} client={client} intent={operation.intent} initial_snapshot={operation.snapshot} operations_store={operations_store} auto_begin={operation.auto_begin} on_close={() => { setOperation(null); void reload(client); }} on_complete={() => { show_message("插件操作已完成。"); void reload(client); }} on_retry={operation.intent ? () => void retryOperation(operation) : undefined} />}
   </>;
 });
 

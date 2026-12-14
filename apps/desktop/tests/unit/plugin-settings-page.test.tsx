@@ -156,3 +156,49 @@ it("opens plugin MCP in the shared managed detail even when disconnected", async
   expect(screen.getByLabelText("请求头值 1")).toHaveValue("");
   expect(screen.getByRole("button", { name: "刷新此服务" })).toBeEnabled();
 });
+
+it("displays auto-detected external software path, instructions, and download url", async () => {
+  const installed: InstalledPluginSnapshot = {
+    ...plugin("a".repeat(64)),
+    external_software: [
+      {
+        name: "python3",
+        display_name: "Python 3",
+        is_set: true,
+        instructions: "内置脚本依赖 Python 3，无需安装第三方包。",
+        download_url: "https://www.python.org/downloads/",
+        detected_path: "/usr/bin/python3",
+      },
+      {
+        name: "custom-cad",
+        display_name: "Custom CAD",
+        is_set: false,
+        instructions: "请先安装 Custom CAD 并指定可执行文件路径。",
+      },
+    ],
+  };
+  renderPage(installed);
+  fireEvent.click(await screen.findByRole("button", { name: "查看 库房 CAD 绘图资料 详情" }));
+  expect(screen.getByText("能力待处理：缺少 1 项外部软件路径")).toBeVisible();
+  expect(screen.getByText("已自动探测：/usr/bin/python3")).toBeVisible();
+  expect(screen.getByText("内置脚本依赖 Python 3，无需安装第三方包。")).toBeVisible();
+  expect(screen.getByRole("link", { name: "下载地址：https://www.python.org/downloads/" })).toHaveAttribute("href", "https://www.python.org/downloads/");
+  expect(screen.getByText("请先安装 Custom CAD 并指定可执行文件路径。")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "清除" })).not.toBeInTheDocument();
+});
+
+it("shows active background download banner and lets the user minimize the dialog without cancelling", async () => {
+  const downloading: PluginOperationSnapshot = {
+    key: "plugin-downloading", kind: "install", phase: "preparing",
+    committed_names: [], cancel_requested: false, error_code: null,
+    cleanup_required: false, received_bytes: 2 * 1024 * 1024, total_bytes: 10 * 1024 * 1024,
+  };
+  const command = renderPage(plugin("a".repeat(64)), false, [downloading]);
+  expect(await screen.findByText("后台进行中（1）")).toBeVisible();
+  expect(screen.getByText("2.0 MiB / 10.0 MiB · 20%")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "查看详情" }));
+  expect(screen.getByRole("dialog", { name: "安装插件" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "后台运行" }));
+  expect(screen.queryByRole("dialog", { name: "安装插件" })).not.toBeInTheDocument();
+  expect(command).not.toHaveBeenCalledWith(expect.objectContaining({ type: "cancel_plugin_operation" }));
+});

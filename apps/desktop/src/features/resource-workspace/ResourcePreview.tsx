@@ -50,7 +50,13 @@ import {
   type ResourceScopeKey,
   type ResourceTab,
 } from "./ResourceWorkspaceStore";
-import { createResourceObjectUrl } from "../../native-bridge/resourceObjectUrl";
+import {
+  createResourceObjectUrl,
+  createSvgObjectUrl,
+  isSvgPreview,
+  svgMarkupToBase64,
+} from "../../native-bridge/resourceObjectUrl";
+import { Button } from "../../components/Button";
 import { MonacoTextViewer, type MonacoTextViewerHandle } from "./MonacoTextViewer";
 import { ResourceMaterialIcon } from "./ResourceMaterialIcon";
 import {
@@ -95,6 +101,9 @@ export const ResourcePreview = observer(function ResourcePreview(props: Readonly
   });
   const image_ref = useRef<ReactZoomPanPinchRef>(null);
   const [word_wrap, setWordWrap] = useState(view_state.word_wrap);
+  const [svg_mode, setSvgMode] = useState<"preview" | "source">("preview");
+  const is_svg_file = preview?.kind === "text" && isSvgPreview(resource.display_name, preview.text);
+  useEffect(() => { setSvgMode("preview"); }, [resource.resource_key]);
   const body_ref = useRef<HTMLDivElement>(null);
   const restore_scroll = useRef(true);
   useEffect(() => { view_state.word_wrap = word_wrap; }, [word_wrap, view_state]);
@@ -320,13 +329,22 @@ export const ResourcePreview = observer(function ResourcePreview(props: Readonly
           />
         )}
         {action_error && <span className={styles.resource_action_error} role="alert">{action_error}</span>}
+        {is_svg_file && (
+          <Button
+            onClick={() => setSvgMode((mode) => (mode === "preview" ? "source" : "preview"))}
+            size="small"
+            variant="text"
+          >
+            {svg_mode === "preview" ? "查看源码" : "预览图像"}
+          </Button>
+        )}
         <ResourceActionsMenu
           on_download_open={!native_available && files.desktop ? () => runAction(download(true), "无法下载并打开文件。") : undefined}
           native_available={native_available}
           copy_available={native_available || source.type === "host_file"}
           on_download={source.type === "local_file" ? undefined : () => runAction(download(), "下载失败。")}
           file_size={preview?.size_bytes ?? null}
-          image_available={props.tab.type === "image" && preview?.kind === "image"}
+          image_available={(props.tab.type === "image" && preview?.kind === "image") || (is_svg_file && svg_mode === "preview")}
           on_copy_path={() => runAction(copyFullPath(), "无法复制完整路径。")}
           on_find={() => monaco_ref.current?.find()}
           on_open_system={() => runAction(openInSystem(), "无法使用系统应用打开。")}
@@ -334,7 +352,7 @@ export const ResourcePreview = observer(function ResourcePreview(props: Readonly
           on_reveal={() => runAction(revealInDirectory(), "无法在文件管理器中显示。")}
           image_ref={image_ref}
           on_toggle_wrap={() => setWordWrap((value) => !value)}
-          text_available={props.tab.type === "text" && preview?.kind === "text"}
+          text_available={props.tab.type === "text" && preview?.kind === "text" && (!is_svg_file || svg_mode === "source")}
           word_wrap={word_wrap}
         />
       </div>
@@ -356,7 +374,7 @@ export const ResourcePreview = observer(function ResourcePreview(props: Readonly
           props.on_open_file,
           props.on_open_local_resource,
           (message) => setActionError(message),
-          showLinkedResourceMenu, files, openHost, theme,
+          showLinkedResourceMenu, files, openHost, theme, svg_mode,
         ) : null}
       </div>
       {props.active !== false && context_menu && (
@@ -508,6 +526,7 @@ function renderPreview(
   files: ClientResources,
   open_host: (path: string) => void,
   theme: ThemePreset,
+  svg_mode: "preview" | "source",
 ) {
   if (preview.kind === "pdf" && "data_base64" in preview && preview.data_base64) {
     return <PdfViewer base64={preview.data_base64} title={`${tab.resource.display_name} PDF 预览`} />;
@@ -533,6 +552,17 @@ function renderPreview(
   if (preview.kind !== "text" || typeof preview.text !== "string") {
     return <p className={styles.resource_state}>该文件不支持应用内预览。</p>;
   }
+  if (isSvgPreview(tab.resource.display_name, preview.text) && svg_mode === "preview") {
+    return <ImageViewer
+      active={active}
+      alt={tab.resource.display_name}
+      base64={svgMarkupToBase64(preview.text)}
+      media_type="image/svg+xml"
+      ref={image_ref}
+      initial_transform={view_state.image}
+      on_transform={transform => { view_state.image = transform; }}
+    />;
+  }
   if (tab.type === "markdown") {
     const source = tab.resource.source;
     const supports_relative_resources = source.type === "host_file" || source.type === "session_file" || source.type === "local_file";
@@ -555,8 +585,13 @@ function renderPreview(
               image = await registerRelativeLocalResource(tab.resource.resource_key, reference)
                 .then((registered) => previewLocalResource(registered.resource_key));
             }
-            if (image.kind !== "image" || !image.data_base64) throw new Error("该资源不是可预览图片。");
-            return createResourceObjectUrl(image.data_base64, image.media_type);
+            if (image.kind === "image" && image.data_base64) {
+              return createResourceObjectUrl(image.data_base64, image.media_type);
+            }
+            if (image.kind === "text" && isSvgPreview(reference, image.text)) {
+              return createSvgObjectUrl(image.text);
+            }
+            throw new Error("该资源不是可预览图片。");
           } : undefined}
           on_local_resource_open={supports_relative_resources ? (reference) => {
             if ((isFileUri(reference) && source.type !== "local_file") || source.type === "host_file") {

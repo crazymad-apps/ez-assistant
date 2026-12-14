@@ -25,14 +25,24 @@ import { supportsNativeResourceMenu } from "../../../native-bridge/resourceMenu"
 import styles from "./index.module.scss";
 import { shellBadges, shellLabels } from "../../../runtime-client/shellPresentation";
 
-export const ResourceWorkspace = observer(function ResourceWorkspace(props: Readonly<{ hidden?: boolean; overlay_root_ref?: RefObject<HTMLDivElement | null> }>) {
+export type ResourceWorkspaceMode = "inline" | "overlay" | "hidden";
+
+export const ResourceWorkspace = observer(function ResourceWorkspace(props: Readonly<{
+  hidden?: boolean;
+  mode?: ResourceWorkspaceMode;
+  on_close_overlay?: () => void;
+  overlay_root_ref?: RefObject<HTMLDivElement | null>;
+}>) {
+  const mode: ResourceWorkspaceMode = props.mode ?? (props.hidden ? "hidden" : "inline");
+  const is_hidden = mode === "hidden";
+  const is_overlay = mode === "overlay";
   const root_store = useRootStore();
   const store = root_store.reading_resources;
   const owner = store.active_group;
   const viewports = useRef(new Map<string, HTMLDivElement>());
   const fallback_overlay = useRef<HTMLDivElement>(null);
   const active_browser_id = store.active_tab.type === "browser" ? store.active_tab.browserId : null;
-  useBrowserSurface(active_browser_id ? store.browsers.get(active_browser_id) : undefined, !props.hidden && root_store.reading_connection.state === "connected",
+  useBrowserSurface(active_browser_id ? store.browsers.get(active_browser_id) : undefined, !is_hidden && root_store.reading_connection.state === "connected",
     viewports, active_browser_id, props.overlay_root_ref ?? fallback_overlay);
   const scope_key = root_store.reading_scope;
   const session_id = scope_key.startsWith("session:") ? scope_key.slice(8) : null;
@@ -50,6 +60,17 @@ export const ResourceWorkspace = observer(function ResourceWorkspace(props: Read
   const workspace_available = connected && Boolean(session_id || draft_workspace);
   const tab_refs = useRef(new Map<string, HTMLButtonElement>());
   useEffect(() => { setClosingTerminal(null); setAppPicker(false); }, [scope_key, store]);
+
+  useEffect(() => {
+    if (!is_overlay || !props.on_close_overlay) return;
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      props.on_close_overlay?.();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [is_overlay, props.on_close_overlay]);
 
   useEffect(() => {
     const tab = tab_refs.current.get(store.active_tab_key);
@@ -127,8 +148,15 @@ export const ResourceWorkspace = observer(function ResourceWorkspace(props: Read
 
 
   return (
-    <aside className={styles.workspace} aria-label="资源栏" aria-hidden={props.hidden}
-      data-shell-open={!props.hidden} data-shell-sidebar="right" inert={props.hidden}>
+    <>
+      {is_overlay && <div aria-hidden="true" className={styles.overlay_scrim} onClick={() => props.on_close_overlay?.()} />}
+      <aside className={styles.workspace} aria-label="资源栏" aria-hidden={is_hidden}
+        aria-modal={is_overlay || undefined}
+        data-overlay={is_overlay || undefined}
+        data-shell-open={is_overlay ? undefined : !is_hidden}
+        data-shell-sidebar={is_overlay ? undefined : "right"}
+        inert={is_hidden}
+        role={is_overlay ? "dialog" : undefined}>
       {!connected && <div role="status" className={styles.scope_bar}>
         <span>{root_store.reading_connection.error_message ?? "原设备暂不可用"}</span>
         <Button size="small" variant="text" onClick={() => void root_store.connectReadingResources()}>重新连接</Button>
@@ -222,6 +250,18 @@ export const ResourceWorkspace = observer(function ResourceWorkspace(props: Read
             <ResourceMenuItem disabled={!desktop_available} icon="desktop" label="远程桌面" on_select={openDesktop} />
           </DropdownMenuContent>
         </DropdownMenu>}
+        {is_overlay && props.on_close_overlay && (
+          <Button
+            aria-label="收起资源栏"
+            className={styles.overlay_close}
+            iconOnly
+            onClick={() => props.on_close_overlay?.()}
+            size="small"
+            variant="text"
+          >
+            <Icon name="x" size={16} />
+          </Button>
+        )}
       </header>
       {connected && <div className={styles.content}>
         {store.browser_error && <p role="alert">{store.browser_error}</p>}
@@ -235,7 +275,7 @@ export const ResourceWorkspace = observer(function ResourceWorkspace(props: Read
           return <section className={styles.tab_panel} hidden={!active} key={page.key}
             aria-labelledby={active ? `resource-tab-${encodeURIComponent(key)}` : undefined}
             id={tabPanelId(page.key)} role="tabpanel">
-            <ResourcePage page={page} active={active && !props.hidden} viewports={viewports} />
+            <ResourcePage page={page} active={active && !is_hidden} viewports={viewports} />
           </section>;
         })}
       </div>}
@@ -243,7 +283,8 @@ export const ResourceWorkspace = observer(function ResourceWorkspace(props: Read
       {closing_terminal && <CloseTerminalDialog title={store.terminals.get(closing_terminal)?.title ?? "终端"}
         on_cancel={() => setClosingTerminal(null)} on_confirm={() => closeTerminal(closing_terminal)} />}
 
-    </aside>
+      </aside>
+    </>
   );
 });
 

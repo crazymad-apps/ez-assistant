@@ -1575,14 +1575,38 @@ fn project_plugin(
         .and_then(serde_json::Value::as_array)
         .into_iter()
         .flatten()
+        .filter(|field| matches_current_platform(field.get("platforms")))
         .filter_map(|field| {
+            let name = field.get("name")?.as_str()?.to_owned();
+            let display_name = field.get("display_name")?.as_str()?.to_owned();
+            let instructions = field
+                .get("instructions")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned);
+            let download_url = field
+                .get("download_url")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned);
+            let configured_path = software_paths
+                .get(&name)
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned);
+            let detected_path = detect_external_software_path(&name);
+            let is_set = configured_path.is_some() || detected_path.is_some();
             Some(PluginSoftwareFieldSnapshot {
-                name: field.get("name")?.as_str()?.to_owned(),
-                display_name: field.get("display_name")?.as_str()?.to_owned(),
-                is_set: software_paths
-                    .get(field.get("name")?.as_str()?)
-                    .and_then(serde_json::Value::as_str)
-                    .is_some_and(|value| !value.is_empty()),
+                name,
+                display_name,
+                is_set,
+                instructions,
+                download_url,
+                configured_path,
+                detected_path,
             })
         })
         .collect();
@@ -1625,6 +1649,122 @@ fn declared_names(manifest: Option<&serde_json::Value>, field: &str) -> Vec<Stri
         .flatten()
         .filter_map(|name| name.as_str().map(ToOwned::to_owned))
         .collect()
+}
+
+fn matches_current_platform(platforms: Option<&serde_json::Value>) -> bool {
+    let Some(items) = platforms.and_then(serde_json::Value::as_array) else {
+        return true;
+    };
+    if items.is_empty() {
+        return true;
+    }
+    let current_os = std::env::consts::OS;
+    let current_arch = match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        "x86_64" => "x64",
+        other => other,
+    };
+    items.iter().any(|item| {
+        item.get("os").and_then(serde_json::Value::as_str) == Some(current_os)
+            && item.get("arch").and_then(serde_json::Value::as_str) == Some(current_arch)
+    })
+}
+
+/// 在 Host 本机 PATH 及常见可执行目录中探测外部软件的绝对路径。
+#[must_use]
+pub fn detect_external_software_path(name: &str) -> Option<String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty()
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains("..")
+        || trimmed.chars().any(char::is_whitespace)
+    {
+        return None;
+    }
+
+    let mut search_dirs: Vec<std::path::PathBuf> = std::env::var_os("PATH")
+        .map(|paths| std::env::split_paths(&paths).collect())
+        .unwrap_or_default();
+
+    #[cfg(unix)]
+    {
+        for fallback in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] {
+            let dir = std::path::PathBuf::from(fallback);
+            if !search_dirs.contains(&dir) {
+                search_dirs.push(dir);
+            }
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            let home = std::path::PathBuf::from(home);
+            for rel in [".local/bin", ".cargo/bin", ".volta/bin"] {
+                let dir = home.join(rel);
+                if !search_dirs.contains(&dir) {
+                    search_dirs.push(dir);
+                }
+            }
+        }
+    }
+
+    for dir in search_dirs {
+        if dir.as_os_str().is_empty() {
+            continue;
+        }
+        for candidate in candidate_executable_names(trimmed) {
+            let path = dir.join(candidate);
+            if is_executable_file(&path) {
+                return Some(path.to_string_lossy().into_owned());
+            }
+        }
+    }
+    None
+}
+
+fn candidate_executable_names(name: &str) -> Vec<String> {
+    #[cfg(windows)]
+    {
+        if std::path::Path::new(name).extension().is_some() {
+            return vec![name.to_owned()];
+        }
+        let exts: Vec<String> = std::env::var("PATHEXT")
+            .ok()
+            .map(|value| {
+                value
+                    .split(';')
+                    .filter(|ext| !ext.trim().is_empty())
+                    .map(|ext| ext.trim().to_ascii_lowercase())
+                    .collect()
+            })
+            .filter(|list: &Vec<String>| !list.is_empty())
+            .unwrap_or_else(|| vec![".exe".into(), ".cmd".into(), ".bat".into(), ".com".into()]);
+        let mut names = vec![name.to_owned()];
+        for ext in exts {
+            names.push(format!("{name}{ext}"));
+        }
+        names
+    }
+    #[cfg(not(windows))]
+    {
+        vec![name.to_owned()]
+    }
+}
+
+fn is_executable_file(path: &std::path::Path) -> bool {
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !metadata.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
 }
 fn report_progress(
     progress: &std::sync::Mutex<BTreeMap<IdempotencyKey, (u64, u64)>>,
@@ -2424,6 +2564,77 @@ mod tests {
         assert_eq!(
             manager.list().await.unwrap().plugins[0].sha256,
             Some("b".repeat(64))
+        );
+    }
+
+    #[test]
+    fn external_software_projects_instructions_and_auto_detection() {
+        let missing_name = "ez-assistant-nonexistent-binary-test-12345";
+        assert_eq!(detect_external_software_path(missing_name), None);
+        assert_eq!(detect_external_software_path("../sh"), None);
+
+        #[cfg(unix)]
+        let existing_name = "sh";
+        #[cfg(windows)]
+        let existing_name = "cmd";
+
+        let manifest = serde_json::json!({
+            "format_version": 1,
+            "name": "tool-plugin",
+            "display_name": "Tool Plugin",
+            "description": "Test",
+            "version": "1.0.0",
+            "platforms": [],
+            "min_host_version": "0.28.0",
+            "skills": ["s1"],
+            "mcp": [],
+            "configuration": [],
+            "external_software": [
+                {
+                    "name": existing_name,
+                    "display_name": "Shell",
+                    "instructions": "System shell required.",
+                    "download_url": "https://example.com/shell"
+                },
+                {
+                    "name": missing_name,
+                    "display_name": "Missing Tool",
+                    "instructions": "Install Missing Tool manually."
+                }
+            ]
+        })
+        .to_string();
+        let stored = StoredPlugin {
+            name: "tool-plugin".into(),
+            source: PluginSource::Upload,
+            active_version: Some("1.0.0".into()),
+            active_sha256: Some("a".repeat(64)),
+            active_manifest_json: Some(manifest),
+            enabled: true,
+            parameters_json: "{}".into(),
+            software_paths_json: "{}".into(),
+            market_status: None,
+            created_at_ms: 1,
+            updated_at_ms: 1,
+        };
+        let snapshot = project_plugin(stored, PluginPackageState::Available);
+        assert_eq!(snapshot.external_software.len(), 2);
+        assert!(snapshot.external_software[0].is_set);
+        assert!(snapshot.external_software[0].detected_path.is_some());
+        assert_eq!(snapshot.external_software[0].configured_path, None);
+        assert_eq!(
+            snapshot.external_software[0].instructions.as_deref(),
+            Some("System shell required.")
+        );
+        assert_eq!(
+            snapshot.external_software[0].download_url.as_deref(),
+            Some("https://example.com/shell")
+        );
+        assert!(!snapshot.external_software[1].is_set);
+        assert_eq!(snapshot.external_software[1].detected_path, None);
+        assert_eq!(
+            snapshot.external_software[1].instructions.as_deref(),
+            Some("Install Missing Tool manually.")
         );
     }
 }

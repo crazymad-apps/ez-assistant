@@ -1,36 +1,47 @@
+import { observer } from "mobx-react-lite";
 import { useEffect, useRef, useState } from "react";
-import type { PluginOperationSnapshot, PluginPackageSelection } from "@ez-assistant/protocol";
+import type { PluginOperationSnapshot } from "@ez-assistant/protocol";
 import { Button } from "../../../components/Button";
 import { Dialog } from "../../../components/Dialog";
 import type { RuntimeClient } from "../../../runtime-client/RuntimeClient";
+import {
+  isTerminalPluginPhase,
+  pluginOperationActionLabel,
+  pluginOperationPercent,
+  pluginOperationPhaseLabel,
+  type PluginOperationIntent,
+  type PluginOperationsStore,
+} from "../../../stores/PluginOperationsStore";
 import styles from "./PluginSettingsPage.module.scss";
 
-export type PluginOperationIntent =
-  | Readonly<{ type: "install"; packages: readonly PluginPackageSelection[]; file?: File }>
-  | Readonly<{ type: "uninstall"; name: string; sha256: string; clear_data: boolean }>;
+export type { PluginOperationIntent };
 
-const terminal = (phase: PluginOperationSnapshot["phase"]) =>
-  phase === "succeeded" || phase === "failed" || phase === "cancelled" || phase === "interrupted";
-
-export function PluginOperationDialog(props: Readonly<{
+export const PluginOperationDialog = observer(function PluginOperationDialog(props: Readonly<{
   client: RuntimeClient;
   intent: PluginOperationIntent | null;
   initial_snapshot?: PluginOperationSnapshot | null;
+  operations_store?: PluginOperationsStore | null;
   on_close: () => void;
   on_complete: () => void;
   on_retry?: () => void;
   auto_begin?: boolean;
 }>) {
-  const [snapshot, setSnapshot] = useState<PluginOperationSnapshot | null>(props.initial_snapshot ?? null);
+  const [local_snapshot, setLocalSnapshot] = useState<PluginOperationSnapshot | null>(props.initial_snapshot ?? null);
+  const [active_key, setActiveKey] = useState<string | null>(props.initial_snapshot?.key ?? null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [cancel_pending, setCancelPending] = useState(false);
   const auto_begin_started = useRef(false);
   const done_ref = useRef(false);
   const upload_abort = useRef<AbortController | null>(null);
-  const key = snapshot?.key;
+
+  const tracked = active_key ? props.operations_store?.operations.get(active_key) : undefined;
+  const snapshot = tracked?.snapshot ?? local_snapshot;
+  const effective_error = error ?? tracked?.error ?? null;
+  const key = snapshot?.key ?? active_key;
   const cleanup_blocked = Boolean(snapshot?.cleanup_required);
-  const running = pending || Boolean(snapshot && !terminal(snapshot.phase) && !cleanup_blocked);
+  const running = pending || Boolean(snapshot && !isTerminalPluginPhase(snapshot.phase) && !cleanup_blocked);
+  const creating = pending && !snapshot;
 
   useEffect(() => {
     if (props.auto_begin && !auto_begin_started.current && !snapshot) {
@@ -43,18 +54,22 @@ export function PluginOperationDialog(props: Readonly<{
     // 查看历史操作只展示已保存的结果，不再次发出本次操作完成通知。
     if (props.intent && snapshot?.phase === "succeeded" && !done_ref.current) {
       done_ref.current = true;
+      if (key) props.operations_store?.markNotified(key);
       props.on_complete();
     }
-  }, [snapshot?.phase, props.intent, props.on_complete]);
+  }, [snapshot?.phase, props.intent, props.on_complete, key, props.operations_store]);
 
   useEffect(() => {
-    if (!key || snapshot && terminal(snapshot.phase) && (!snapshot.cleanup_required || snapshot.phase === "failed")) return undefined;
+    if (props.operations_store) return undefined;
+    if (!key || (snapshot && isTerminalPluginPhase(snapshot.phase) && (!snapshot.cleanup_required || snapshot.phase === "failed"))) {
+      return undefined;
+    }
     let active = true;
     async function refresh() {
       try {
         const next = await props.client.command({ type: "get_plugin_operation", payload: { key: key! } });
         if (!active) return;
-        setSnapshot((current) => current && terminal(current.phase) && !current.cleanup_required ? current : next.payload);
+        setLocalSnapshot((current) => current && isTerminalPluginPhase(current.phase) && !current.cleanup_required ? current : next.payload);
       } catch (cause: unknown) {
         if (active) setError(message(cause));
       }
@@ -62,33 +77,47 @@ export function PluginOperationDialog(props: Readonly<{
     void refresh();
     const timer = window.setInterval(() => void refresh(), 600);
     return () => { active = false; window.clearInterval(timer); };
-  }, [key, snapshot?.phase, snapshot?.cleanup_required, props.client]);
+  }, [key, snapshot?.phase, snapshot?.cleanup_required, props.client, props.operations_store]);
 
   async function begin() {
     if (running || !props.intent) return;
-    setPending(true); setError(null);
+    setPending(true);
+    setError(null);
     try {
+      if (props.operations_store) {
+        const result = await props.operations_store.startOperation(props.client, props.intent);
+        setActiveKey(result.key);
+        setLocalSnapshot(result);
+        return;
+      }
       const operation_key = typeof crypto.randomUUID === "function"
         ? `plugin-${crypto.randomUUID()}`
         : `plugin-${Date.now()}-${Math.random().toString(16).slice(2)}`;
       let result: PluginOperationSnapshot;
       if (props.intent.type === "install") {
-        result = (await props.client.command({ type: "begin_plugin_install", payload: {
-          key: operation_key, packages: [...props.intent.packages],
-        } })).payload;
+        result = (await props.client.command({
+          type: "begin_plugin_install",
+          payload: { key: operation_key, packages: [...props.intent.packages] },
+        })).payload;
       } else {
-        result = (await props.client.command({ type: "uninstall_plugin", payload: {
-          key: operation_key, name: props.intent.name,
-          expected_active_sha256: props.intent.sha256, clear_data: props.intent.clear_data,
-        } })).payload;
+        result = (await props.client.command({
+          type: "uninstall_plugin",
+          payload: {
+            key: operation_key,
+            name: props.intent.name,
+            expected_active_sha256: props.intent.sha256,
+            clear_data: props.intent.clear_data,
+          },
+        })).payload;
       }
-      setSnapshot(result);
+      setActiveKey(result.key);
+      setLocalSnapshot(result);
       if (props.intent.type === "install" && props.intent.file) {
         const controller = new AbortController();
         upload_abort.current = controller;
         try {
           const uploaded = await props.client.uploadPluginPackage(operation_key, props.intent.file, controller.signal);
-          setSnapshot(uploaded);
+          setLocalSnapshot(uploaded);
         } catch (cause: unknown) {
           // Host 仍是操作权威；上传结果未知时继续轮询原 key。
           setError(message(cause));
@@ -106,10 +135,15 @@ export function PluginOperationDialog(props: Readonly<{
   async function cancel() {
     if (!key || cancel_pending) return;
     setCancelPending(true);
-    upload_abort.current?.abort();
     try {
-      const result = await props.client.command({ type: "cancel_plugin_operation", payload: { key } });
-      setSnapshot(result.payload);
+      if (props.operations_store) {
+        const result = await props.operations_store.cancelOperation(props.client, key);
+        setLocalSnapshot(result);
+      } else {
+        upload_abort.current?.abort();
+        const result = await props.client.command({ type: "cancel_plugin_operation", payload: { key } });
+        setLocalSnapshot(result.payload);
+      }
     } catch (cause: unknown) {
       setError(message(cause));
     } finally {
@@ -117,21 +151,40 @@ export function PluginOperationDialog(props: Readonly<{
     }
   }
 
-  const close = () => { if (!running) props.on_close(); };
-  const action = props.intent?.type === "uninstall" || snapshot?.kind === "uninstall" ? "卸载"
-    : snapshot?.kind === "update" || props.intent?.type === "install" && props.intent.packages.some((item) => item.expected_active_sha256) ? "更新" : "安装";
-  const names = props.intent?.type === "install" ? props.intent.packages.map((item) => item.name) : props.intent?.type === "uninstall" ? [props.intent.name] : snapshot?.committed_names ?? [];
-  const percent = snapshot?.received_bytes != null && snapshot.total_bytes
-    ? Math.min(100, Math.round(snapshot.received_bytes / snapshot.total_bytes * 100)) : null;
+  const close = () => {
+    if (!creating) props.on_close();
+  };
+  const action = props.intent?.type === "uninstall"
+    ? "卸载"
+    : snapshot
+      ? pluginOperationActionLabel(snapshot.kind)
+      : props.intent?.type === "install" && props.intent.packages.some((item) => item.expected_active_sha256)
+        ? "更新"
+        : "安装";
+  const names = props.intent?.type === "install"
+    ? props.intent.packages.map((item) => item.name)
+    : props.intent?.type === "uninstall"
+      ? [props.intent.name]
+      : tracked?.label
+        ? [tracked.label]
+        : snapshot?.committed_names ?? [];
+  const percent = snapshot ? pluginOperationPercent(snapshot) : null;
   const download_complete = snapshot?.phase === "preparing" && snapshot.received_bytes != null
     && snapshot.total_bytes != null && snapshot.received_bytes >= snapshot.total_bytes;
-  return <Dialog aria_label={`${action}插件`} backdrop_class_name={styles.backdrop} dialog_class_name={styles.operation_dialog} dismissible={!running} on_close={close}>
+
+  return <Dialog
+    aria_label={`${action}插件`}
+    backdrop_class_name={styles.backdrop}
+    dialog_class_name={styles.operation_dialog}
+    dismissible={!creating}
+    on_close={close}
+  >
     <h3>{action}插件</h3>
     <p>{names.join("、")}</p>
     {!snapshot && props.intent?.type === "install" && <ul className={styles.package_list}>{props.intent.packages.map((item) => <li key={item.name}><strong>{item.name}</strong><span>{item.version} · {formatBytes(item.size_bytes)} · {item.origin.type === "center" ? "企业中心" : "个人上传"}</span><code title={item.sha256}>{item.sha256}</code></li>)}</ul>}
     {!snapshot && props.intent?.type === "uninstall" && <p>{props.intent.clear_data ? "同时清除该插件的用户配置与运行数据。" : "保留该插件的用户配置与运行数据。"}项目产物不受影响。</p>}
     {snapshot && <div className={styles.progress} role="status">
-      <strong>{snapshot.cleanup_required ? "插件目录清理受阻" : phaseLabel(snapshot.phase, download_complete)}</strong>
+      <strong>{pluginOperationPhaseLabel(snapshot)}</strong>
       {snapshot.received_bytes != null && <>
         {download_complete ? <progress aria-label="正在校验并解包插件" />
           : <progress aria-label="正在传输插件包" max={snapshot.total_bytes || 1} value={snapshot.received_bytes} />}
@@ -142,30 +195,19 @@ export function PluginOperationDialog(props: Readonly<{
       {snapshot.error_code && <span className={styles.error}>原因：{snapshot.error_code}</span>}
       {snapshot.cleanup_required && <span className={styles.error}>{snapshot.phase === "failed" ? "此失败记录不影响其他插件操作。" : "应用会自动重试清理，其他插件操作可继续。"}</span>}
     </div>}
-    {pending && !snapshot && <p role="status">正在创建操作…</p>}
-    {error && <p className={styles.error} role="alert">{error}</p>}
+    {creating && <p role="status">正在创建操作…</p>}
+    {effective_error && <p className={styles.error} role="alert">{effective_error}</p>}
     <footer className={styles.actions}>
-      {running ? <Button disabled={cancel_pending || !key} onClick={() => void cancel()}>{cancel_pending ? "正在取消…" : "取消操作"}</Button>
-        : <Button onClick={close}>关闭</Button>}
+      {running ? <>
+        <Button disabled={cancel_pending || !key} onClick={() => void cancel()}>{cancel_pending ? "正在取消…" : "取消操作"}</Button>
+        {!creating && <Button onClick={close} variant="primary">后台运行</Button>}
+      </> : <Button onClick={close}>关闭</Button>}
       {!snapshot && props.intent && !props.auto_begin && <Button disabled={pending} onClick={() => void begin()} variant={props.intent.type === "uninstall" ? "danger" : "primary"}>{props.intent.type === "install" ? `确认并开始${action}` : "确认卸载"}</Button>}
-      {snapshot && terminal(snapshot.phase) && snapshot.phase !== "succeeded" && !snapshot.cleanup_required && props.on_retry
+      {snapshot && isTerminalPluginPhase(snapshot.phase) && snapshot.phase !== "succeeded" && !snapshot.cleanup_required && props.on_retry
         && <Button onClick={props.on_retry}>重新检查并重试</Button>}
     </footer>
   </Dialog>;
-}
-
-function phaseLabel(phase: PluginOperationSnapshot["phase"], download_complete: boolean): string {
-  switch (phase) {
-    case "accepted": return "等待开始";
-    case "preparing": return download_complete ? "文件已接收，正在校验并解包" : "正在下载、校验或解包";
-    case "committing": return "正在发布插件";
-    case "cleaning": return "正在清理过程文件";
-    case "succeeded": return "插件操作已完成";
-    case "failed": return "插件操作失败";
-    case "cancelled": return "已取消";
-    case "interrupted": return "操作中断，请检查 Host 状态";
-  }
-}
+});
 
 function formatBytes(value: number): string { return value >= 1024 ** 2 ? `${(value / 1024 ** 2).toFixed(1)} MiB` : `${Math.round(value / 1024)} KiB`; }
 function message(error: unknown): string { return error instanceof Error ? error.message : "插件操作失败，请重试。"; }

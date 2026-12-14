@@ -26,7 +26,7 @@ export function useAppLinks(
         const app = workspace.openApp(request.target, request.arguments, request.instance_key, group);
         if (root.reading_resources === workspace && workspace.active_group === group)
           runInAction(() => {
-            root.navigation.right_sidebar_open = true;
+            root.openRightSidebar();
           });
         await app.locate(request.arguments);
         return app.endpoint();

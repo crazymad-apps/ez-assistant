@@ -160,7 +160,7 @@ export const ConversationView = observer(function ConversationView({ navigation_
       attachment,
       siblings,
     );
-    if (!store.navigation.effective_right_sidebar_open) store.toggleRightSidebar();
+    store.openRightSidebar();
   }, [session_id, store]);
 
   const runAttachmentAction = useCallback((request: Promise<void>, fallback: string) => {
@@ -482,7 +482,7 @@ export const ConversationView = observer(function ConversationView({ navigation_
       file,
       detail.files,
     );
-    if (!store.navigation.effective_right_sidebar_open) store.toggleRightSidebar();
+    store.openRightSidebar();
     setDetailState(null);
   }, [detail_state?.detail, session_id, store]);
 

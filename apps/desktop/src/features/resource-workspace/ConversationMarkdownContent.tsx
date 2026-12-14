@@ -6,7 +6,7 @@ import { MarkdownContent } from "../../components/MarkdownContent";
 import { openLocalResourceInSystem, registerLocalFileUri, revealLocalResourceInDirectory } from "../../native-bridge/nativeResource";
 import { hostFilePath, hostFileUri } from "../../runtime-client/hostFilePath";
 import { useRootStore } from "../../stores/RootStoreContext";
-import { createResourceObjectUrl } from "../../native-bridge/resourceObjectUrl";
+import { createResourceObjectUrl, createSvgObjectUrl, isSvgPreview } from "../../native-bridge/resourceObjectUrl";
 import { ContextMenu, type ContextMenuLocation } from "../../components/ContextMenu";
 
 export const ConversationMarkdownContent = observer(function ConversationMarkdownContent(props: Readonly<{ is_streaming?: boolean; text: string }>) {
@@ -20,15 +20,21 @@ export const ConversationMarkdownContent = observer(function ConversationMarkdow
   const [menu, setMenu] = useState<{location: ContextMenuLocation; path: string} | null>(null);
   const showError = useCallback((error: unknown) => root.showInteractionError(error instanceof Error ? error.message : "无法读取 Host 文件。"), [root]);
   const loadImage = useCallback(async (reference: string) => {
-    const preview = await root.files.previewHostFile(hostFilePath(reference, base));
-    if (preview.kind !== "image" || !preview.data_base64) throw new Error("该资源不是可预览图片。");
-    return createResourceObjectUrl(preview.data_base64, preview.media_type);
+    const path = hostFilePath(reference, base);
+    const preview = await root.files.previewHostFile(path);
+    if (preview.kind === "image" && preview.data_base64) {
+      return createResourceObjectUrl(preview.data_base64, preview.media_type);
+    }
+    if (preview.kind === "text" && isSvgPreview(path, preview.text)) {
+      return createSvgObjectUrl(preview.text);
+    }
+    throw new Error("该资源不是可预览图片。");
   }, [root, base]);
   const open = useCallback((reference: string) => {
     if (!scope) return;
     try {
-    root.resource_workspace.openHostFile(scope, hostFilePath(reference, base));
-      if (!root.navigation.effective_right_sidebar_open) root.toggleRightSidebar();
+      root.resource_workspace.openHostFile(scope, hostFilePath(reference, base));
+      root.openRightSidebar();
     } catch (error) { showError(error); }
   }, [root, scope, showError, base]);
   return <>

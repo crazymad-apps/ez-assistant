@@ -228,6 +228,36 @@ describe("NavigationStore", () => {
     });
     expect(restored.effective_right_sidebar_width).toBe(320);
   });
+
+  it("opens the resource workspace as an overlay in narrow windows and clears overlay when widened", () => {
+    const store = new NavigationStore();
+    store.setViewportWidth(960);
+
+    expect(store.can_show_right_sidebar_inline).toBe(false);
+    expect(store.effective_right_sidebar_open).toBe(false);
+    expect(store.right_sidebar_overlay_open).toBe(false);
+    expect(store.right_sidebar_visible).toBe(false);
+
+    store.openRightSidebar();
+    expect(store.right_sidebar_overlay_open).toBe(true);
+    expect(store.right_sidebar_visible).toBe(true);
+
+    // Clicking a second link keeps the overlay open instead of toggling it closed.
+    store.openRightSidebar();
+    expect(store.right_sidebar_overlay_open).toBe(true);
+
+    store.closeRightSidebarOverlay();
+    expect(store.right_sidebar_overlay_open).toBe(false);
+    expect(store.right_sidebar_visible).toBe(false);
+
+    store.toggleRightSidebar();
+    expect(store.right_sidebar_overlay_open).toBe(true);
+
+    store.setViewportWidth(1_280);
+    expect(store.can_show_right_sidebar_inline).toBe(true);
+    expect(store.right_sidebar_overlay_open).toBe(false);
+    expect(store.effective_right_sidebar_open).toBe(true);
+  });
 });
 
 describe("ConversationSearchStore", () => {

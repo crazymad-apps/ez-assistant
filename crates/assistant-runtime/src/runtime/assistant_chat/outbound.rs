@@ -148,7 +148,8 @@ pub(crate) async fn resolve_destination(
                     Some(DeviceId::new(id).map_err(|_| DestinationError::UnknownTarget)?),
                 ),
                 None => (
-                    AssistantChannelPlatform::parse(value).ok_or(DestinationError::UnknownTarget)?,
+                    AssistantChannelPlatform::parse(value)
+                        .ok_or(DestinationError::UnknownTarget)?,
                     None,
                 ),
             },

@@ -102,6 +102,16 @@ export const SessionSidebar = observer(function SessionSidebar({ hidden = false,
           type="button"
         >
           <Icon name="plugin" size={17} /><span>插件管理</span>
+          {(store.plugin_operations?.active_count ?? 0) > 0 && (
+            <span
+              aria-label={`${store.plugin_operations.active_count} 项插件操作正在后台进行`}
+              className={styles.plugin_badge}
+            >
+              {store.plugin_operations.active_percent !== null
+                ? `${store.plugin_operations.active_percent}%`
+                : `进行中 ${store.plugin_operations.active_count}`}
+            </span>
+          )}
         </button>
       </div>
 

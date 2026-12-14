@@ -1,4 +1,5 @@
 import { SidebarOrderStore } from "./SidebarOrderStore";
+import { PluginOperationsStore } from "./PluginOperationsStore";
 import { childKey } from "./liveExecutionProjection";
 import { DesktopPinsStore, pinReference, type DesktopPins, type DesktopPin } from "./DesktopPinsStore";
 import { AssistantStore, chatExcerpt } from "../features/assistants/AssistantStore";
@@ -160,6 +161,7 @@ export class RootStore {
   #bootstrap_mode: RuntimeBootstrap['capabilities']['mode'] | undefined;
   #pending_snapshot: ResourceWorkspaceSnapshot | null = null;
   readonly sidebar_order = new SidebarOrderStore(this, (target) => target ? this.network.context(target).runtime : this.#local_runtime);
+  readonly plugin_operations = new PluginOperationsStore();
   readonly pins = new DesktopPinsStore((pins) => this.flushPreferences(pins));
   #workspace_snapshot: DesktopWorkspaceSnapshot | null = null;
   #preferences_read_failed = false;
@@ -504,6 +506,8 @@ export class RootStore {
       toggleWorkspace: action,
       toggleLeftSidebar: action,
       toggleRightSidebar: action,
+      openRightSidebar: action,
+      closeRightSidebarOverlay: action,
       setSidebarWidth: action,
       resetSidebarWidth: action,
       resetSidebarLayout: action,
@@ -703,6 +707,18 @@ export class RootStore {
   toggleRightSidebar(): void {
     this.navigation.toggleRightSidebar();
     this.#schedulePreferencesSave();
+  }
+
+  openRightSidebar(): void {
+    const previous = this.navigation.right_sidebar_open;
+    this.navigation.openRightSidebar();
+    if (this.navigation.right_sidebar_open !== previous) {
+      this.#schedulePreferencesSave();
+    }
+  }
+
+  closeRightSidebarOverlay(): void {
+    this.navigation.closeRightSidebarOverlay();
   }
 
   setSidebarWidth(side: "left" | "right", width: number, persist = false): void {
@@ -1989,6 +2005,7 @@ export class RootStore {
     this.transient_focus.clear();
     this.#resource_scope_disposer();
     this.sidebar_order.dispose();
+    this.plugin_operations.dispose();
     this.pins.dispose();
     this.local_resource_workspace.dispose();
     this.local_files.dispose();

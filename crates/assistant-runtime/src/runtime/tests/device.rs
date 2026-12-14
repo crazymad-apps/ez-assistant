@@ -1081,17 +1081,26 @@ async fn unaddressed_messages_follow_the_run_source_then_the_default_channel() {
         .expect("update request")
     };
     let error = runtime
-        .update_assistant(update(&other, json!({"kind": "device", "device_id": "device-hall"})))
+        .update_assistant(update(
+            &other,
+            json!({"kind": "device", "device_id": "device-hall"}),
+        ))
         .await
         .expect_err("another assistant's terminal");
     assert!(matches!(error, RuntimeError::InvalidRequest { .. }));
     let error = runtime
-        .update_assistant(update(&assistant, json!({"kind": "platform", "platform": "dingtalk"})))
+        .update_assistant(update(
+            &assistant,
+            json!({"kind": "platform", "platform": "dingtalk"}),
+        ))
         .await
         .expect_err("not connected");
     assert!(matches!(error, RuntimeError::InvalidRequest { .. }));
     let snapshot = runtime
-        .update_assistant(update(&assistant, json!({"kind": "device", "device_id": "device-hall"})))
+        .update_assistant(update(
+            &assistant,
+            json!({"kind": "device", "device_id": "device-hall"}),
+        ))
         .await
         .expect("terminal as default channel");
     assert_eq!(
@@ -1136,9 +1145,7 @@ async fn unaddressed_messages_follow_the_run_source_then_the_default_channel() {
             .await
         }
     };
-    let is_terminal = |destination: &Result<Destination, _>| {
-        matches!(destination, Ok(Destination::External { platform: AssistantChannelPlatform::Device, device_id: Some(id), .. }) if id == &device.device_id)
-    };
+    let is_terminal = |destination: &Result<Destination, _>| matches!(destination, Ok(Destination::External { platform: AssistantChannelPlatform::Device, device_id: Some(id), .. }) if id == &device.device_id);
     // 本轮由桌面来信触发：回到内置私聊，不去托管渠道。
     assert!(matches!(
         resolve(None, Some(owner.sequence)).await,
@@ -1147,7 +1154,9 @@ async fn unaddressed_messages_follow_the_run_source_then_the_default_channel() {
     // 没有本轮来源（定时任务等）：去托管渠道。
     assert!(is_terminal(&resolve(None, None).await));
     // 显式指定只对这一条有效。
-    assert!(is_terminal(&resolve(Some("device"), Some(owner.sequence)).await));
+    assert!(is_terminal(
+        &resolve(Some("device"), Some(owner.sequence)).await
+    ));
     assert!(matches!(
         resolve(Some("builtin"), None).await,
         Ok(Destination::Builtin)
@@ -1161,5 +1170,8 @@ async fn unaddressed_messages_follow_the_run_source_then_the_default_channel() {
         .assign_paired_device(device.device_id.clone(), None)
         .await
         .expect("remove");
-    assert!(matches!(resolve(None, None).await, Ok(Destination::Builtin)));
+    assert!(matches!(
+        resolve(None, None).await,
+        Ok(Destination::Builtin)
+    ));
 }
