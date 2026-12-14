@@ -1,4 +1,4 @@
-import type { HostLoginResult, HostRegistrationCommand, HostRegistrationStatus } from "@ez-assistant/protocol/node";
+import type { HostLoginResult, HostOrganization, HostRegistrationCommand, HostRegistrationStatus } from "@ez-assistant/protocol/node";
 import { ClientError, object } from "../errors.js";
 import type { Discovery } from "./discovery.js";
 import { request } from "./http.js";
@@ -15,15 +15,36 @@ export async function registration(
   return value as unknown as HostRegistrationStatus;
 }
 
+/** 企业登录先返回组织选择；只属于一个组织时直接进入，否则交给调用方选择。 */
 export async function enterpriseLogin(
   target: Discovery,
   username: string,
   password: string,
   signal: AbortSignal,
+  choose: (organizations: HostOrganization[]) => Promise<string>,
 ): Promise<HostLoginResult> {
-  const result = object(
+  const begun = object(
     await request(target, "/auth/login", { method: "enterprise", username, password, native: true }, signal),
   );
+  const selection = begun.organization_selection;
+  if (typeof begun.token === "string" || !selection) return verifiedLogin(target, begun);
+  const { selection_token, organizations } = object(selection);
+  if (
+    typeof selection_token !== "string" ||
+    !Array.isArray(organizations) ||
+    !organizations.length ||
+    organizations.some((item) => typeof item?.id !== "string" || typeof item?.name !== "string")
+  )
+    throw new ClientError("invalid_response", "企业组织列表无法核实，请重新登录。");
+  const list = organizations as HostOrganization[];
+  const organization_id = list.length === 1 ? list[0]!.id : await choose(list);
+  const selected = object(
+    await request(target, "/auth/login", { method: "enterprise_select", selection_token, organization_id }, signal),
+  );
+  return verifiedLogin(target, selected);
+}
+
+function verifiedLogin(target: Discovery, result: Record<string, unknown>): HostLoginResult {
   if (result.instance_id !== target.instance_id || result.mode !== "enterprise" || typeof result.token !== "string")
     throw new ClientError("invalid_response", "企业登录响应无法核实，请查询 Host。");
   return result as unknown as HostLoginResult;

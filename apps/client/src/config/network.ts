@@ -68,9 +68,18 @@ export async function configureNetwork(host: HostControl): Promise<boolean> {
               validate: (value) => (!value ? "请输入密码" : undefined),
             }),
           );
-          const login = await enterpriseLogin(target.discovery, username.trim(), password, host.signal);
+          const login = await enterpriseLogin(target.discovery, username.trim(), password, host.signal, async (organizations) =>
+            answer(
+              await p.select({
+                message: "选择要登记到的组织",
+                options: organizations.map((organization) => ({ value: organization.id, label: organization.name })),
+                signal: host.signal,
+              }),
+            ),
+          );
           token = login.token ?? undefined;
-          p.log.success("已登录企业账号；关闭 Client 不退出 Host 用户。");
+          const organization = login.identity?.organization_name;
+          p.log.success(`已登录企业账号${organization ? ` · ${organization}` : ""}；关闭 Client 不退出 Host 用户。`);
         }
         const name = answer(
           await p.text({

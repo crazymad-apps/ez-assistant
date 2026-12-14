@@ -30,6 +30,8 @@ function preview(current: HostAccessConfiguration, draft: HostAccessConfiguratio
 export async function configure(host: HostControl): Promise<boolean> {
   const signal = host.signal;
   const saved: string[] = []; let failed = false;
+  // 只记录本次在线保存后确需重启的设置；退出时询问一次，默认不重启。
+  let restartNeeded = false;
   const confirm = async (message: string, initialValue: boolean) => answer(await p.confirm({ message, initialValue, active: "是", inactive: "否", signal }));
   try {
     p.intro("EZ Assistant · 本机 Host 配置");
@@ -38,7 +40,10 @@ export async function configure(host: HostControl): Promise<boolean> {
       const root = answer(await p.select({ message: "选择配置范围", showInstructions: false, signal, options: [
         { value: "access", label: "Host 访问设置" }, { value: "network", label: "企业组网" }, { value: "startup", label: "启动设置" }, { value: "exit", label: "退出配置" },
       ] }));
-      if (root === "exit") { p.outro("已退出配置"); return failed; }
+      if (root === "exit") {
+        if (restartNeeded) await offerRestart(host, confirm);
+        p.outro("已退出配置"); return failed;
+      }
       if (root === "startup") { failed = await configureStartup(host.home, signal, () => saved.push("启动设置")); continue; }
       if (root === "network") { failed = await configureNetwork(host); continue; }
       let session = await host.configuration();
@@ -78,7 +83,7 @@ export async function configure(host: HostControl): Promise<boolean> {
                 center_url = answer(await p.text({ message: "企业中心地址（首次配置可留空使用发包默认值）", initialValue: center_url, placeholder: "https://center.example.com", signal }));
                 if (session.status.center_id) clear_center_binding = await confirm(`已绑定中心 ${session.status.center_id}。是否清除绑定，下次登录重新绑定？原用户数据保留。`, false);
               }
-              p.log.warn("保存后须显式重启 Host；重启将中断所有用户任务并断开所有客户端。");
+              p.log.warn("保存后须重启 Host 生效，退出配置时可选择立即重启；重启将中断所有用户任务并断开所有客户端。");
               break;
             }
             case "password": {
@@ -120,14 +125,15 @@ export async function configure(host: HostControl): Promise<boolean> {
               if (!dirty) { p.log.info("访问设置没有变化。"); break; }
               if (session.target && draft.remote_enabled && endpointChanged(draft, session.status.configuration)) { p.log.warn("请先关闭非本地访问，修改监听并重启后再开启。"); break; }
               preview(session.status.configuration, draft);
-              note(`模式  ${mode}
+              note(`模式  ${mode === "enterprise" ? "企业" : "个人"}
 中心地址  ${mode === "enterprise" ? center_url || "首次配置使用发包默认值" : "不使用"}
 中心绑定  ${clear_center_binding ? "清除，原用户数据保留" : session.status.center_id ?? "未绑定"}`, "身份配置预览");
               if (!await confirm("保存这些访问设置？", true)) break;
+              const identityChanged = mode !== (session.status.mode ?? "personal") || center_url !== (session.status.center_url ?? "") || clear_center_binding;
               await session.save({ type: "configure", payload: { expected_revision: session.status.revision, configuration: draft, mode, ...(mode === "enterprise" && center_url ? { center_url } : {}), clear_center_binding } });
               draft = structuredClone(session.status.configuration); mode = session.status.mode ?? "personal"; center_url = session.status.center_url ?? ""; clear_center_binding = false; saved.push("访问设置"); failed = false;
               if (!session.target) p.log.success("已保存，供下次启动使用。");
-              else if (session.status.restart_required) p.log.warn("已保存，需显式 restart 后生效；当前地址保持不变。");
+              else if (session.status.restart_required || identityChanged) { restartNeeded = true; p.log.warn("已保存，需重启 Host 后生效；当前地址保持不变，退出配置时可选择立即重启。"); }
               else p.log.success("访问策略已即时生效。");
               break;
           }
@@ -141,5 +147,22 @@ export async function configure(host: HostControl): Promise<boolean> {
   } catch (error) {
     if (saved.length) p.log.info(`此前已保存：${[...new Set(saved)].join("、")}；不会因退出撤销。`);
     throw error;
+  }
+}
+
+/** 重启沿用 restart 命令的来源校验；拒绝或失败都不影响已保存的设置。 */
+async function offerRestart(host: HostControl, confirm: (message: string, initialValue: boolean) => Promise<boolean>): Promise<void> {
+  if (!await confirm("现在重启 Host 使设置生效？所有客户端连接与运行中任务都会受影响。", false)) {
+    p.log.info("未重启；稍后可运行 ez-assistant restart 使设置生效。");
+    return;
+  }
+  // Host 控制会逐行输出来源与停止进度，这里不叠加动画以免同行混排。
+  p.log.step("正在校验来源并重启 Host");
+  try {
+    const target = await host.restart();
+    p.log.success(`Host 已沿原来源重新就绪 · ${target.discovery.address}`);
+  } catch (error) {
+    if (!(error instanceof ClientError)) throw error;
+    p.log.error(safe(`${error.message} 设置已保存，可稍后运行 ez-assistant restart。`));
   }
 }

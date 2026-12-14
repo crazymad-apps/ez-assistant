@@ -9,6 +9,7 @@ import { accessCommand } from "./host/http.js";
 import { configure } from "./config/index.js";
 import { line, showTarget, targetHome, working } from "./terminal/output.js";
 import { openBrowser } from "./platform/browser.js";
+import { remoteAddresses } from "./platform/addresses.js";
 import { querySystemd, serviceLines } from "./platform/systemd/query.js";
 
 const abort = new AbortController();
@@ -64,6 +65,7 @@ for (const [name, description] of Object.entries(descriptions)) {
     if (target.capabilities.mode !== "enterprise" && !access.password_configured) throw new ClientError("password_required", "请先通过 config 设置访问密码，再打开 Web 登录页。");
     line(`Web 登录地址  ${target.discovery.address}（仅此机器本机）`);
     if (!access.configuration.remote_enabled) line("非本地访问关闭；其他设备访问需在 config 中配置。");
+    else for (const item of remoteLines(target.discovery.address)) line(item);
     line(await openBrowser(target.discovery.address) ? "已请求浏览器打开" : "未能请求浏览器打开，请手动访问上述地址。");
   });
 }
@@ -81,5 +83,12 @@ async function showAccess(target: import("./host/discovery.js").Discovery): Prom
   line(`保存模式  ${access.mode === "enterprise" ? "企业" : "个人"}`);
   if (access.center_url) line(`企业中心  ${access.center_url} · ${access.center_id ?? "首次登录后绑定"}`);
   line(`访问范围  ${access.configuration.remote_enabled ? "允许非本地访问" : "仅本机"}`);
+  if (access.configuration.remote_enabled) for (const item of remoteLines(target.address)) line(item);
   if (access.restart_required) line(`待重启设置  ${access.configuration.scheme.toUpperCase()} 端口 ${access.configuration.port}`);
+}
+
+function remoteLines(address: string): string[] {
+  const addresses = remoteAddresses(address);
+  if (!addresses.length) return ["其他设备  未找到可用的局域网地址"];
+  return addresses.map((item, index) => `${index ? "          " : "其他设备  "}${item}`);
 }

@@ -54,3 +54,51 @@ test("登录返回其他实例时拒绝继续申请", async () => {
     await once(server, "close");
   }
 });
+
+async function selectionServer(organizations) {
+  const requests = [];
+  const server = createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const request = JSON.parse(body);
+    requests.push(request);
+    res.setHeader("content-type", "application/json");
+    if (request.method === "enterprise")
+      res.end(JSON.stringify({ token: null, instance_id: "instance", mode: "enterprise", organization_selection: { selection_token: "pick", organizations } }));
+    else res.end(JSON.stringify({ token: "user-token", instance_id: "instance", mode: "enterprise", identity: { organization_name: "乙组织" } }));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const target = { address: `http://127.0.0.1:${server.address().port}`, access_token: "native-proof", instance_id: "instance" };
+  return { server, requests, target };
+}
+
+test("只属于一个组织时自动选择，不询问用户", async () => {
+  const { server, requests, target } = await selectionServer([{ id: "org-a", name: "甲组织" }]);
+  try {
+    const login = await enterpriseLogin(target, "test", "test1234", new AbortController().signal, () => assert.fail("不应询问"));
+    assert.equal(login.token, "user-token");
+    assert.deepEqual(requests[1], { method: "enterprise_select", selection_token: "pick", organization_id: "org-a" });
+  } finally {
+    server.close();
+    await once(server, "close");
+  }
+});
+
+test("多个组织时按用户选择换取登录", async () => {
+  const organizations = [{ id: "org-a", name: "甲组织" }, { id: "org-b", name: "乙组织" }];
+  const { server, requests, target } = await selectionServer(organizations);
+  try {
+    let offered;
+    const login = await enterpriseLogin(target, "test", "test1234", new AbortController().signal, async (list) => {
+      offered = list;
+      return "org-b";
+    });
+    assert.deepEqual(offered, organizations);
+    assert.equal(login.identity.organization_name, "乙组织");
+    assert.equal(requests[1].organization_id, "org-b");
+  } finally {
+    server.close();
+    await once(server, "close");
+  }
+});
