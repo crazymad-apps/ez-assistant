@@ -30,13 +30,25 @@ impl AssistantRuntime {
         request: ListMessageCardsRequest,
     ) -> RuntimeResult<ListMessageCardsResult> {
         self.ensure_running()?;
-        self.session_loader
+        let session = self
+            .session_loader
             .load(crate::message_card_owner(&request.owner).0)
             .await?;
-        self.store
+        let mut result = self
+            .store
             .list_message_cards(request)
             .await
-            .map_err(|e| RuntimeError::from_store("list message cards", e))
+            .map_err(|e| RuntimeError::from_store("list message cards", e))?;
+        let state = session.lock_state()?;
+        for card in &mut result.cards {
+            card.awaiting_interaction = state
+                .pending_card_interactions
+                .get(&card.card_id)
+                .is_some_and(|entry| {
+                    matches!(entry.status, crate::session::CardInteractionStatus::Pending)
+                });
+        }
+        Ok(result)
     }
 
     async fn current_card_entry(&self, card: &StoredMessageCard) -> RuntimeResult<CurrentEntry> {
@@ -304,6 +316,43 @@ impl AssistantRuntime {
             });
         }
         Ok(result)
+    }
+
+    /// 完成或取消挂起中的 HITL 卡片交互，唤醒等待中的 `publish_card` 工具以继续当前 Run。
+    /// # Errors
+    /// 会话不可用时拒绝。
+    pub async fn resolve_card_interaction(
+        &self,
+        request: assistant_protocol::ResolveCardInteractionRequest,
+    ) -> RuntimeResult<assistant_protocol::ResolveCardInteractionResult> {
+        let _operation = self.operation_gate.read().await;
+        self.ensure_running()?;
+        let session = self
+            .session_loader
+            .load(crate::message_card_owner(&request.owner).0)
+            .await?;
+        let resolved = {
+            let mut state = session.lock_state()?;
+            if let Some(entry) = state.pending_card_interactions.get_mut(&request.card_id)
+                && matches!(entry.status, crate::session::CardInteractionStatus::Pending)
+            {
+                entry.status = if request.cancelled {
+                    crate::session::CardInteractionStatus::Cancelled
+                } else {
+                    crate::session::CardInteractionStatus::Resolved(request.result)
+                };
+                true
+            } else {
+                false
+            }
+        };
+        if resolved {
+            session.card_interaction_changed.notify_waiters();
+            self.publish(RuntimeEvent::MessageCardsChanged {
+                owner: request.owner,
+            });
+        }
+        Ok(assistant_protocol::ResolveCardInteractionResult { resolved })
     }
 }
 

@@ -111,6 +111,7 @@ pub(super) fn allowed(request: &CommandRequest) -> bool {
         | MountMessageCard(_)
         | ReleaseMessageCard(_)
         | SaveMessageCardSnapshot(_)
+        | ResolveCardInteraction(_)
         | ReadMcpUiResource(_) => true,
         SubmitSessionCommand(request) => matches!(
             request.command,

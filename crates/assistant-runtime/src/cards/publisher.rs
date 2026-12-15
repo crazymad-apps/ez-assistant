@@ -149,6 +149,9 @@ pub(crate) struct PublishCardInput {
     plugin: String,
     entry: String,
     arguments: std::collections::BTreeMap<String, Value>,
+    /// 为 true 时发布卡片后挂起当前 Run 等待用户完成交互（如扫码登录、表单确认），完成后返回结果并自动继续当前循环。
+    #[serde(default)]
+    wait_for_result: bool,
 }
 
 pub(crate) struct CardAuthorizationFacts;
@@ -165,7 +168,7 @@ impl Tool for PublishCardTool {
     }
 
     fn description(&self) -> String {
-        "Publish one declared card from an installed, enabled plugin. Use its exact plugin name and card entry ID, with arguments matching the entry schema. This saves a card in the current conversation; it does not execute a backend tool. Do not pass HTML or a URL.".into()
+        "Publish one declared card from an installed, enabled plugin. Use its exact plugin name and card entry ID, with arguments matching the entry schema. This saves a card in the current conversation; it does not execute a backend tool. Do not pass HTML or a URL. Set wait_for_result=true whenever the card requires a human-in-the-loop action (such as scanning a QR code to log in, approving/confirming a form, or interactive selection) before you can continue the current task—the Run will stay suspended until the user completes or cancels the interaction, then return the completion payload so you can immediately continue the loop.".into()
     }
 
     fn resolve(
@@ -241,7 +244,89 @@ impl Tool for PublishCardTool {
                 )
                 .await
                 .map_err(|_| ToolError::execution("card could not be saved"))?;
-            Ok(json!({"card_id":id,"status":"published"}))
+            if !input.wait_for_result {
+                return Ok(json!({"card_id": id, "status": "published"}));
+            }
+            {
+                let mut state = publisher
+                    .session
+                    .lock_state()
+                    .map_err(|_| ToolError::execution("card interaction state unavailable"))?;
+                state.pending_card_interactions.insert(
+                    id.clone(),
+                    crate::session::PendingCardInteraction {
+                        run_id: publisher.run_id.clone(),
+                        status: crate::session::CardInteractionStatus::Pending,
+                    },
+                );
+            }
+            let _ = publisher.events.send(RuntimeEvent::MessageCardsChanged {
+                owner: publisher.owner.clone(),
+            });
+            loop {
+                let changed = publisher.session.card_interaction_changed.notified();
+                tokio::pin!(changed);
+                changed.as_mut().enable();
+                let current = publisher
+                    .session
+                    .lock_state()
+                    .map_err(|_| ToolError::execution("card interaction state unavailable"))?
+                    .pending_card_interactions
+                    .get(&id)
+                    .map(|entry| entry.status.clone());
+                match current {
+                    Some(crate::session::CardInteractionStatus::Resolved(result)) => {
+                        if let Ok(mut state) = publisher.session.lock_state() {
+                            state.pending_card_interactions.remove(&id);
+                        }
+                        let _ = publisher.events.send(RuntimeEvent::MessageCardsChanged {
+                            owner: publisher.owner.clone(),
+                        });
+                        return Ok(json!({
+                            "card_id": id,
+                            "status": "completed",
+                            "result": result,
+                        }));
+                    }
+                    Some(crate::session::CardInteractionStatus::Cancelled) | None => {
+                        if let Ok(mut state) = publisher.session.lock_state() {
+                            state.pending_card_interactions.remove(&id);
+                        }
+                        let _ = publisher.events.send(RuntimeEvent::MessageCardsChanged {
+                            owner: publisher.owner.clone(),
+                        });
+                        if context.cancellation.is_cancelled() {
+                            return Err(ToolError::execution("card interaction cancelled"));
+                        }
+                        return Ok(json!({
+                            "card_id": id,
+                            "status": "cancelled",
+                        }));
+                    }
+                    Some(crate::session::CardInteractionStatus::Pending) => {}
+                }
+                if context.cancellation.is_cancelled() {
+                    if let Ok(mut state) = publisher.session.lock_state() {
+                        state.pending_card_interactions.remove(&id);
+                    }
+                    let _ = publisher.events.send(RuntimeEvent::MessageCardsChanged {
+                        owner: publisher.owner.clone(),
+                    });
+                    return Err(ToolError::execution("card interaction cancelled"));
+                }
+                tokio::select! {
+                    _ = &mut changed => {},
+                    _ = context.cancellation.cancelled() => {
+                        if let Ok(mut state) = publisher.session.lock_state() {
+                            state.pending_card_interactions.remove(&id);
+                        }
+                        let _ = publisher.events.send(RuntimeEvent::MessageCardsChanged {
+                            owner: publisher.owner.clone(),
+                        });
+                        return Err(ToolError::execution("card interaction cancelled"));
+                    }
+                }
+            }
         })
     }
 }

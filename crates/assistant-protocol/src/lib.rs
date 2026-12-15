@@ -26,7 +26,8 @@ mod mcp;
 pub use card::{
     ListMessageCardsRequest, ListMessageCardsResult, MessageCardSnapshot, MessageCardSource,
     MessageCardSummary, MountMessageCardRequest, MountMessageCardResult, ReleaseMessageCardRequest,
-    SaveMessageCardSnapshotRequest, SaveMessageCardSnapshotResult,
+    ResolveCardInteractionRequest, ResolveCardInteractionResult, SaveMessageCardSnapshotRequest,
+    SaveMessageCardSnapshotResult,
 };
 mod ui;
 pub use mcp::{

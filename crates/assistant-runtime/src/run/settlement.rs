@@ -696,6 +696,16 @@ async fn settle_run_inner(
                 request.status = assistant_protocol::FeedbackStatus::Invalidated;
             }
         }
+        let removed_card_interactions = state
+            .pending_card_interactions
+            .values()
+            .any(|entry| entry.run_id.as_ref() == Some(run_id));
+        if removed_card_interactions {
+            state
+                .pending_card_interactions
+                .retain(|_, entry| entry.run_id.as_ref() != Some(run_id));
+            session.card_interaction_changed.notify_waiters();
+        }
         let goal = if let Some(goal) = stored_goal {
             let control = GoalControl::try_from(goal).map_err(|_| {
                 RuntimeError::InternalStateUnavailable {

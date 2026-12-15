@@ -849,3 +849,127 @@ async fn confirmed_shutdown_does_not_accept_incomplete_app_tool_cleanup() {
     hold.release.notify_one();
     runtime.finish_confirmed_shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn hitl_card_suspends_run_and_resumes_same_loop_after_completion() {
+    let mut hitl_call = assistant_tool_call("hitl-card-call", "publish_card");
+    if let AssistantPart::ToolCall(call) = &mut hitl_call.parts[0] {
+        call.arguments = json!({
+            "plugin": "ui-fixture",
+            "entry": "counter",
+            "arguments": {"count": 1},
+            "wait_for_result": true
+        });
+    }
+    let model = Arc::new(ScriptedModelService::new(
+        model_capabilities(true),
+        8192,
+        [
+            ModelScript::Events(message_events(&hitl_call)),
+            ModelScript::Events(message_events(&assistant_text(
+                "hitl-done",
+                "resumed-after-scan",
+            ))),
+        ],
+    ));
+    let runtime = runtime(model.clone()).with_plugin_files(Arc::new(UiFiles));
+    install(&runtime).await;
+    let session = runtime
+        .create_session(CreateSessionRequest::default())
+        .await
+        .unwrap()
+        .session
+        .session_id;
+    let input = SubmitInputRequest {
+        delivery: Default::default(),
+        session_id: session.clone(),
+        message: "登录 whatsapp 并继续".into(),
+        variant: AgentVariant::Build,
+        mode: SubmitInputMode::Normal,
+        attachment_ids: vec![],
+        quotes: vec![],
+        skill_name: None,
+        mcp_server_key: None,
+        idempotency_key: None,
+    };
+    let run = runtime.submit_started_input(input).await.unwrap().run;
+    let owner = ConversationOwner::MainSession {
+        session_id: session.clone(),
+    };
+
+    // 等待卡片发布并进入 awaiting_interaction 挂起状态。
+    let card = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let list = runtime
+                .list_message_cards(ListMessageCardsRequest {
+                    owner: owner.clone(),
+                    run_ids: vec![run.run_id.clone()],
+                    message_ids: vec![],
+                    after: None,
+                    limit: 10,
+                })
+                .await
+                .unwrap();
+            if let Some(found) = list.cards.into_iter().find(|c| c.awaiting_interaction) {
+                return found;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("HITL card should enter awaiting_interaction state");
+
+    // 挂起期间：Run 仍在运行（没有提前结束），模型只被调用过 1 次。
+    assert_eq!(model.take_requests().len(), 1);
+    assert!(
+        runtime
+            .session_loader
+            .load(&session)
+            .await
+            .unwrap()
+            .lock_state()
+            .unwrap()
+            .active_run
+            .as_ref()
+            .is_some_and(|active| active.run_id == run.run_id),
+        "Run must stay active while waiting for card HITL interaction"
+    );
+
+    // 模拟用户扫码完成，通过 resolve_card_interaction 唤醒同一 Run。
+    let resolved = runtime
+        .resolve_card_interaction(assistant_protocol::ResolveCardInteractionRequest {
+            owner: owner.clone(),
+            card_id: card.card_id.clone(),
+            result: json!({"status": "connected", "account": "+8613800138000"}),
+            cancelled: false,
+        })
+        .await
+        .unwrap();
+    assert!(resolved.resolved);
+
+    // Run 自动恢复并完成第 2 次模型调用，最终以 Completed 结束。
+    let terminal = wait_for_terminal(&runtime, &session, &run.run_id).await;
+    assert_eq!(terminal.status, RunStatus::Completed);
+    let resumed_requests = model.take_requests();
+    assert_eq!(
+        resumed_requests.len(),
+        1,
+        "same Run must continue to a second model turn after card interaction resolves"
+    );
+    let second_request_json = serde_json::to_string(&resumed_requests[0]).unwrap();
+    assert!(second_request_json.contains("+8613800138000"));
+    assert!(second_request_json.contains("completed"));
+
+    // 完成后卡片不再处于 awaiting_interaction。
+    let after = runtime
+        .list_message_cards(ListMessageCardsRequest {
+            owner,
+            run_ids: vec![run.run_id],
+            message_ids: vec![],
+            after: None,
+            limit: 10,
+        })
+        .await
+        .unwrap();
+    assert!(!after.cards[0].awaiting_interaction);
+}

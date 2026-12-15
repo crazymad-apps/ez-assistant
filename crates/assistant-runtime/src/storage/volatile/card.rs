@@ -63,6 +63,7 @@ impl VolatileRuntimeStore {
                     position: state.next_card_position,
                     snapshot_revision: 0,
                     inherited: false,
+                    awaiting_interaction: false,
                 },
                 receipt_id: receipt,
                 tool_call_id: card.tool_call_id,

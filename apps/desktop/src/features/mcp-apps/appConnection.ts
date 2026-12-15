@@ -27,6 +27,11 @@ export type CardSnapshotBridge = Readonly<{
   retire: () => void;
 }>;
 
+export type CardInteractionBridge = Readonly<{
+  complete: (result: unknown) => Promise<{ resolved: boolean }>;
+  cancel: () => Promise<{ resolved: boolean }>;
+}>;
+
 /** 页面生命周期 owner；不持有 Runtime 权限、登录凭据或 MCP client。 */
 export class AppPageConnection {
   readonly frame = document.createElement('iframe');
@@ -49,6 +54,7 @@ export class AppPageConnection {
     private readonly links?: AppLinkEndpoint,
     private readonly tools?: AppToolBridge,
     initial_height?: number,
+    private readonly interaction?: CardInteractionBridge,
   ) {
     const url = new URL(source.kind === 'resource' ? source.proxy_url : source.url);
     let origin = 'null';
@@ -93,12 +99,13 @@ export class AppPageConnection {
       { name: 'EZ Assistant', version: __APP_VERSION__ },
       {
         ...(tools ? { serverTools: {} } : {}),
-        ...(card || links ? {
+        ...(card || links || interaction ? {
             experimental: {
               'ez-assistant': {
                 ...(card
                   ? { cardState: { version: 1 }, ...(card.schema ? { saveSnapshot: { version: 1 } } : {}) }
                   : {}),
+                ...(interaction ? { cardInteraction: { version: 1 } } : {}),
                 ...(links?.capabilities.includes('open-app') ? { openApp: { version: 1 } } : {}),
                 ...(links?.capabilities.includes('post-message') ? { postMessage: { version: 1 } } : {}),
                 ...(links?.capabilities.includes('set-composer-draft') ? { setComposerDraft: { version: 1 } } : {}),
@@ -132,6 +139,35 @@ export class AppPageConnection {
                 id: request.id,
                 error: { code: -32000, message: '应用请求未完成，请核对入口、关联或用户确认' },
               });
+          }
+        })().catch(() => undefined);
+        return true;
+      }
+      if (
+        interaction &&
+        (request.method === 'ez-assistant/complete-interaction' ||
+          request.method === 'ez-assistant/cancel-interaction')
+      ) {
+        void (async () => {
+          try {
+            if (!this.#ready || this.#closed) throw new Error();
+            const outcome =
+              request.method === 'ez-assistant/cancel-interaction'
+                ? await interaction.cancel()
+                : await interaction.complete(
+                    request.params && 'result' in request.params ? request.params.result : request.params ?? {},
+                  );
+            if (!this.#closed) {
+              await this.#transport.send({ jsonrpc: '2.0', id: request.id, result: outcome });
+            }
+          } catch {
+            if (!this.#closed) {
+              await this.#transport.send({
+                jsonrpc: '2.0',
+                id: request.id,
+                error: { code: -32000, message: '无法完成卡片交互，请重试' },
+              });
+            }
           }
         })().catch(() => undefined);
         return true;

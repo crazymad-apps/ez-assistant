@@ -24,3 +24,35 @@
 .card iframe[title='应用界面'] {
   min-height: 120px;
 }
+.awaiting_badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--ez-primary-soft);
+  color: var(--ez-primary-text);
+  font-size: var(--ez-font-small);
+  font-weight: 600;
+}
+.interaction_bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--ez-primary-border);
+  background: var(--ez-primary-soft);
+  color: var(--ez-text);
+  font-size: var(--ez-font-small);
+}
+.interaction_actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.interaction_error {
+  margin: 0;
+  padding: 8px 12px;
+  color: var(--ez-danger);
+  font-size: var(--ez-font-small);
+}

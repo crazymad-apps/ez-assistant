@@ -288,6 +288,7 @@ fn summary(row: SummaryRow, owner: ConversationOwner) -> StorageResult<MessageCa
         snapshot_revision: u64::try_from(row.6)
             .map_err(|_| invalid_data("card revision invalid"))?,
         inherited: row.7,
+        awaiting_interaction: false,
     })
 }
 

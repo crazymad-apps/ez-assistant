@@ -36,6 +36,8 @@ pub struct MessageCardSummary {
     pub position: u64,
     pub snapshot_revision: u64,
     pub inherited: bool,
+    #[serde(default)]
+    pub awaiting_interaction: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
@@ -114,6 +116,24 @@ pub struct SaveMessageCardSnapshotResult {
     pub snapshot: Option<MessageCardSnapshot>,
 }
 
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[ts(export_to = "assistant-protocol.ts")]
+pub struct ResolveCardInteractionRequest {
+    pub owner: ConversationOwner,
+    pub card_id: String,
+    #[serde(default)]
+    #[ts(type = "unknown")]
+    pub result: Value,
+    #[serde(default)]
+    pub cancelled: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[ts(export_to = "assistant-protocol.ts")]
+pub struct ResolveCardInteractionResult {
+    pub resolved: bool,
+}
+
 macro_rules! private_payload_debug {
     ($($ty:ty),+ $(,)?) => { $(
         impl std::fmt::Debug for $ty {
@@ -128,5 +148,6 @@ private_payload_debug!(
     MessageCardSnapshot,
     MountMessageCardResult,
     SaveMessageCardSnapshotRequest,
-    SaveMessageCardSnapshotResult
+    SaveMessageCardSnapshotResult,
+    ResolveCardInteractionRequest
 );
