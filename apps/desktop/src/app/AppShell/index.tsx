@@ -6,6 +6,7 @@ import { AssistantInfoPanel } from "../../features/assistants/AssistantInfoPanel
 import { GroupInfoPanel } from "../../features/assistants/AssistantInfoPanel/GroupInfoPanel";
 import { GroupView } from "../../features/assistants/GroupView";
 import { ConnectionNotice } from "../../components/ConnectionNotice";
+import { useAppMessage } from "../../components/AppMessage";
 import { DesktopWindowControls } from "../../features/desktop-lifecycle/DesktopWindowControls";
 import { HostDirectoryDialog } from "../../features/workspaces/HostDirectoryDialog";
 import { observer } from "mobx-react-lite";
@@ -37,6 +38,7 @@ import styles from "./index.module.scss";
 
 export const AppShell = observer(function AppShell() {
   const store = useRootStore();
+  const show_message = useAppMessage();
   const [desktop_platform, setDesktopPlatform] = useState<DesktopPlatform>("unsupported");
   const [schedules_open, setSchedulesOpen] = useState(false);
   const [search_dialog_open, setSearchDialogOpen] = useState(false);
@@ -87,14 +89,32 @@ export const AppShell = observer(function AppShell() {
   else if (assistant_panel && !assistant_settings) assistant_panel_mode = "overlay";
   const right_slot_open = assistant_mode ? assistant_panel_inline
     : !right_slot_hidden && navigation.effective_right_sidebar_open;
+  let resource_workspace_mode: "inline" | "overlay" | "hidden" = "hidden";
+  if (!assistant_mode && !right_slot_hidden) {
+    if (navigation.effective_right_sidebar_open) resource_workspace_mode = "inline";
+    else if (navigation.right_sidebar_overlay_open) resource_workspace_mode = "overlay";
+  }
   const assistant_revision = store.assistants.navigation_revision;
   useEffect(() => { if (assistant_revision) setSchedulesOpen(false); }, [assistant_revision]);
   const assistant_client = store.local_connection.state === "connected" ? store.local_runtime_client : null;
   useEffect(() => {
     store.assistants.connect(assistant_client);
-    const unsubscribe = assistant_client && store.subscribeRuntimeEvents(assistant_client, store.assistants.observe);
-    return () => { unsubscribe?.(); store.assistants.connect(null); };
+    store.plugin_operations.connect(assistant_client);
+    const unsubscribe_assistants = assistant_client && store.subscribeRuntimeEvents(assistant_client, store.assistants.observe);
+    const unsubscribe_plugins = assistant_client && store.subscribeRuntimeEvents(assistant_client, store.plugin_operations.observeEvent);
+    return () => {
+      unsubscribe_assistants?.();
+      unsubscribe_plugins?.();
+      store.assistants.connect(null);
+      store.plugin_operations.connect(null);
+    };
   }, [store, assistant_client]);
+  const pending_plugin_notice = store.plugin_operations.notifications[0];
+  useEffect(() => {
+    if (!pending_plugin_notice) return;
+    show_message(pending_plugin_notice.text, pending_plugin_notice.kind);
+    store.plugin_operations.consumeNotification(pending_plugin_notice.id);
+  }, [pending_plugin_notice, show_message, store]);
   const sidebar_expanded = navigation.effective_left_sidebar_open;
   const assistant_debug = store.assistants.debug_open && store.assistants.debug_switch.enabled;
   function assistantMiddle() {
@@ -168,7 +188,7 @@ export const AppShell = observer(function AppShell() {
             mode={assistant_panel_mode}
           />
         )}
-        {<ResourceWorkspace key={store.reading_device ?? "local"} hidden={assistant_mode || right_slot_hidden || !navigation.effective_right_sidebar_open} overlay_root_ref={overlay_root_ref} />}
+        {<ResourceWorkspace key={store.reading_device ?? "local"} mode={resource_workspace_mode} on_close_overlay={() => store.closeRightSidebarOverlay()} overlay_root_ref={overlay_root_ref} />}
       </div>
       <div className={styles.window_controls} data-app-title-bar>
         <DesktopWindowControls />

@@ -13,6 +13,43 @@
 
 }
 
+.overlay_scrim {
+  position: fixed;
+  z-index: var(--ez-z-modal);
+  inset: 0;
+  background: var(--ez-overlay);
+}
+
+.workspace[data-overlay="true"] {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: calc(var(--ez-z-modal) + 1);
+  width: min(560px, calc(100vw - 48px));
+  max-width: 100vw;
+  box-shadow: var(--ez-shadow-shell);
+  animation: resource-overlay-in var(--ez-motion-sidebar-enter) var(--ez-ease-standard);
+}
+
+.overlay_close {
+  flex: 0 0 auto;
+  color: var(--ez-text-secondary);
+}
+
+@keyframes resource-overlay-in {
+  from {
+    transform: translateX(16px);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace[data-overlay="true"] {
+    animation: none;
+  }
+}
+
 .tab_bar {
   flex: 0 0 42px;
   display: flex;

@@ -94,12 +94,22 @@ fn discover_one(user_root: &Path, plugin: &StoredPlugin, result: &mut PluginMcpD
             .push(diagnostic(None, "plugin parameters are invalid"));
         return;
     };
-    let Some(software) = software else {
+    let Some(mut software) = software else {
         result
             .diagnostics
             .push(diagnostic(None, "plugin software paths are invalid"));
         return;
     };
+    for field in &manifest.external_software {
+        let missing = software
+            .get(&field.name)
+            .is_none_or(|value| value.trim().is_empty());
+        if missing
+            && let Some(detected) = assistant_runtime::detect_external_software_path(&field.name)
+        {
+            software.insert(field.name.clone(), detected);
+        }
+    }
     for name in &manifest.mcp {
         let Ok(key) = McpServerKey::new(name.clone()) else {
             result

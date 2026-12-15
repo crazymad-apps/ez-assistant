@@ -32,6 +32,7 @@ mod observation;
 mod permission;
 mod plugin;
 pub use cards::validate_plugin_ui;
+pub use plugin::detect_external_software_path;
 pub use storage::{
     MessageCardSnapshotWrite, NewMessageCard, StoredMessageCard, message_card_owner,
 };

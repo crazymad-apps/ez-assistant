@@ -158,7 +158,7 @@ export const ContextPanel = observer(function ContextPanel(props: ContextPanelPr
       return;
     }
     store.resource_workspace.openAttachment(`session:${session_id}`, attachment, attachments);
-    if (!store.navigation.effective_right_sidebar_open) store.toggleRightSidebar();
+    store.openRightSidebar();
   };
 
   const showAttachmentMenu = (

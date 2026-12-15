@@ -119,6 +119,18 @@
   white-space: nowrap;
 }
 
+.plugin_badge {
+  margin-left: auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--ez-primary-soft);
+  color: var(--ez-primary-text);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
 .session_scroll {
   flex: 1 1 auto;
   min-height: 0;

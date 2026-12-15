@@ -1,5 +1,9 @@
 @use '../../../../styles/fields';
 
+.setting_group {
+  display: grid;
+  gap: 6px;
+}
 .setting_field {
   display: flex;
   align-items: end;
@@ -11,9 +15,33 @@
   flex: 1;
   min-width: 0;
 }
+.field_header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
 .setting_field small {
   color: var(--ez-text-secondary);
   font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.field_help {
+  display: grid;
+  gap: 4px;
+  color: var(--ez-text-secondary);
+  font-size: var(--ez-font-small);
+  line-height: 1.5;
+}
+.field_help p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.field_help a {
+  color: var(--ez-primary-text);
+  overflow-wrap: anywhere;
 }
 .setting_field input {
   box-sizing: border-box;

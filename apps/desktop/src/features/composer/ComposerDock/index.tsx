@@ -1419,7 +1419,7 @@ const NewSessionDraftComposer = observer(function NewSessionDraftComposer({
           </footer>
         </Dialog>
         {store.runtime_client && agent_install && <PluginOperationDialog key={`${agent_install.revision}:${agent_request.current}`} client={store.runtime_client}
-          intent={{ type: 'install', packages: agent_install.install_candidates }} on_close={() => { setAgentInstall(null); }}
+          intent={{ type: 'install', packages: agent_install.install_candidates }} operations_store={store.plugin_operations} on_close={() => { setAgentInstall(null); }}
           on_complete={() => { store.showInteractionError('插件已安装。请关闭进度窗后再次发送，系统会重新核对依赖。'); }}
           on_retry={() => void retryAgentInstall()} />}
         <Dialog

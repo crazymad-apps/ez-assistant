@@ -2443,7 +2443,7 @@ export type PluginPackageState = "available" | "corrupt";
 
 export type PluginSettingsMutation = { "type": "set_enabled", enabled: boolean, } | { "type": "set_parameter", name: string, value: string | null, } | { "type": "set_software_path", name: string, value: string | null, };
 
-export type PluginSoftwareFieldSnapshot = { name: string, display_name: string, is_set: boolean, };
+export type PluginSoftwareFieldSnapshot = { name: string, display_name: string, is_set: boolean, instructions?: string, download_url?: string, configured_path?: string, detected_path?: string, };
 
 export type PluginUi = { entries: Array<PluginUiEntry>, };
 

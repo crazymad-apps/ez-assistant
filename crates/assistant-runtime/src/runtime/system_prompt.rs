@@ -75,8 +75,7 @@ pub(crate) struct PromptSources {
     pub(super) skill_package_source: Arc<dyn crate::SkillPackageSource>,
     pub(super) plugin: Arc<crate::plugin::PluginManager>,
     /// v0.37.0：生成时各助理的语音终端（ID 与名称）。
-    pub(super) terminals:
-        Arc<BTreeMap<AssistantId, Vec<(assistant_protocol::DeviceId, String)>>>,
+    pub(super) terminals: Arc<BTreeMap<AssistantId, Vec<(assistant_protocol::DeviceId, String)>>>,
 }
 
 impl PromptSources {

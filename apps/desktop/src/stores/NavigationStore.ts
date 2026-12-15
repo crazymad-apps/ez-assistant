@@ -38,6 +38,8 @@ export class NavigationStore {
   list_mode: "active" | "archived" = "active";
   left_sidebar_open = true;
   right_sidebar_open = true;
+  /** 窄窗口无法并排展示资源栏时，按需以右侧覆盖层展开的状态；窗口变宽后自动收起。 */
+  right_sidebar_overlay_open = false;
   /** 助理右侧栏的展开状态，与协作模式资源栏分开记忆；宽度与拖拽规则共用。 */
   assistant_panel_open = false;
   left_sidebar_width = LEFT_SIDEBAR_DEFAULT_WIDTH;
@@ -63,10 +65,13 @@ export class NavigationStore {
       list_mode: observable,
       left_sidebar_open: observable,
       right_sidebar_open: observable,
+      right_sidebar_overlay_open: observable,
       assistant_panel_open: observable,
       left_sidebar_width: observable,
       right_sidebar_width: observable,
       viewport_width: observable,
+      can_show_right_sidebar_inline: computed,
+      right_sidebar_visible: computed,
       effective_left_sidebar_open: computed,
       effective_right_sidebar_open: computed,
       effective_left_sidebar_width: computed,
@@ -92,6 +97,8 @@ export class NavigationStore {
       toggleWorkspace: action,
       toggleLeftSidebar: action,
       toggleRightSidebar: action,
+      openRightSidebar: action,
+      closeRightSidebarOverlay: action,
       setSidebarWidth: action,
       resetSidebarWidth: action,
       resetSidebarLayout: action,
@@ -120,6 +127,16 @@ export class NavigationStore {
 
   get current_conversation_location(): ConversationLocation | null {
     return this.conversation_history[this.conversation_history_index] ?? null;
+  }
+
+  get can_show_right_sidebar_inline(): boolean {
+    const left_width = this.left_sidebar_open ? this.left_sidebar_width : 0;
+    return this.viewport_width - left_width >= CONVERSATION_MIN_WIDTH + RIGHT_SIDEBAR_MIN_WIDTH;
+  }
+
+  get right_sidebar_visible(): boolean {
+    return this.effective_right_sidebar_open
+      || (!this.can_show_right_sidebar_inline && this.right_sidebar_overlay_open);
   }
 
   get effective_left_sidebar_open(): boolean {
@@ -342,11 +359,29 @@ export class NavigationStore {
 
   toggleLeftSidebar(): void {
     this.left_sidebar_open = !this.left_sidebar_open;
+    if (this.can_show_right_sidebar_inline) this.right_sidebar_overlay_open = false;
   }
 
   toggleRightSidebar(): void {
-    if (this.right_sidebar_open && !this.effective_right_sidebar_open) return;
+    if (!this.can_show_right_sidebar_inline) {
+      this.right_sidebar_overlay_open = !this.right_sidebar_overlay_open;
+      return;
+    }
+    this.right_sidebar_overlay_open = false;
     this.right_sidebar_open = !this.right_sidebar_open;
+  }
+
+  openRightSidebar(): void {
+    if (this.can_show_right_sidebar_inline) {
+      this.right_sidebar_overlay_open = false;
+      this.right_sidebar_open = true;
+    } else {
+      this.right_sidebar_overlay_open = true;
+    }
+  }
+
+  closeRightSidebarOverlay(): void {
+    this.right_sidebar_overlay_open = false;
   }
 
   setSidebarWidth(side: "left" | "right", width: number): void {
@@ -371,12 +406,14 @@ export class NavigationStore {
   resetSidebarLayout(): void {
     this.left_sidebar_open = true;
     this.right_sidebar_open = true;
+    this.right_sidebar_overlay_open = false;
     this.left_sidebar_width = LEFT_SIDEBAR_DEFAULT_WIDTH;
     this.right_sidebar_width = RIGHT_SIDEBAR_DEFAULT_WIDTH;
   }
 
   setViewportWidth(width: number): void {
     this.viewport_width = Math.max(0, Math.round(width));
+    if (this.can_show_right_sidebar_inline) this.right_sidebar_overlay_open = false;
   }
 
   requestConversationAnchor(message_id: MessageId, follow_output = false): void {
