@@ -11,6 +11,8 @@ use serde::Deserialize;
 
 use super::CenterClient;
 
+const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
+
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum PluginCenterError {
     #[error("center plugin catalog is unavailable")]
@@ -19,8 +21,46 @@ pub(crate) enum PluginCenterError {
     Changed,
     #[error("center plugin package is not listed")]
     NotListed,
+    #[error("center plugin was not found")]
+    NotFound,
+    #[error("center plugin does not support current platform")]
+    PlatformUnsupported,
+    #[error("center plugin requires a newer host version")]
+    HostVersionUnsupported,
+    #[error("center plugin does not provide required capabilities")]
+    CapabilityMissing,
     #[error("center plugin selection is invalid")]
     Invalid,
+}
+
+impl PluginCenterError {
+    pub(crate) fn user_message(&self) -> String {
+        match self {
+            Self::PlatformUnsupported => {
+                format!("当前平台（{}）暂不支持该插件。", current_platform_label())
+            }
+            Self::HostVersionUnsupported => format!(
+                "当前客户端版本（{}）低于该插件要求的最低版本，请先升级客户端。",
+                env!("CARGO_PKG_VERSION")
+            ),
+            Self::CapabilityMissing => "企业中心没有包含所需能力的插件版本。".to_owned(),
+            Self::NotListed => "该插件已下架或尚未上架。".to_owned(),
+            Self::NotFound => "企业中心未找到该插件。".to_owned(),
+            Self::Changed => "插件版本已变化，请刷新后重试。".to_owned(),
+            Self::Invalid => "企业中心返回的插件信息无效。".to_owned(),
+            Self::Unavailable => "企业中心插件服务暂时不可用，请稍后重试。".to_owned(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct CenterErrorEnvelope {
+    error: Option<CenterErrorBody>,
+}
+
+#[derive(Deserialize)]
+struct CenterErrorBody {
+    code: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -113,11 +153,8 @@ impl CenterClient {
         let response = self.client.post(url).bearer_auth(token.expose()).timeout(Duration::from_secs(15))
             .json(&serde_json::json!({"os": std::env::consts::OS, "arch": arch, "host_version": env!("CARGO_PKG_VERSION"), "required_skills": required_skills, "required_mcp": required_mcp}))
             .send().await.map_err(|_| PluginCenterError::Unavailable)?;
-        if response.status() == StatusCode::GONE {
-            return Err(PluginCenterError::NotListed);
-        }
         if !response.status().is_success() {
-            return Err(PluginCenterError::Unavailable);
+            return Err(classify_center_error(response).await);
         }
         if response
             .content_length()
@@ -198,6 +235,44 @@ impl CenterClient {
     }
 }
 
+fn current_platform_label() -> String {
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        "x86_64" => "x64",
+        other => other,
+    };
+    format!("{}/{}", std::env::consts::OS, arch)
+}
+
+async fn classify_center_error(response: Response) -> PluginCenterError {
+    let status = response.status();
+    let code = if response
+        .content_length()
+        .is_none_or(|size| size <= MAX_ERROR_BODY_BYTES as u64)
+    {
+        response
+            .bytes()
+            .await
+            .ok()
+            .filter(|bytes| bytes.len() <= MAX_ERROR_BODY_BYTES)
+            .and_then(|bytes| serde_json::from_slice::<CenterErrorEnvelope>(&bytes).ok())
+            .and_then(|envelope| envelope.error)
+            .and_then(|error| error.code)
+    } else {
+        None
+    };
+    match (status, code.as_deref()) {
+        (_, Some("PLATFORM_UNSUPPORTED")) => PluginCenterError::PlatformUnsupported,
+        (_, Some("HOST_VERSION_UNSUPPORTED")) => PluginCenterError::HostVersionUnsupported,
+        (_, Some("CAPABILITY_MISSING")) => PluginCenterError::CapabilityMissing,
+        (StatusCode::GONE, _) | (_, Some("PLUGIN_DEPRECATED" | "PLUGIN_UNPUBLISHED")) => {
+            PluginCenterError::NotListed
+        }
+        (StatusCode::NOT_FOUND, _) | (_, Some("PLUGIN_NOT_FOUND")) => PluginCenterError::NotFound,
+        _ => PluginCenterError::Unavailable,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -222,6 +297,8 @@ mod tests {
                     async move { Json(serde_json::json!([{
                         "name":"document-tools", "display_name":"Document Tools", "description":"",
                         "versions":[{"version":"1.0.0", "sha256":market_sha,
+                            "platforms":[{"os":"macos","arch":"arm64"},{"os":"linux","arch":"x64"}],
+                            "min_host_version":"0.34.0",
                             "size_bytes":7, "archive_format":"tar_gzip", "skills":["document-review"], "mcp":[]}]
                     }])) }
                 }),
@@ -271,6 +348,13 @@ mod tests {
         let token = SecretValue::new("test-token".into());
         let market = client.list_plugins(&token).await.unwrap();
         assert_eq!(market.plugins[0].name, "document-tools");
+        let platforms = market.plugins[0].versions[0].platforms.as_ref().unwrap();
+        assert_eq!(platforms.len(), 2);
+        assert_eq!(platforms[1].os, "linux");
+        assert_eq!(
+            market.plugins[0].versions[0].min_host_version.as_deref(),
+            Some("0.34.0")
+        );
         let selection = client
             .resolve_plugin_with_requirements(
                 &token,
@@ -302,6 +386,90 @@ mod tests {
             client.download_plugin(&token, &stale).await,
             Err(PluginCenterError::Changed)
         ));
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn resolve_plugin_classifies_center_rejection_codes() {
+        let router = Router::new()
+            .route(
+                "/api/runtime/plugins/no-linux/resolve",
+                post(|| async {
+                    (
+                        StatusCode::CONFLICT,
+                        Json(serde_json::json!({"error":{"code":"PLATFORM_UNSUPPORTED","message":"没有支持目标平台的版本。"}})),
+                    )
+                }),
+            )
+            .route(
+                "/api/runtime/plugins/too-new/resolve",
+                post(|| async {
+                    (
+                        StatusCode::CONFLICT,
+                        Json(serde_json::json!({"error":{"code":"HOST_VERSION_UNSUPPORTED","message":"没有兼容目标 Host 版本的插件包。"}})),
+                    )
+                }),
+            )
+            .route(
+                "/api/runtime/plugins/missing-cap/resolve",
+                post(|| async {
+                    (
+                        StatusCode::CONFLICT,
+                        Json(serde_json::json!({"error":{"code":"CAPABILITY_MISSING","message":"没有包含所需能力的插件包。"}})),
+                    )
+                }),
+            )
+            .route(
+                "/api/runtime/plugins/gone/resolve",
+                post(|| async {
+                    (
+                        StatusCode::GONE,
+                        Json(serde_json::json!({"error":{"code":"PLUGIN_DEPRECATED","message":"插件已下架。"}})),
+                    )
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let client = CenterClient::new(format!("http://{address}")).unwrap();
+        let token = SecretValue::new("test-token".into());
+        let user = crate::access::enterprise::UserKey {
+            center_id: "center-test".into(),
+            organization_id: "org-test".into(),
+            user_id: 1,
+        };
+        let platform_err = client
+            .resolve_plugin(&token, &user, "no-linux", None)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            platform_err,
+            PluginCenterError::PlatformUnsupported
+        ));
+        assert!(platform_err.user_message().contains("暂不支持该插件"));
+        let version_err = client
+            .resolve_plugin(&token, &user, "too-new", None)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            version_err,
+            PluginCenterError::HostVersionUnsupported
+        ));
+        assert!(
+            version_err
+                .user_message()
+                .contains("低于该插件要求的最低版本")
+        );
+        let cap_err = client
+            .resolve_plugin(&token, &user, "missing-cap", None)
+            .await
+            .unwrap_err();
+        assert!(matches!(cap_err, PluginCenterError::CapabilityMissing));
+        let gone_err = client
+            .resolve_plugin(&token, &user, "gone", None)
+            .await
+            .unwrap_err();
+        assert!(matches!(gone_err, PluginCenterError::NotListed));
         task.abort();
     }
 }

@@ -689,7 +689,10 @@ fn sync_directory(path: &Path) -> Result<(), PluginFileError> {
 
 fn package_error(error: PackageError) -> PluginFileError {
     match error {
-        PackageError::Invalid | PackageError::TooLarge => PluginFileError::Invalid,
+        PackageError::Invalid
+        | PackageError::TooLarge
+        | PackageError::UnsupportedPlatform { .. }
+        | PackageError::UnsupportedHostVersion { .. } => PluginFileError::Invalid,
         PackageError::Cancelled => PluginFileError::Cancelled,
         PackageError::Io(_) => PluginFileError::Unavailable,
     }
@@ -748,10 +751,13 @@ fn center_error(
     use crate::access::enterprise::client::plugins::PluginCenterError;
     match error {
         PluginCenterError::Changed => PluginFileError::Changed,
-        PluginCenterError::Invalid => PluginFileError::Invalid,
-        PluginCenterError::NotListed | PluginCenterError::Unavailable => {
-            PluginFileError::Unavailable
-        }
+        PluginCenterError::Invalid
+        | PluginCenterError::PlatformUnsupported
+        | PluginCenterError::HostVersionUnsupported
+        | PluginCenterError::CapabilityMissing => PluginFileError::Invalid,
+        PluginCenterError::NotListed
+        | PluginCenterError::NotFound
+        | PluginCenterError::Unavailable => PluginFileError::Unavailable,
     }
 }
 

@@ -231,7 +231,7 @@ pub use plugin::{
     PluginConfigFilesSnapshot, PluginConfigurationFieldSnapshot, PluginListSnapshot,
     PluginMarketEntry, PluginMarketSnapshot, PluginMarketVersion, PluginOperationKind,
     PluginOperationRequest, PluginOperationSnapshot, PluginOperationStatus, PluginPackageOrigin,
-    PluginPackageSelection, PluginPackageState, PluginSettingsMutation,
+    PluginPackageSelection, PluginPackageState, PluginPlatform, PluginSettingsMutation,
     PluginSoftwareFieldSnapshot, ResolvePluginPackageRequest, UninstallPluginRequest,
 };
 pub use product::{

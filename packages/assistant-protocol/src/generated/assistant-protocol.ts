@@ -2418,7 +2418,7 @@ export type PluginMarketEntry = { name: string, display_name: string, descriptio
 
 export type PluginMarketSnapshot = { plugins: Array<PluginMarketEntry>, };
 
-export type PluginMarketVersion = { version: string, sha256: string, size_bytes: number, archive_format: PluginArchiveFormat, skills: Array<string>, mcp: Array<string>, };
+export type PluginMarketVersion = { version: string, sha256: string, size_bytes: number, archive_format: PluginArchiveFormat, platforms?: Array<PluginPlatform>, min_host_version?: string, skills: Array<string>, mcp: Array<string>, };
 
 export type PluginOperationKind = "install" | "update" | "uninstall";
 
@@ -2440,6 +2440,8 @@ export type PluginPackageOrigin = { "type": "upload" } | { "type": "center", cen
 export type PluginPackageSelection = { name: string, version: string, sha256: string, size_bytes: number, format: PluginArchiveFormat, origin: PluginPackageOrigin, expected_active_sha256: string | null, };
 
 export type PluginPackageState = "available" | "corrupt";
+
+export type PluginPlatform = { os: string, arch: string, };
 
 export type PluginSettingsMutation = { "type": "set_enabled", enabled: boolean, } | { "type": "set_parameter", name: string, value: string | null, } | { "type": "set_software_path", name: string, value: string | null, };
 

@@ -55,7 +55,7 @@ pub(crate) struct PluginManifest {
     description: String,
     pub(crate) version: String,
     pub(crate) platforms: Vec<Platform>,
-    min_host_version: String,
+    pub(crate) min_host_version: String,
     pub(crate) skills: Vec<String>,
     pub(crate) mcp: Vec<String>,
     pub(crate) configuration: Vec<Configuration>,

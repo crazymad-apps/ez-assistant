@@ -216,6 +216,31 @@ async fn dispatch(
     delete_deadline: tokio::time::Instant,
 ) -> Result<(HostCommandResult, bool), RuntimeErrorInfo> {
     match command {
+        HostCommand::Runtime(RuntimeCommand::ResolvePluginPackage(request)) => {
+            let key = permit
+                .user_key()
+                .ok_or_else(|| RuntimeError::PluginPackageUnavailable.to_protocol_info())?;
+            let (center, token) = state
+                .access
+                .credentials
+                .current_plugin_center(key)
+                .map_err(|_| RuntimeError::PluginPackageUnavailable.to_protocol_info())?;
+            let selected = center
+                .resolve_plugin(&token, key, &request.name, request.expected_active_sha256)
+                .await
+                .map_err(|error| {
+                    RuntimeErrorInfo::new(
+                        assistant_protocol::RuntimeErrorCode::PluginPackageUnavailable,
+                        error.user_message(),
+                    )
+                })?;
+            Ok((
+                HostCommandResult::Runtime(Box::new(RuntimeCommandResult::ResolvePluginPackage(
+                    selected,
+                ))),
+                false,
+            ))
+        }
         HostCommand::Runtime(command) => {
             dispatch_runtime(state, services, command, &permit, delete_deadline)
                 .await
@@ -718,21 +743,7 @@ async fn dispatch_runtime(
                 .map_err(|_| RuntimeError::PluginPackageUnavailable)?;
             (RuntimeCommandResult::ListPluginMarket(market), false)
         }
-        RuntimeCommand::ResolvePluginPackage(request) => {
-            let key = permit
-                .user_key()
-                .ok_or(RuntimeError::PluginPackageUnavailable)?;
-            let (center, token) = state
-                .access
-                .credentials
-                .current_plugin_center(key)
-                .map_err(|_| RuntimeError::PluginPackageUnavailable)?;
-            let selected = center
-                .resolve_plugin(&token, key, &request.name, request.expected_active_sha256)
-                .await
-                .map_err(|_| RuntimeError::PluginPackageUnavailable)?;
-            (RuntimeCommandResult::ResolvePluginPackage(selected), false)
-        }
+        RuntimeCommand::ResolvePluginPackage(_) => unreachable!("handled in dispatch"),
         RuntimeCommand::BeginPluginInstall(request) => {
             if request
                 .packages
