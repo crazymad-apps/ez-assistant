@@ -1,3 +1,4 @@
+import { Checkbox } from "../../../components/Checkbox";
 import { useState } from "react";
 import { observer } from "mobx-react-lite";
 import { SelectionPopover } from "../../../components/SelectionPopover";
@@ -26,7 +27,7 @@ export const FeedbackForm = observer(function FeedbackForm({ store }: { store: F
       {draft.kind === "plugin" && text("version", "实际使用版本", 64)}
       {draft.kind === "knowledge" && <>
         {!draft.reference.trim() && <p className={styles.hint}>将按名称记录，后续可人工核对。</p>}
-        <label className={styles.checkbox}><input type="checkbox" checked={draft.specific} onChange={(event) => store.edit({ specific: event.target.checked, content_ref: "", location: "" })} />针对具体内容</label>
+        <label className={styles.checkbox}><Checkbox checked={draft.specific} onChange={(event) => store.edit({ specific: event.target.checked, content_ref: "", location: "" })} />针对具体内容</label>
       </>}
       {draft.kind && (draft.kind !== "knowledge" || draft.specific) && <>
         {draft.kind === "knowledge" && text("content_ref", "文档或条目标识", 512)}

@@ -34,12 +34,24 @@ pub use mcp::{
     McpUiResourceMeta, McpUiResourceSummary, ReadMcpUiResourceRequest, ReadMcpUiResourceResult,
 };
 pub use ui::*;
+mod assistant;
+mod assistant_channel;
+pub use assistant_channel::*;
+mod assistant_debug;
+pub use assistant_debug::*;
+mod assistant_group;
+pub use assistant_group::*;
 mod memory;
 mod model_management;
 mod permission;
 mod plugin;
 mod product;
 mod resource;
+pub use assistant::*;
+pub use id::{
+    AssistantChannelId, AssistantConfirmationId, AssistantContactId, AssistantFileId,
+    AssistantGroupId, AssistantId, AssistantMessageId,
+};
 mod sidebar;
 mod skill;
 pub use sidebar::{
@@ -56,9 +68,10 @@ pub use schedule::{
     ReadScheduleBackgroundOutputRequest, RunScheduleNowRequest, RunScheduleNowResult,
     ScheduleAction, ScheduleAgentResult, ScheduleBackgroundExit, ScheduleBackgroundTarget,
     ScheduleConfiguration, ScheduleDelivery, ScheduleExecution, ScheduleExecutionReason,
-    ScheduleExecutionStatus, ScheduleExecutionSummary, ScheduleExecutionTarget, ScheduleResultFile,
-    ScheduleRule, ScheduleScriptResult, ScheduleSettings, ScheduleSnapshot, ScheduleTarget,
-    ScheduleWeekday, SetScheduleEnabledRequest, UpdateScheduleRequest,
+    ScheduleExecutionStatus, ScheduleExecutionSummary, ScheduleExecutionTarget, ScheduleOwner,
+    ScheduleReportTarget, ScheduleResultFile, ScheduleRule, ScheduleScriptResult, ScheduleSettings,
+    ScheduleSnapshot, ScheduleTarget, ScheduleWeekday, SetScheduleEnabledRequest,
+    UpdateScheduleRequest,
 };
 
 pub use compatibility::{
@@ -104,34 +117,32 @@ pub use command::{
     DeleteSessionImpact, DeleteSessionRequest, DeleteSessionResult, ForkSessionRequest,
     ForkSessionResult, GenerateSessionTitleRequest, GenerateSessionTitleResult,
     GetAttachmentRequest, GetAttachmentResult, GetChildTaskRequest, GetChildTaskResult,
-    GetConfigStatusRequest, GetConfigStatusResult, GetControllerPromptRequest,
-    GetControllerPromptResult, GetMemoryCapabilitiesRequest, GetMemoryCapabilitiesResult,
-    GetPermissionDocumentRequest, GetPermissionDocumentResult, GetPersonaRequest, GetPersonaResult,
-    GetRunRequest, GetRunResult, GetSessionMaterializationRequest, GetSessionMaterializationResult,
-    GetSessionRequest, GetSessionResult, GetSkillDetailRequest, GetSkillDetailResult,
-    GetSystemContextRequest, GetSystemContextResult, GetUserMessageEditRequest,
-    GetUserMessageEditResult, GetWorkspaceRequest, GetWorkspaceResult, InputDelivery,
-    InterveneQueuedInputRequest, InterventionNotExecuted, ListArtifactsRequest,
-    ListArtifactsResult, ListAttachmentsRequest, ListAttachmentsResult, ListChildTasksRequest,
-    ListChildTasksResult, ListPendingApprovalsRequest, ListPendingApprovalsResult,
-    ListPinnedMemoriesRequest, ListPinnedMemoriesResult, ListRunsRequest, ListRunsResult,
-    ListSessionsRequest, ListSessionsResult, ListSkillsRequest, ListSkillsResult,
-    ListWorkspacesRequest, ListWorkspacesResult, PinnedMemoryMutationResult,
-    PrepareDeleteSessionRequest, PrepareDeleteSessionResult, ReenterFromUserMessageRequest,
-    ReenterFromUserMessageResult, RegisterWorkspaceRequest, RegisterWorkspaceResult,
-    ReloadConfigRequest, ReloadConfigResult, ReloadControllerPermissionsRequest,
-    ReloadControllerPermissionsResult, ReloadPermissionsRequest, ReloadPermissionsResult,
-    RemoveWorkspaceRequest, RemoveWorkspaceResult, RenameSessionRequest, RenameSessionResult,
+    GetConfigStatusRequest, GetConfigStatusResult, GetMemoryCapabilitiesRequest,
+    GetMemoryCapabilitiesResult, GetPermissionDocumentRequest, GetPermissionDocumentResult,
+    GetPersonaRequest, GetPersonaResult, GetRunRequest, GetRunResult,
+    GetSessionMaterializationRequest, GetSessionMaterializationResult, GetSessionRequest,
+    GetSessionResult, GetSkillDetailRequest, GetSkillDetailResult, GetSystemContextRequest,
+    GetSystemContextResult, GetUserMessageEditRequest, GetUserMessageEditResult,
+    GetWorkspaceRequest, GetWorkspaceResult, InputDelivery, InterveneQueuedInputRequest,
+    InterventionNotExecuted, ListArtifactsRequest, ListArtifactsResult, ListAttachmentsRequest,
+    ListAttachmentsResult, ListChildTasksRequest, ListChildTasksResult,
+    ListPendingApprovalsRequest, ListPendingApprovalsResult, ListPinnedMemoriesRequest,
+    ListPinnedMemoriesResult, ListRunsRequest, ListRunsResult, ListSessionsRequest,
+    ListSessionsResult, ListSkillsRequest, ListSkillsResult, ListWorkspacesRequest,
+    ListWorkspacesResult, PinnedMemoryMutationResult, PrepareDeleteSessionRequest,
+    PrepareDeleteSessionResult, ReenterFromUserMessageRequest, ReenterFromUserMessageResult,
+    RegisterWorkspaceRequest, RegisterWorkspaceResult, ReloadConfigRequest, ReloadConfigResult,
+    ReloadControllerPermissionsRequest, ReloadControllerPermissionsResult,
+    ReloadPermissionsRequest, ReloadPermissionsResult, RemoveWorkspaceRequest,
+    RemoveWorkspaceResult, RenameSessionRequest, RenameSessionResult,
     ReplacePermissionDocumentRequest, ReplacePermissionDocumentResult, RestoreSessionRequest,
     RestoreSessionResult, RestoreWorkspaceRequest, RestoreWorkspaceResult, ResumeGoalRequest,
     ResumeGoalResult, ResumeSessionRequest, ResumeSessionResult, RetryRunRequest, RetryRunResult,
     RuntimeCommand, RuntimeCommandResult, SecretValue, SessionHistoryCleanupStatus,
-    SetAuxiliaryVisionModelRequest, SetControllerPromptRequest, SetControllerPromptResult,
-    SetCurrentControllerOutputHostingRequest, SetCurrentControllerOutputHostingResult,
-    SetDefaultModelRequest, SetMessageFeedbackRequest, SetMessageFeedbackResult, SetPersonaRequest,
-    SetPersonaResult, SetSessionApprovalModeRequest, SetSessionApprovalModeResult,
-    SetSessionModelRequest, SetSessionModelResult, SetSessionPinnedRequest, SetSessionPinnedResult,
-    SetSessionProxyRequest, SetSessionProxyResult, SetSessionReasoningEffortRequest,
+    SetAuxiliaryVisionModelRequest, SetDefaultModelRequest, SetMessageFeedbackRequest,
+    SetMessageFeedbackResult, SetPersonaRequest, SetPersonaResult, SetSessionApprovalModeRequest,
+    SetSessionApprovalModeResult, SetSessionModelRequest, SetSessionModelResult,
+    SetSessionPinnedRequest, SetSessionPinnedResult, SetSessionReasoningEffortRequest,
     SetSessionReasoningEffortResult, SetSessionVariantRequest, SetSessionVariantResult,
     SetSkillEnabledRequest, SetSkillEnabledResult, ShutdownRuntimeRequest, ShutdownRuntimeResult,
     StopGoalRequest, StopGoalResult, SubmitInputMode, SubmitInputRequest, SubmitInputResult,
@@ -150,21 +161,22 @@ pub use custom_agent::{
     PreparedCustomAgentSnapshot, SavePersonalAgentRequest,
 };
 pub use device_gateway::{
-    AsrConfigurationSnapshot, AsrProfileSnapshot, CloseDevicePairingWindowRequest,
-    ConfirmDevicePairingRequest, ConnectDiscoveredDeviceRequest, DeleteSpeechProfileRequest,
-    DeviceCapabilitiesSnapshot, DeviceConnectionSnapshot, DeviceConsoleModeSnapshot,
-    DeviceConsoleSnapshot, DeviceGatewayCommand, DeviceGatewayCommandResult, DeviceGatewayEvent,
-    DeviceGatewayMutationResult, DeviceGatewaySnapshot, DeviceLifecycleSnapshot,
-    DevicePairingModeSnapshot, DevicePairingWindowSnapshot, DeviceSpeechServicesSnapshot,
-    DeviceSummarySnapshot, DiscoveredDeviceSnapshot, GetDeviceGatewaySnapshotRequest,
-    GetSpeechConfigurationRequest, OpenDevicePairingWindowRequest, PendingDevicePairingSnapshot,
-    RejectDevicePairingRequest, RenameDeviceRequest, RevokeDeviceRequest, SaveAsrProfileRequest,
-    SaveTtsProfileRequest, SetActiveSpeechProfileRequest, SetDeviceAccessEnabledRequest,
-    SpeechCapabilityKind, SpeechConfigurationSnapshot, SpeechProviderKind,
-    SpeechServiceStatusSnapshot, TestAsrConfigurationRequest, TestAsrConfigurationResult,
-    TestTtsConfigurationRequest, TestTtsConfigurationResult, TtsConfigurationSnapshot,
-    TtsProfileSnapshot, UpdateAsrConfigurationInput, UpdateSpeechConfigurationRequest,
-    UpdateSpeechConfigurationResult, UpdateTtsConfigurationInput,
+    AsrConfigurationSnapshot, AsrProfileSnapshot, AssignDeviceRequest,
+    CloseDevicePairingWindowRequest, ConfirmDevicePairingRequest, ConnectDiscoveredDeviceRequest,
+    DeleteSpeechProfileRequest, DeviceCapabilitiesSnapshot, DeviceConnectionSnapshot,
+    DeviceConsoleModeSnapshot, DeviceConsoleSnapshot, DeviceGatewayCommand,
+    DeviceGatewayCommandResult, DeviceGatewayEvent, DeviceGatewayMutationResult,
+    DeviceGatewaySnapshot, DeviceLifecycleSnapshot, DevicePairingModeSnapshot,
+    DevicePairingWindowSnapshot, DeviceSpeechServicesSnapshot, DeviceSummarySnapshot,
+    DiscoveredDeviceSnapshot, GetDeviceGatewaySnapshotRequest, GetSpeechConfigurationRequest,
+    OpenDevicePairingWindowRequest, PendingDevicePairingSnapshot, RejectDevicePairingRequest,
+    RenameDeviceRequest, RevokeDeviceRequest, SaveAsrProfileRequest, SaveTtsProfileRequest,
+    SetActiveSpeechProfileRequest, SetDeviceAccessEnabledRequest, SpeechCapabilityKind,
+    SpeechConfigurationSnapshot, SpeechProviderKind, SpeechServiceStatusSnapshot,
+    TestAsrConfigurationRequest, TestAsrConfigurationResult, TestTtsConfigurationRequest,
+    TestTtsConfigurationResult, TtsConfigurationSnapshot, TtsProfileSnapshot,
+    UpdateAsrConfigurationInput, UpdateSpeechConfigurationRequest, UpdateSpeechConfigurationResult,
+    UpdateTtsConfigurationInput,
 };
 pub use error::{ModelFailureKind, RuntimeErrorCode, RuntimeErrorInfo};
 pub use event::{
@@ -201,9 +213,8 @@ pub use mcp::{
     TestMcpServerResult,
 };
 pub use memory::{
-    ControllerPromptSnapshot, MemoryAttributeValue, MemoryCapabilities, PersonaSnapshot,
-    PinnedMemoryCollectionSnapshot, PinnedMemoryCreatedBy, PinnedMemorySnapshot,
-    SystemContextSnapshot,
+    MemoryAttributeValue, MemoryCapabilities, PersonaSnapshot, PinnedMemoryCollectionSnapshot,
+    PinnedMemoryCreatedBy, PinnedMemorySnapshot, SystemContextSnapshot,
 };
 pub use permission::{
     CreatePermissionGrantRequest, CreatePermissionGrantResult, ListPermissionGrantsRequest,
@@ -238,20 +249,20 @@ pub use product::{
     GetConversationRecallWindowRequest, GetConversationRecallWindowResult, GetSessionViewRequest,
     GetSessionViewResult, GetToolDetailRequest, GetToolDetailResult, GoalBudgetSnapshot,
     GoalPauseReasonSnapshot, GoalSnapshot, GoalStateSnapshot, ImageHandlingMode,
-    ImageInspectionDetailSnapshot, InputModalitySnapshot, InterruptRunRequest, InterruptRunResult,
-    ListConversationNavigationRequest, ListConversationNavigationResult,
-    ListConversationPageRequest, ListConversationPageResult, MessageFeedback, ObservedSnapshot,
-    OutputPreferenceSnapshot, PrioritizeQueuedInputRequest, PrioritizeQueuedInputResult,
-    QueueExecutionState, QueueSnapshot, QueuedInputSnapshot, QuotedTextSnapshot,
-    QuotedTextSourceRoleSnapshot, ReasoningEffortOptionSnapshot, ReasoningPartSnapshot,
-    ReasoningSource, RecallNavigationTarget, RecallToolDetailFailure, RecallToolDetailItem,
-    RecallToolDetailSnapshot, RejectApprovalAndStopRunRequest, RejectApprovalAndStopRunResult,
-    ResumeQueuedInputRequest, ResumeQueuedInputResult, SearchConversationHistoryRequest,
-    SearchConversationHistoryResult, SessionGroup, SessionGroupRequest, SessionGroupSnapshot,
-    SessionUsageSnapshot, SessionViewSnapshot, SessionWorkspaceSnapshot, TodoItemStatusSnapshot,
-    ToolDetailSnapshot, ToolEventSnapshot, ToolFileReference, ToolFileResourceOrigin,
-    ToolFileResourceState, ToolInputProjection, ToolInputSnapshot, UsageTotals,
-    UserMessageSnapshot, WorkPlanItemSnapshot, WorkPlanSnapshot,
+    ImageInspectionDetailSnapshot, InputModalitySnapshot, InternalContextPartSnapshot,
+    InterruptRunRequest, InterruptRunResult, ListConversationNavigationRequest,
+    ListConversationNavigationResult, ListConversationPageRequest, ListConversationPageResult,
+    MessageFeedback, ObservedSnapshot, OutputPreferenceSnapshot, PrioritizeQueuedInputRequest,
+    PrioritizeQueuedInputResult, QueueExecutionState, QueueSnapshot, QueuedInputSnapshot,
+    QuotedTextSnapshot, QuotedTextSourceRoleSnapshot, ReasoningEffortOptionSnapshot,
+    ReasoningPartSnapshot, ReasoningSource, RecallNavigationTarget, RecallToolDetailFailure,
+    RecallToolDetailItem, RecallToolDetailSnapshot, RejectApprovalAndStopRunRequest,
+    RejectApprovalAndStopRunResult, ResumeQueuedInputRequest, ResumeQueuedInputResult,
+    SearchConversationHistoryRequest, SearchConversationHistoryResult, SessionGroup,
+    SessionGroupRequest, SessionGroupSnapshot, SessionUsageSnapshot, SessionViewSnapshot,
+    SessionWorkspaceSnapshot, TodoItemStatusSnapshot, ToolDetailSnapshot, ToolEventSnapshot,
+    ToolFileReference, ToolFileResourceOrigin, ToolFileResourceState, ToolInputProjection,
+    ToolInputSnapshot, UsageTotals, UserMessageSnapshot, WorkPlanItemSnapshot, WorkPlanSnapshot,
 };
 pub use resource::{
     HostFileEntry, HostFileRequest, ListHostFilesRequest, ListHostFilesResult,

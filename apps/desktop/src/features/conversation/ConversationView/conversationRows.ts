@@ -36,6 +36,8 @@ export function groupConversationTurns(
       rows.push({ type: "user", message: item });
       continue;
     }
+    // 仅助理调试读取返回内部内容；调试页另行渲染，普通会话视图不会收到。
+    if (item.type === "internal_context") continue;
     const previous = rows.at(-1);
     const can_join_previous = previous?.type === "assistant_turn"
       && (

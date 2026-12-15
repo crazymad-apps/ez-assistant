@@ -281,6 +281,8 @@ impl RunRecord {
 
 /// 当前活动 Run 的执行控制句柄；Session 终态后立即清除。
 pub(crate) struct ActiveRun {
+    /// 工作会话交付声明沿用本轮冻结的文件根与读取能力。
+    pub(crate) report_files: Option<Arc<dyn crate::ArtifactFiles>>,
     pub(crate) run_id: RunId,
     pub(crate) cancellation: CancellationToken,
     pub(crate) goal_signal_latch: Option<Arc<crate::goal::GoalRunSignalLatch>>,

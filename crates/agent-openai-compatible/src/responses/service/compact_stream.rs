@@ -33,18 +33,14 @@ impl OpenAiResponsesService {
                     trace: context.trace.clone(),
                     method: "POST".into(),
                     url: join_endpoint(&self.base_url, "responses"),
-                    headers: vec![
+                    headers: self.credential.headers(vec![
                         ("content-type".into(), "application/json".into()),
                         ("accept".into(), "text/event-stream".into()),
                         (
                             "x-codex-beta-features".into(),
                             "remote_compaction_v2".into(),
                         ),
-                        (
-                            "authorization".into(),
-                            self.credential.authorization_header(),
-                        ),
-                    ],
+                    ]),
                     body: serde_json::to_vec(&body)
                         .map_err(|_| invalid("compact request encoding failed"))?,
                 })

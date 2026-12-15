@@ -21,7 +21,7 @@ agent-core = { path = "../../crates/agent-core" }
 agent-model = { path = "../../crates/agent-model" }
 agent-memory = { path = "../../crates/agent-memory" }
 agent-openai-compatible = { path = "../../crates/agent-openai-compatible" }
-agent-sdk = { path = "../../crates/agent-sdk" }
+agent-sdk = { path = "../../crates/agent-sdk", features = ["providers"] }
 agent-tools = { path = "../../crates/agent-tools" }
 agent-tools-local = { path = "../../crates/agent-tools-local" }
 agent-types = { path = "../../crates/agent-types" }
@@ -45,7 +45,7 @@ pakery-crypto = { version = "0.2.1", default-features = false, features = ["std"
 pakery-spake2 = { version = "0.2.1", features = ["os_rng"] }
 rand_core.workspace = true
 rcgen.workspace = true
-reqwest.workspace = true
+reqwest = { workspace = true, features = ["multipart"] }
 sse-stream = "0.2.5"
 rmcp = { workspace = true, features = ["server", "transport-io"] }
 httpdate = "1.0.3"
@@ -60,9 +60,12 @@ serde_json = { workspace = true, features = ["raw_value"] }
 serde-saphyr = { version = "1.1.0", default-features = false, features = ["deserialize"] }
 sha2.workspace = true
 crc32fast = "1.5.0"
+# 飞书长连接的二进制帧；只用派生宏，不需要 protoc。
+prost = "0.14.6"
 flate2 = { version = "1.1.2", default-features = false, features = ["zlib-rs"] }
 tar = { version = "0.4.46", default-features = false }
 unicode-normalization = "0.1.24"
+quick-xml.workspace = true
 zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 ed25519-dalek = "3.0.0"
 thiserror.workspace = true

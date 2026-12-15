@@ -58,6 +58,11 @@ use crate::{
 };
 
 mod adapter;
+mod assistant;
+mod assistant_channel;
+mod assistant_chat;
+mod assistant_collaboration;
+mod attachment_import;
 mod card;
 mod child_task;
 mod context;
@@ -66,9 +71,11 @@ mod custom_agent;
 mod feedback;
 mod global_state;
 mod goal;
+mod group;
 mod history;
 mod input;
 mod lifecycle;
+mod matter;
 mod model_management;
 mod plugin;
 mod recovery;
@@ -129,6 +136,15 @@ impl InputIdentity {
 
 #[derive(Default)]
 struct State {
+    assistant_avatars: BTreeMap<assistant_protocol::AssistantId, crate::StoredAssistantAvatar>,
+    peer_messages: BTreeMap<assistant_protocol::AssistantMessageId, crate::PeerSend>,
+    paused_chains: BTreeMap<InputId, crate::config::CollaborationLimit>,
+    chat_messages: Vec<assistant_chat::Message>,
+    chat_deliveries: Vec<assistant_chat::Delivery>,
+    chat_files: BTreeMap<assistant_protocol::AssistantFileId, assistant_chat::File>,
+    assistants: BTreeMap<assistant_protocol::AssistantId, (crate::StoredAssistant, IdempotencyKey)>,
+    channels: BTreeMap<assistant_protocol::AssistantChannelId, crate::StoredAssistantChannel>,
+    contacts: BTreeMap<assistant_protocol::AssistantContactId, crate::StoredAssistantContact>,
     schedules: BTreeMap<assistant_protocol::ScheduleId, super::StoredSchedule>,
     schedule_executions: BTreeMap<assistant_protocol::ScheduleExecutionId, schedules::Execution>,
     sidebar: sidebar::SidebarOrders,
@@ -142,15 +158,25 @@ struct State {
         BTreeMap<assistant_protocol::ModelSelection, assistant_protocol::ModelFixedConfig>,
     devices: BTreeMap<assistant_protocol::DeviceId, PairedDevice>,
     persona: PersonaSnapshot,
-    controller_prompt: crate::ControllerPromptSnapshot,
     permission_grants: BTreeMap<String, crate::StoredPermissionGrant>,
     pinned_collection_revision: u64,
     pinned_memories: BTreeMap<String, StoredPinnedMemory>,
+    /// 助理私有记忆：集合修订与条目，随助理删除一起移除。
+    assistant_memories:
+        BTreeMap<assistant_protocol::AssistantId, (u64, BTreeMap<String, StoredPinnedMemory>)>,
+    /// 助理事项与汇总进度，随助理删除一起移除。
+    matters: BTreeMap<String, crate::StoredMatter>,
+    matter_digests: BTreeMap<assistant_protocol::AssistantId, matter::DigestProgress>,
+    /// 内置群、群消息与转交记录；删除助理只移出成员。
+    groups: BTreeMap<assistant_protocol::AssistantGroupId, group::Group>,
+    group_messages: Vec<group::Message>,
+    group_files: BTreeMap<assistant_protocol::AssistantFileId, group::GroupFile>,
     skill_name_states: BTreeMap<SkillName, SkillNameState>,
     custom_agents: BTreeMap<String, StoredCustomAgent>,
     plugins: BTreeMap<String, StoredPlugin>,
     plugin_operations: BTreeMap<IdempotencyKey, StoredPluginOperation>,
     workspaces: BTreeMap<WorkspaceId, StoredWorkspace>,
+    file_imports: BTreeMap<AttachmentId, AttachmentId>,
     attachments: BTreeMap<AttachmentId, StoredAttachment>,
     sessions: BTreeMap<SessionId, StoredSession>,
     // 最小幂等身份；原历史清空后仍保留，防止后续输入冒充原物化结果。
@@ -447,7 +473,16 @@ fn validate_volatile_proxy_report(
         .sessions
         .get(&report.session_id)
         .is_some_and(|target| {
-            target.role == SessionRole::Controller
+            target.assistant_id == source.assistant_id
+                && target.contact_id == source.contact_id
+                && match source.assistant_id.as_ref() {
+                    Some(id) => state.assistants.get(id).is_some_and(|(a, _)| !a.deleting),
+                    None => source
+                        .proxy
+                        .as_ref()
+                        .is_some_and(|p| p.controller_session_id == report.session_id),
+                }
+                && target.role == SessionRole::Controller
                 && target.lifecycle == StoredSessionLifecycle::Active
         });
     let source_queue_empty = !state.inputs.values().any(|input| {
@@ -471,14 +506,20 @@ fn validate_volatile_proxy_report(
                 .as_ref()
                 .map(|binding| &binding.goal_id)
         || source.role != SessionRole::Standard
-        || source.lifecycle != StoredSessionLifecycle::Active
-        || source
-            .proxy
-            .as_ref()
-            .map(|proxy| &proxy.controller_session_id)
-            != Some(&report.session_id)
+        || (source.lifecycle != StoredSessionLifecycle::Active
+            && !(source.assistant_id.is_some()
+                && matches!(
+                    settlement.status,
+                    RunStatus::Cancelled | RunStatus::Interrupted
+                )))
         || !target_valid
-        || !source_queue_empty
+        || (!source_queue_empty
+            && !(source.assistant_id.is_some()
+                && state.feedback.values().any(|f| {
+                    f.session_id == settlement.session_id
+                        && f.run_id == settlement.run_id
+                        && f.status == assistant_protocol::FeedbackStatus::Pending
+                })))
         || matches!(
             settlement.goal_effect,
             Some(StoredGoalSettlementEffect::Progress { .. })
@@ -700,13 +741,20 @@ fn accumulate_usage(total: &mut StoredSessionUsage, usage: TokenUsage) {
 }
 
 fn ensure_idle(state: &State, session_id: &SessionId) -> Result<(), StoreError> {
-    if state
-        .inputs
-        .values()
-        .any(|input| input.session_id == *session_id && input.state == StoredInputState::Queued)
-        || state.session_commands.values().any(|command| {
+    ensure_no_execution(state, session_id, false)
+}
+
+fn ensure_no_execution(
+    state: &State,
+    session_id: &SessionId,
+    allow_queued: bool,
+) -> Result<(), StoreError> {
+    if (!allow_queued
+        && (state.inputs.values().any(|input| {
+            input.session_id == *session_id && input.state == StoredInputState::Queued
+        }) || state.session_commands.values().any(|command| {
             command.session_id == *session_id && command.state == StoredSessionCommandState::Queued
-        })
+        })))
         || state
             .runs
             .values()
@@ -751,10 +799,15 @@ fn conversation_window(
     }
     let total = display_indices.len();
     let std::ops::Range { start, end } = turns.window(total, request.end, request.turn_limit)?;
-    let raw_start = display_indices
-        .get(start)
-        .copied()
-        .unwrap_or(snapshot.messages.len());
+    // 首页从会话开头读起，让第一条可展示消息之前的隐藏消息也随首页返回；通用投影会跳过它们。
+    let raw_start = if start == 0 {
+        0
+    } else {
+        display_indices
+            .get(start)
+            .copied()
+            .unwrap_or(snapshot.messages.len())
+    };
     let raw_end = display_indices
         .get(end)
         .copied()
@@ -944,6 +997,9 @@ fn validate_volatile_mcp_selection(
 
 fn stored_session(session: NewStoredSession) -> StoredSession {
     StoredSession {
+        // 与 Host 一致：助理计划的定时执行会话在物化时写入所属助理。
+        assistant_id: session.work_owner.clone(),
+        contact_id: session.contact_id.clone(),
         context_management_mode: None,
         server_history_key: None,
         custom_agent: session.custom_agent,

@@ -1,0 +1,25 @@
+.code {
+  display: grid;
+  place-items: center;
+  min-height: 280px;
+  color: var(--ez-text-secondary);
+
+  // 二维码固定白底黑码，深色主题下也能扫。
+  svg {
+    padding: 12px;
+    border-radius: var(--ez-radius-medium);
+    background: #fff;
+  }
+}
+
+.hint {
+  margin: 0;
+  color: var(--ez-text-secondary);
+  text-align: center;
+}
+
+.error {
+  margin: 0;
+  color: var(--ez-danger);
+  text-align: center;
+}

@@ -29,6 +29,8 @@ export const CONVERSATION_MIN_WIDTH = 500;
 const RIGHT_SIDEBAR_REFERENCE_SPACE = 1280 - LEFT_SIDEBAR_DEFAULT_WIDTH;
 
 export class NavigationStore {
+  mode: "assistant" | "collaboration" = "collaboration";
+  selected_assistant_id: string | null = null;
   target_device: string | null = null;
   selected_session_id: SessionId | null = null;
   selected_draft_key: NewSessionDraftKey | null = null;
@@ -36,6 +38,8 @@ export class NavigationStore {
   list_mode: "active" | "archived" = "active";
   left_sidebar_open = true;
   right_sidebar_open = true;
+  /** 助理右侧栏的展开状态，与协作模式资源栏分开记忆；宽度与拖拽规则共用。 */
+  assistant_panel_open = false;
   left_sidebar_width = LEFT_SIDEBAR_DEFAULT_WIDTH;
   right_sidebar_width = RIGHT_SIDEBAR_DEFAULT_WIDTH;
   viewport_width = 1280;
@@ -50,6 +54,8 @@ export class NavigationStore {
 
   constructor() {
     makeObservable(this, {
+      mode: observable,
+      selected_assistant_id: observable,
       target_device: observable,
       selected_session_id: observable,
       selected_draft_key: observable,
@@ -57,6 +63,7 @@ export class NavigationStore {
       list_mode: observable,
       left_sidebar_open: observable,
       right_sidebar_open: observable,
+      assistant_panel_open: observable,
       left_sidebar_width: observable,
       right_sidebar_width: observable,
       viewport_width: observable,
@@ -428,7 +435,9 @@ export class NavigationStore {
   }> {
     const left_width = this.left_sidebar_open ? this.left_sidebar_width : 0;
     const available = this.viewport_width - left_width;
-    const right_open = this.right_sidebar_open
+    // 右侧栏位在协作模式放资源栏，在助理模式放助理右侧栏，展开状态按模式取用。
+    const requested = this.mode === "assistant" ? this.assistant_panel_open : this.right_sidebar_open;
+    const right_open = requested
       && available >= CONVERSATION_MIN_WIDTH + RIGHT_SIDEBAR_MIN_WIDTH;
     return {
       left_open: this.left_sidebar_open,

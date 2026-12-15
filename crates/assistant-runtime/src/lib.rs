@@ -6,6 +6,7 @@
 mod agent_variant;
 mod artifact;
 pub use artifact::ArtifactFiles;
+mod assistant_channel;
 mod channel;
 pub mod config;
 mod context_compaction;
@@ -39,8 +40,16 @@ mod run;
 mod runtime;
 mod session;
 mod skill;
+pub use storage::{
+    AssistantDeletionScope, AssistantLookup, ChatBrowse, ChatBrowseResult, ChatChannel,
+    ChatDeliveryState, ChatDeliveryUpdate, ChatFileLink, ChatFileSource, ChatHandoff,
+    ChatPartLayout, ChatRead, ChatReceipt, ChatSearchRow, ImportSessionFiles,
+    MAX_ASSISTANT_AVATAR_BYTES, NewAssistant, NewChatFile, NewChatMessage, PeerAdmission,
+    PeerExchangeQuery, PeerSend, StagedBlobUpload, StoredAssistant, StoredAssistantAvatar,
+    StoredChatDelivery, StoredChatFile, summarize_deliveries,
+};
 mod storage;
-pub use runtime::{ScheduleScriptExecutor, ScheduleScriptFuture};
+pub use runtime::{OpenedConfirmationAttachment, ScheduleScriptExecutor, ScheduleScriptFuture};
 pub use storage::{
     ResolvedScheduleFile, ScheduleAdmission, ScheduleAdmitted, ScheduleMaintenance,
     ScheduleReportCommit, ScheduleResult, ScheduleSettlement, ScheduleTrigger, StoredSchedule,
@@ -49,12 +58,21 @@ pub use storage::{
 mod work_plan;
 mod workspace;
 
+pub use assistant_channel::{
+    ChannelAcceptance, ChannelActivation, ChannelGroup, ChannelInbound, ChannelInsertConflict,
+    ChannelOwnerBinding, ChannelQuote, ChannelSenderClass, NewAssistantChannel,
+    NewAssistantContact, StoredAssistantChannel, StoredAssistantContact,
+};
 pub use channel::{
     ChannelOutput, ChannelOutputDispatchError, ChannelOutputDispatcher, ChannelOutputFuture,
     ChannelSpeechRequirementFuture, ChannelSpeechSegment, DesktopInputSource,
     DeviceDeliveryPreference, DeviceInputSource, InputChannelSource, InputModality,
     OutputCycleState, OutputPreference, ReplyRoute, ResolvedChannelDelivery,
     SubmitSessionInputRequest,
+};
+pub use channel::{
+    ChannelRecipient, ChannelSendFuture, ChannelSendOutcome, ChannelSendRequest, ChatChannelPort,
+    ChatFragmentKind, ChatPartKind, OutboundPart, OutboundQuote, PlannedFragment,
 };
 pub use config::{
     ConfigCompilation, ConfigDocument, ConfigIssue, ConfigIssueCode, ConfigProjection,
@@ -69,8 +87,9 @@ pub use conversation_recall::HmacRecallReferenceCodec;
 pub use custom_agent::{CenterCustomAgentDirectory, CustomAgentDirectorySource};
 pub use delegation::DELEGATE_TASK_TOOL_NAME;
 pub use device::{
-    DeviceLifecycle, DeviceNameChange, DevicePublicKey, DeviceRevocation, DeviceRevocationResult,
-    NewPairedDevice, PairedDevice, PcOutputHosting, PcOutputHostingChange,
+    DeviceAssignment, DeviceInbound, DeviceLifecycle, DeviceNameChange, DevicePublicKey,
+    DeviceRevocation, DeviceRevocationResult, NewPairedDevice, PairedDevice, PcOutputHosting,
+    PcOutputHostingChange,
 };
 pub use environment::{
     ForkSessionEnvironmentFactoryRequest, PreparedSessionEnvironment, SessionEnvironmentFactory,
@@ -103,10 +122,9 @@ pub use mcp::{
     McpToolDefinition, McpToolPage, McpUiResourcePage, device_mcp_server_key,
 };
 pub use memory::{
-    ControllerPromptMutation, ControllerPromptSnapshot, MAX_CONTROLLER_PROMPT_BYTES,
-    MemoryContextSnapshot, PersonaMutation, PersonaSnapshot, PinnedMemoryCreatedBy,
-    PinnedMemoryMutation, PinnedMemoryMutationResult, RuntimePinnedMemoryStore, StoredPinnedMemory,
-    pinned_memory_limits,
+    MemoryContextSnapshot, PersonaMutation, PersonaSnapshot, PinnedMemoryCollection,
+    PinnedMemoryCreatedBy, PinnedMemoryMutation, PinnedMemoryMutationResult, PinnedMemoryScope,
+    RuntimePinnedMemoryStore, StoredPinnedMemory, pinned_memory_limits,
 };
 pub use permission::{
     CommandMatch, FilePermissionMatcher, GeneralPermissionMatcher, McpPermissionMatcher,
@@ -171,8 +189,8 @@ pub use storage::{
     StoredTerminalRunInputReconciliation, StoredTodoItemStatus, StoredWorkPlan, StoredWorkPlanItem,
     StoredWorkspace, StoredWorkspaceLifecycle, ToolExecutionStart, UserMessageCommit,
     VariantChange, WorkPlanClear, WorkPlanMutation, WorkPlanMutationResult, WorkspacePage,
-    WorkspaceRemoval, WorkspaceRestoration, WorkspaceUpdate, attachment_stable_view_path,
-    custom_agent_revision, execution_context_from_product_history,
+    WorkspaceRemoval, WorkspaceRestoration, WorkspaceUpdate, attachment_blob_hasher,
+    attachment_stable_view_path, custom_agent_revision, execution_context_from_product_history,
     merge_context_replacement_with_product_history, normalize_context_usage_adjustments,
     stored_model_catalog_is_valid, valid_custom_agent_config, valid_custom_agent_name,
     validate_input_message, validate_input_message_with_channel_source,
@@ -182,3 +200,16 @@ pub use storage::{
     NavigationBoundary, NavigationHistory, NavigationMessageKind, NavigationReplyContext,
     StoredConversationNavigation, StoredConversationUsage, conversation_preview_text,
 };
+pub use storage::{
+    GROUP_MEMBER_MISSING, GROUP_MESSAGE_ID_PREFIX, GROUP_MISSING, GroupChange, GroupFileLink,
+    GroupHandoff, GroupLookup, GroupRead, GroupReceipt, NewGroupFile, NewGroupMessage,
+    PendingGroupHandoff, StoredGroup, StoredGroupMember,
+};
+pub use storage::{
+    MATTER_ASSISTANT_MISSING, MATTER_LIMIT_REACHED, MATTER_MISSING, MAX_MATTER_DETAIL_BYTES,
+    MAX_MATTER_SUMMARY_BYTES, MAX_OPEN_MATTERS, MatterChange, MatterDigestCommit,
+    MatterDigestState, MatterFilter, MatterQuery, MatterStatus, StoredMatter,
+};
+
+/// 每个助理可以同时保有的活动工作会话数。
+pub const MAX_ASSISTANT_WORK_SESSIONS: usize = 100;

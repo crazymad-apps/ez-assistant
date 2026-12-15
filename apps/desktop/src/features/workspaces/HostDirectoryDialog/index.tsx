@@ -1,3 +1,4 @@
+import { Checkbox } from "../../../components/Checkbox";
 import { useEffect, useState } from "react";
 import { observer } from "mobx-react-lite";
 import { Button } from "../../../components/Button";
@@ -103,8 +104,7 @@ export const HostDirectoryDialog = observer(function HostDirectoryDialog() {
         </Button>
       </form>
       <label className={styles.hidden}>
-        <input
-          type="checkbox"
+        <Checkbox
           checked={hidden}
           onChange={(event) => setHidden(event.currentTarget.checked)}
         />

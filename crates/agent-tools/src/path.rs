@@ -87,6 +87,11 @@ pub enum PathResolutionError {
     NonUtf8,
 }
 
+/// 宿主绑定的只读来源。授权与审计使用逻辑路径；受限读取直接打开已登记的来源。
+pub trait FileReadSource: Send + Sync {
+    fn source(&self, logical: &AbsolutePath) -> Option<AbsolutePath>;
+}
+
 /// 基于显式 Session 工作目录解析模型路径的纯词法解析器。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SessionPathResolver {

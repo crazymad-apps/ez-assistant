@@ -1,5 +1,7 @@
 //! 只操作本场景新建的 SQLite 及受管文件；无网络连接或日常用户数据。
 
+mod legacy_compaction;
+
 use std::fs;
 
 use agent_types::{ConversationMessage, MessageId, PartId, TextPart, UserMessage, UserPart};

@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 import type {
-  ControllerPromptSnapshot,
   MemoryCapabilities,
   PinnedMemoryCollectionSnapshot,
   PersonaSnapshot,
@@ -10,7 +9,7 @@ import type { RuntimeClient } from "../../src/runtime-client/RuntimeClient";
 import { MemorySettingsStore } from "../../src/stores/MemorySettingsStore";
 
 describe("MemorySettingsStore", () => {
-  it("loads Persona, Controller prompt, and Pinned Memory as separate resources", async () => {
+  it("loads Persona and Pinned Memory as separate resources", async () => {
     const commands: RuntimeCommand[] = [];
     const client = clientWithCommand(async (command) => {
       commands.push(command);
@@ -18,12 +17,6 @@ describe("MemorySettingsStore", () => {
         return {
           type: command.type,
           payload: { persona: persona(), capabilities },
-        };
-      }
-      if (command.type === "get_controller_prompt") {
-        return {
-          type: command.type,
-          payload: { prompt: controllerPrompt(), max_bytes: 16_384 },
         };
       }
       if (command.type === "list_pinned_memories") {
@@ -40,45 +33,11 @@ describe("MemorySettingsStore", () => {
 
     expect(commands.map((command) => command.type)).toEqual([
       "get_persona",
-      "get_controller_prompt",
       "list_pinned_memories",
     ]);
     expect(store.persona?.content).toBe("结论优先");
-    expect(store.controller_prompt?.content).toBe("简短口语回复");
-    expect(store.controller_prompt_max_bytes).toBe(16_384);
     expect(store.collection?.items[0]?.content).toBe("测试后再提交");
     expect(store.capabilities).toEqual(capabilities);
-  });
-
-  it("saves Controller prompt with revision CAS and surfaces conflicts", async () => {
-    const command = vi
-      .fn()
-      .mockResolvedValueOnce({
-        type: "set_controller_prompt",
-        payload: {
-          applied: true,
-          prompt: controllerPrompt({ revision: 3, enabled: true, content: "一句讲完" }),
-        },
-      })
-      .mockResolvedValueOnce({
-        type: "set_controller_prompt",
-        payload: {
-          applied: false,
-          prompt: controllerPrompt({ revision: 4, enabled: false, content: "远端提示词" }),
-        },
-      });
-    const store = memoryStore(clientWithCommand(command));
-    store.controller_prompt = controllerPrompt();
-
-    const saved = await store.saveControllerPrompt(true, "一句讲完");
-    expect(saved).toBe(true);
-    expect(store.controller_prompt?.revision).toBe(3);
-    expect(store.notice_message).toContain("下一轮对话立即生效");
-
-    const conflicted = await store.saveControllerPrompt(true, "冲突草稿");
-    expect(conflicted).toBe(false);
-    expect(store.controller_prompt?.content).toBe("远端提示词");
-    expect(store.conflict_message).toContain("草稿仍保留");
   });
 
   it("uses Persona revision CAS and keeps conflicts visible", async () => {
@@ -95,7 +54,7 @@ describe("MemorySettingsStore", () => {
     const store = memoryStore(clientWithCommand(command));
     store.persona = persona();
 
-    const saved = await store.savePersona(true, "新的偏好");
+    const saved = await store.savePersona("新的偏好");
 
     expect(saved).toBe(false);
     expect(store.persona?.content).toBe("远端偏好");
@@ -125,7 +84,7 @@ describe("MemorySettingsStore", () => {
 
     expect(saved).toBe(true);
     expect(store.collection?.revision).toBe(8);
-    expect(store.notice_message).toBe("Pinned Memory 已添加。");
+    expect(store.notice_message).toBe("记忆已添加。");
   });
 
   it("uses the entry revision when updating and deleting a Pinned Memory", async () => {
@@ -171,6 +130,40 @@ describe("MemorySettingsStore", () => {
     ]);
     expect(store.collection?.items).toEqual([]);
   });
+
+  it("scopes every command to the assistant and skips the global identity", async () => {
+    const requests: RuntimeCommand[] = [];
+    const command = vi.fn(async (request: RuntimeCommand) => {
+      requests.push(request);
+      if (request.type === "list_pinned_memories") {
+        return { type: request.type, payload: { collection: collection() } };
+      }
+      return {
+        type: request.type,
+        payload: { applied: true, memory: null, collection: collection({ revision: 8 }) },
+      };
+    });
+    const client = clientWithCommand(command);
+    const store = new MemorySettingsStore({ get_client: () => client, assistant_id: "assistant-1" });
+
+    await store.load();
+    const memory = store.collection!.items[0];
+    await store.createPinnedMemory("偏好", "先报价");
+    await store.updatePinnedMemory(memory, "偏好", "先报价后下单");
+    await store.deletePinnedMemory(memory);
+
+    expect(store.persona).toBeNull();
+    expect(store.capabilities).toEqual(capabilities);
+    expect(requests.map((request) => request.type)).toEqual([
+      "list_pinned_memories",
+      "create_pinned_memory",
+      "update_pinned_memory",
+      "delete_pinned_memory",
+    ]);
+    for (const request of requests) {
+      expect(request).toMatchObject({ payload: { assistant_id: "assistant-1" } });
+    }
+  });
 });
 
 const capabilities: MemoryCapabilities = {
@@ -188,18 +181,6 @@ function persona(overrides: Partial<PersonaSnapshot> = {}): PersonaSnapshot {
     enabled: true,
     content: "结论优先",
     revision: 3,
-    updated_at_ms: 1,
-    ...overrides,
-  };
-}
-
-function controllerPrompt(
-  overrides: Partial<ControllerPromptSnapshot> = {},
-): ControllerPromptSnapshot {
-  return {
-    enabled: true,
-    content: "简短口语回复",
-    revision: 2,
     updated_at_ms: 1,
     ...overrides,
   };

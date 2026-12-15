@@ -231,7 +231,6 @@ fn current_skill_body(discovery: &SkillDiscovery, name: &SkillName) -> Option<St
     Some(winner.body.clone())
 }
 
-/// 创建与显式刷新共用有界发现流程；扫描失败不返回部分目录。
 pub(super) async fn prepare_catalog(
     store: &dyn crate::RuntimeStore,
     source: &dyn crate::SkillPackageSource,

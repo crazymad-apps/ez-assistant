@@ -16,6 +16,34 @@ use crate::{
 /// Runtime 操作失败。
 #[derive(Debug, Error)]
 pub enum RuntimeError {
+    #[error("invalid assistant chat reference")]
+    AssistantChatReferenceInvalid,
+    #[error("chat upload is no longer available")]
+    AssistantChatUploadUnavailable,
+    #[error("assistant reply was not published")]
+    AssistantReplyUnpublished,
+    #[error("assistant was not found")]
+    AssistantNotFound,
+    #[error("assistant deletion acceptance was not confirmed before the deadline")]
+    AssistantDeletionTimeout,
+    #[error("assistant is being deleted")]
+    AssistantDeleting,
+    #[error("invalid assistant avatar")]
+    AssistantAvatarInvalid,
+    #[error("assistant channel conflicts with an existing connection")]
+    AssistantChannelConflict(crate::ChannelInsertConflict),
+    #[error("assistant channel was not found")]
+    AssistantChannelNotFound,
+    /// v0.37.0：终端已属于另一个助理，需先从原助理移出。
+    #[error("device belongs to another assistant")]
+    DeviceAssignedElsewhere,
+    /// v0.37.0：终端未加入任何助理（或所属助理已删除），来信无处可去。
+    #[error("device is not assigned to an assistant")]
+    DeviceUnassigned,
+    #[error("assistant confirmation was already resolved or expired")]
+    AssistantConfirmationAlreadyResolved,
+    #[error("assistant confirmation attachment changed or is unavailable")]
+    AssistantConfirmationAttachmentUnavailable,
     #[error("schedule was not found")]
     ScheduleNotFound,
     #[error("schedule execution was not found")]
@@ -303,6 +331,65 @@ impl RuntimeError {
             Self::ScheduleBusy => RuntimeErrorInfo::new(
                 RuntimeErrorCode::ScheduleBusy,
                 "a schedule execution still occupies this plan",
+            ),
+            Self::AssistantDeletionTimeout => RuntimeErrorInfo::new(
+                RuntimeErrorCode::Timeout,
+                "未能在时限内确认删除已受理，请刷新助理列表后重试。",
+            ),
+            Self::AssistantReplyUnpublished => RuntimeErrorInfo::new(
+                RuntimeErrorCode::ModelExecutionFailed,
+                "模型未能将回复发布到私聊。",
+            ),
+            Self::AssistantChatUploadUnavailable => RuntimeErrorInfo::new(
+                RuntimeErrorCode::AttachmentUnavailable,
+                "chat upload is no longer available",
+            ),
+            Self::AssistantChatReferenceInvalid => RuntimeErrorInfo::new(
+                RuntimeErrorCode::AssistantChatReferenceInvalid,
+                "invalid assistant chat reference",
+            ),
+            Self::AssistantNotFound => RuntimeErrorInfo::new(
+                RuntimeErrorCode::AssistantNotFound,
+                "assistant was not found",
+            ),
+            Self::AssistantAvatarInvalid => RuntimeErrorInfo::new(
+                RuntimeErrorCode::AssistantAvatarInvalid,
+                "avatar must be PNG, JPEG or WebP and at most 1 MiB",
+            ),
+            Self::AssistantDeleting => RuntimeErrorInfo::new(
+                RuntimeErrorCode::AssistantDeleting,
+                "assistant is being deleted",
+            ),
+            Self::AssistantChannelConflict(
+                crate::ChannelInsertConflict::PlatformAlreadyConnected,
+            ) => RuntimeErrorInfo::new(
+                RuntimeErrorCode::Conflict,
+                "this assistant already has a connection on this platform",
+            ),
+            Self::AssistantChannelConflict(crate::ChannelInsertConflict::AppInUse) => {
+                RuntimeErrorInfo::new(
+                    RuntimeErrorCode::Conflict,
+                    "this platform app is already connected to another assistant",
+                )
+            }
+            Self::AssistantChannelNotFound => RuntimeErrorInfo::new(
+                RuntimeErrorCode::InvalidRequest,
+                "assistant channel was not found",
+            ),
+            Self::DeviceAssignedElsewhere => RuntimeErrorInfo::new(
+                RuntimeErrorCode::Conflict,
+                "这台终端已属于其他助理，请先从原助理的渠道中移出。",
+            ),
+            Self::DeviceUnassigned => RuntimeErrorInfo::new(
+                RuntimeErrorCode::InvalidRequest,
+                "这台终端还没有加入助理，请在助理的「渠道」中添加。",
+            ),
+            Self::AssistantConfirmationAlreadyResolved => {
+                RuntimeErrorInfo::new(RuntimeErrorCode::Conflict, "该待确认事项已处理或已失效。")
+            }
+            Self::AssistantConfirmationAttachmentUnavailable => RuntimeErrorInfo::new(
+                RuntimeErrorCode::AttachmentUnavailable,
+                "待确认附件已变更或不可用。",
             ),
             Self::ScheduleNotFound => {
                 RuntimeErrorInfo::new(RuntimeErrorCode::ScheduleNotFound, "schedule was not found")

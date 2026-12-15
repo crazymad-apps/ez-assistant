@@ -164,7 +164,7 @@ impl AssistantRuntime {
         loop {
             let page = self
                 .store
-                .list_schedules(offset, 50)
+                .list_schedules(offset, 50, None)
                 .await
                 .map_err(|error| RuntimeError::from_store("recover schedule definitions", error))?;
             let count = page.schedules.len() as u32;
@@ -460,7 +460,44 @@ impl AssistantRuntime {
         let script = matches!(settings.configuration.action, ScheduleAction::Script { .. });
         self.tasks.spawn(
             async move {
+                // 归属不在执行快照中，执行开始时读取计划行。无法确认归属就无法确认能力限制，
+                // 本次直接判为失败，不在限制未知时执行。
+                let owner = match runtime.schedule_owner_for_execution(&schedule_id).await {
+                    Ok(owner) => owner,
+                    Err(error) => {
+                        eprintln!(
+                            "event=schedule_owner_unavailable execution_id={execution_id} error={error}"
+                        );
+                        let reason = None;
+                        let result = if script {
+                            ScheduleResult::Script(ScheduleScriptResult {
+                                reason,
+                                ..Default::default()
+                            })
+                        } else {
+                            ScheduleResult::Agent(ScheduleAgentResult {
+                                reason,
+                                ..Default::default()
+                            })
+                        };
+                        runtime
+                            .settle_execution(execution_id, ScheduleExecutionStatus::Failed, result)
+                            .await;
+                        return;
+                    }
+                };
                 let (status, result) = match &settings.configuration.action {
+                    ScheduleAction::Script { .. }
+                        if runtime.assistant_denies_shell(owner.as_ref()).await =>
+                    {
+                        (
+                            ScheduleExecutionStatus::Skipped,
+                            ScheduleResult::Script(ScheduleScriptResult {
+                                reason: Some(ScheduleExecutionReason::ShellDenied),
+                                ..Default::default()
+                            }),
+                        )
+                    }
                     ScheduleAction::Script { command } => {
                         let workspace = settings
                             .configuration
@@ -492,7 +529,12 @@ impl AssistantRuntime {
                     }
                     ScheduleAction::Agent { .. } => {
                         let (status, result) = runtime
-                            .execute_scheduled_agent(execution_id.clone(), settings, cancellation)
+                            .execute_scheduled_agent(
+                                execution_id.clone(),
+                                owner,
+                                settings,
+                                cancellation,
+                            )
                             .await;
                         (status, ScheduleResult::Agent(result))
                     }

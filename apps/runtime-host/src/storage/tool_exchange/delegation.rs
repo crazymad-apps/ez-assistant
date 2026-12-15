@@ -195,7 +195,7 @@ impl StorageEngine {
             .final_message_id
             .ok_or_else(|| invalid_data("completed delegated child has no final message"))?;
         let path = self.child_body(session_id, &task.child_task_id, task.body_generation)?;
-        let (ordinal, _) = self
+        let (ordinal, _, _) = self
             .conversation_indexes
             .locate_message(&path, &final_message)?
             .ok_or_else(|| invalid_data("delegated child final message is unavailable"))?;

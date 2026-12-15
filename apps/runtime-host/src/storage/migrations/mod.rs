@@ -2,6 +2,7 @@
 //! 数据库目标独立于应用版本；不存在旧版本账本时从 v0.25.1 开始执行。
 
 mod admission;
+mod assistant_collaboration;
 mod backup;
 mod compatibility;
 #[cfg(test)]
@@ -30,6 +31,13 @@ mod v0_32_2;
 mod v0_33_0;
 mod v0_33_1;
 mod v0_33_2;
+mod v0_34_0;
+#[cfg(test)]
+mod v0_34_0_blob_tests;
+mod v0_35_0;
+mod v0_36_0;
+mod v0_37_0;
+mod v0_37_1;
 
 #[cfg(test)]
 use std::fs;
@@ -48,7 +56,7 @@ use thiserror::Error;
 use super::{BUSY_TIMEOUT, DATA_DIRECTORY, DATABASE_FILE};
 
 const BASELINE: &str = "0.25.1";
-const DATABASE_SCHEMA_VERSION: &str = "0.33.2";
+const DATABASE_SCHEMA_VERSION: &str = "0.37.1";
 const LEDGER: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (
     version TEXT PRIMARY KEY NOT NULL,
     applied_at_ms INTEGER NOT NULL CHECK(typeof(applied_at_ms) = 'integer' AND applied_at_ms >= 0)
@@ -163,6 +171,22 @@ fn product_manifest() -> Vec<Migration> {
     entries.push(v0_33_2::scheduled_sessions_entry());
     entries.push(v0_33_2::schedule_delivery_entry());
     entries.push(v0_33_2::controller_settings::entry());
+    entries.push(v0_34_0::entry());
+    entries.push(v0_34_0::chat_entry());
+    entries.push(assistant_collaboration::entry());
+    entries.push(v0_34_0::chat_parts_entry());
+    entries.push(v0_34_0::assistant_schedules_entry());
+    entries.push(v0_35_0::entry());
+    entries.push(v0_35_0::channel_platforms_entry());
+    entries.push(v0_36_0::entry());
+    entries.push(v0_36_0::assistant_settings_entry());
+    entries.push(v0_36_0::assistant_memory_entry());
+    entries.push(v0_36_0::assistant_matters_entry());
+    entries.push(v0_36_0::assistant_groups_entry());
+    entries.push(v0_36_0::assistant_group_files_entry());
+    entries.push(v0_36_0::assistant_groups_v2_entry());
+    entries.push(v0_37_0::entry());
+    entries.push(v0_37_1::entry());
     entries
 }
 
@@ -241,6 +265,9 @@ fn migrate_layout_with_progress(
     let versions = validate_manifest(target, manifest)?;
     let path = home.join(DATA_DIRECTORY).join(DATABASE_FILE);
     let target_version = parse_version(target)?;
+    if admission::recover_rollback_journal(&path)? {
+        eprintln!("runtime-host: recovered interrupted database journal before admission");
+    }
     let existing = admission::ExistingDatabase::inspect(&path)?;
     let existed = existing.is_some();
     if let Some(existing) = &existing {

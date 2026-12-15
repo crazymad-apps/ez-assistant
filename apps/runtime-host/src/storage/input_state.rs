@@ -289,7 +289,8 @@ impl StorageEngine {
                  WHERE session_id = ?1 AND state = 'queued' AND goal_id IS NULL
                    AND NOT EXISTS(SELECT 1 FROM runs r WHERE r.input_id=inputs.input_id)
                    AND ((input_kind = 'message' AND origin = 'user')
-                        OR input_kind = 'command')",
+                        OR input_kind = 'command'
+                        OR (origin='runtime' AND json_extract(cross_session_json,'$.binding.kind')='controller_delivery' AND EXISTS(SELECT 1 FROM sessions w JOIN sessions c ON c.assistant_id=w.assistant_id AND c.contact_id IS w.contact_id WHERE w.session_id=inputs.session_id AND c.session_id=json_extract(cross_session_json,'$.binding.controller_session_id') AND w.role='standard' AND c.role='controller')))",
                 [change.session_id.as_str()],
             )
             .map_err(|source| {
@@ -301,7 +302,8 @@ impl StorageEngine {
                  WHERE session_id = ?2 AND input_id = ?3 AND state = 'queued' AND goal_id IS NULL
                    AND NOT EXISTS(SELECT 1 FROM runs r WHERE r.input_id=inputs.input_id)
                    AND ((input_kind = 'message' AND origin = 'user')
-                        OR input_kind = 'command')",
+                        OR input_kind = 'command'
+                        OR (origin='runtime' AND json_extract(cross_session_json,'$.binding.kind')='controller_delivery' AND EXISTS(SELECT 1 FROM sessions w JOIN sessions c ON c.assistant_id=w.assistant_id AND c.contact_id IS w.contact_id WHERE w.session_id=inputs.session_id AND c.session_id=json_extract(cross_session_json,'$.binding.controller_session_id') AND w.role='standard' AND c.role='controller')))",
                 params![0_i64, change.session_id.as_str(), change.input_id.as_str()],
             )
             .map_err(|source| {
@@ -346,7 +348,7 @@ impl StorageEngine {
                 .map_err(|source| {
                     internal_error("feedback input preflight could not begin", source)
                 })?;
-            apply_input_acceptance(&preflight, &input, false)?;
+            apply_input_acceptance(&preflight, &input, false, AcceptancePhase::Admit)?;
             preflight.rollback().map_err(|source| {
                 internal_error("feedback input preflight could not roll back", source)
             })?;
@@ -372,35 +374,106 @@ impl StorageEngine {
                 .connection
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(|source| internal_error("input acceptance could not begin", source))?;
-            let queue_order =
-                apply_input_acceptance(&transaction, &input, self.allow_legacy_history)?;
+            let queue_order = apply_input_acceptance(
+                &transaction,
+                &input,
+                self.allow_legacy_history,
+                AcceptancePhase::Admit,
+            )?;
+            if !self.allow_legacy_history {
+                super::assistant_chat::bind_input(&transaction, &input)?;
+            }
             transaction.commit().map_err(|source| {
                 database_write_error("input acceptance could not be committed", source)
             })?;
             queue_order
         };
-        let stored = StoredInput {
-            agent_shell_target: input.agent_shell_target,
-            queue_order,
-            input_id: input.input_id.clone(),
-            session_id: input.session_id.clone(),
-            idempotency_key: input.idempotency_key,
-            agent_variant: input.agent_variant,
-            origin: input.origin,
-            goal_binding: input.goal_binding,
-            cross_session: input.cross_session,
-            channel_source: input.channel_source,
-            skill_activation: input.skill_activation,
-            user_message_id: input.message.id.clone(),
-            state: StoredInputState::Queued,
-            queued_message: Some(input.message),
-            accepted_at_ms: input.accepted_at_ms,
-        };
-        Ok(AcceptedInput::Control {
-            input: Box::new(stored),
-            run: None,
-            is_duplicate: false,
-        })
+        Ok(input.into_accepted(queue_order))
+    }
+
+    /// 在单个 SQLite 事务内原子接纳多条跨会话输入（例如关卡放行时的转发输入与发送方回执）。
+    ///
+    /// 任一输入校验或插入失败时整批回滚，避免只提交目标委托／交付却丢失发送方回执的半成功状态。
+    pub(super) fn accept_input_batch(
+        &mut self,
+        inputs: Vec<NewStoredInput>,
+    ) -> StorageResult<Vec<AcceptedInput>> {
+        if inputs.is_empty() {
+            return Ok(Vec::new());
+        }
+        enum BatchSlot {
+            Existing(Box<AcceptedInput>),
+            New(Box<NewStoredInput>),
+        }
+        let mut slots = Vec::with_capacity(inputs.len());
+        let mut has_new = false;
+        for input in inputs {
+            if input.feedback_answer.is_some()
+                || input.new_goal.is_some()
+                || input.resumed_goal.is_some()
+            {
+                return Err(invalid_data(
+                    "input batch does not support feedback or goal mutations",
+                ));
+            }
+            if let Some(key) = input.idempotency_key.as_ref()
+                && let Some(owner) = self.request_key_owner(&input.session_id, key)?
+            {
+                let RequestKeyOwner::Message(id) = owner else {
+                    return Err(conflict("message request key belongs to a session command"));
+                };
+                let existing = self
+                    .load_input_for_id(&input.session_id, &id)?
+                    .ok_or_else(|| invalid_data("accepted Input is missing"))?;
+                slots.push(BatchSlot::Existing(Box::new(
+                    self.existing_input_acceptance(existing)?,
+                )));
+                continue;
+            }
+            self.ensure_new_input_identity(
+                &input.session_id,
+                &input.input_id,
+                None,
+                &input.message.id,
+            )?;
+            has_new = true;
+            slots.push(BatchSlot::New(Box::new(input)));
+        }
+        if !has_new {
+            return Ok(slots
+                .into_iter()
+                .filter_map(|slot| match slot {
+                    BatchSlot::Existing(accepted) => Some(*accepted),
+                    BatchSlot::New(_) => None,
+                })
+                .collect());
+        }
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|source| internal_error("input batch acceptance could not begin", source))?;
+        let mut results = Vec::with_capacity(slots.len());
+        for slot in slots {
+            match slot {
+                BatchSlot::Existing(accepted) => results.push(*accepted),
+                BatchSlot::New(input) => {
+                    let queue_order = apply_input_acceptance(
+                        &transaction,
+                        &input,
+                        self.allow_legacy_history,
+                        AcceptancePhase::Admit,
+                    )?;
+                    if !self.allow_legacy_history {
+                        super::assistant_chat::bind_input(&transaction, &input)?;
+                    }
+                    results.push((*input).into_accepted(queue_order));
+                }
+            }
+        }
+        transaction.commit().map_err(|source| {
+            database_write_error("input batch acceptance could not be committed", source)
+        })?;
+        Ok(results)
     }
 
     /// 取消仍可由用户控制的排队 Input。
@@ -1136,32 +1209,82 @@ pub(super) fn bind_held_input_to_resumed_goal(
     resume: &GoalHeldInputResume,
 ) -> StorageResult<()> {
     let binding = resume.binding();
-    // 只接受目标一致、generation 恰好递增一代的恢复，防止过期调用跨代绑定 Input。
+    // 恢复只接受目标一致、generation 恰好递增一代；开始新 Goal 时为第一代，且会话没有 Goal
+    // （插入受会话唯一约束保护）。
+    let transition_valid = if resume.starts_goal {
+        resume.resumed_goal.generation == 1
+            && resume.expected_generation == 0
+            && resume.expected_goal_id == resume.resumed_goal.goal_id
+            && resume.resumed_goal.objective.source_message_id == resume.message.id
+    } else {
+        resume.expected_goal_id == resume.resumed_goal.goal_id
+            && resume.resumed_goal.generation
+                == resume
+                    .expected_generation
+                    .checked_add(1)
+                    .ok_or_else(|| invalid_data("Goal generation is exhausted"))?
+    };
     if resume.session_id != resume.resumed_goal.session_id
-        || resume.expected_goal_id != resume.resumed_goal.goal_id
-        || resume.resumed_goal.generation
-            != resume
-                .expected_generation
-                .checked_add(1)
-                .ok_or_else(|| invalid_data("Goal generation is exhausted"))?
+        || !transition_valid
         || resume.message.id.as_str().is_empty()
     {
         return Err(invalid_data("held Input Goal resume is invalid"));
     }
-    validate_input_message(InputOrigin::User, Some(&binding), None, &resume.message)
-        .map_err(|_| invalid_data("held Goal resume message is invalid"))?;
+    let (origin, cross_session_json): (String, Option<String>) = transaction
+        .query_row(
+            "SELECT origin, cross_session_json FROM inputs WHERE input_id = ?1 AND session_id = ?2",
+            params![resume.input_id.as_str(), resume.session_id.as_str()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(|source| internal_error("held Input could not be read", source))?
+        .ok_or_else(|| conflict("Input is not held user guidance"))?;
+    let cross_session = cross_session_json
+        .as_deref()
+        .map(serde_json::from_str::<CrossSessionInputEnvelope>)
+        .transpose()
+        .map_err(|source| internal_error("held Input envelope could not be decoded", source))?;
+    let controller_delivery = origin == "runtime"
+        && cross_session.as_ref().is_some_and(|envelope| {
+            matches!(
+                envelope.binding,
+                CrossSessionInputBinding::ControllerDelivery { .. }
+            )
+        });
+    let origin = match origin.as_str() {
+        "user" if !resume.starts_goal => InputOrigin::User,
+        "runtime" if controller_delivery => InputOrigin::Runtime,
+        _ => return Err(conflict("Input is not held user guidance")),
+    };
+    validate_input_message(
+        origin,
+        Some(&binding),
+        cross_session.as_ref(),
+        &resume.message,
+    )
+    .map_err(|_| invalid_data("held Goal resume message is invalid"))?;
     let message_json = serde_json::to_string(&resume.message).map_err(|source| {
         internal_error("held Goal resume message could not be encoded", source)
     })?;
-    apply_goal_resume(transaction, &resume.resumed_goal)?;
-    // WHERE 条件同时确认这是未绑定 Goal 的排队用户输入，避免覆盖已被调度器消费的状态。
+    let reply_route_json = binding
+        .reply_route
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(|source| internal_error("Goal reply route could not be encoded", source))?;
+    if resume.starts_goal {
+        insert_new_goal(transaction, &resume.resumed_goal)?;
+    } else {
+        apply_goal_resume(transaction, &resume.resumed_goal)?;
+    }
+    // WHERE 条件同时确认这是未绑定 Goal 的排队输入，避免覆盖已被调度器消费的状态。
     let changed = transaction
         .execute(
             "UPDATE inputs
                  SET goal_id = ?1, goal_generation = ?2, goal_turn = ?3,
-                     queued_message_json = ?4
+                     queued_message_json = ?4, goal_reply_route_json = ?8
                  WHERE input_id = ?5 AND session_id = ?6 AND state = 'queued'
-                   AND origin = 'user' AND goal_id IS NULL AND goal_generation IS NULL
+                   AND goal_id IS NULL AND goal_generation IS NULL
                    AND goal_turn IS NULL AND user_message_id = ?7
                    AND NOT EXISTS (SELECT 1 FROM runs WHERE runs.input_id = inputs.input_id)",
             params![
@@ -1175,6 +1298,7 @@ pub(super) fn bind_held_input_to_resumed_goal(
                 resume.input_id.as_str(),
                 resume.session_id.as_str(),
                 resume.message.id.as_str(),
+                reply_route_json,
             ],
         )
         .map_err(|source| database_write_error("held Input could not be bound to Goal", source))?;
@@ -1316,50 +1440,19 @@ pub(super) fn insert_proxy_report(
     {
         return Err(invalid_data("proxy report input shape is invalid"));
     }
-    // 报告只属于仍由目标 Controller 托管、且没有其他排队工作的来源会话。
-    let source = transaction
-        .query_row(
-            "SELECT sessions.role, sessions.lifecycle,
-                    sessions.proxy_controller_session_id, runs.status, inputs.goal_id,
-                    EXISTS(SELECT 1 FROM inputs queued
-                           WHERE queued.session_id = sessions.session_id
-                             AND queued.state = 'queued'
-                             AND queued.input_id != inputs.input_id)
-             FROM sessions JOIN runs ON runs.session_id = sessions.session_id
-             JOIN inputs ON inputs.input_id = runs.input_id
-             WHERE sessions.session_id = ?1 AND runs.run_id = ?2",
-            params![source_session_id.as_str(), source_run_id.as_str()],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, Option<String>>(4)?,
-                    row.get::<_, bool>(5)?,
-                ))
-            },
-        )
-        .optional()
-        .map_err(|source| internal_error("proxy report source could not be queried", source))?;
-    let target_valid = transaction
-        .query_row(
-            "SELECT role = 'controller' AND lifecycle = 'active'
-             FROM sessions WHERE session_id = ?1",
-            [input.session_id.as_str()],
-            |row| row.get::<_, bool>(0),
-        )
-        .optional()
-        .map_err(|source| internal_error("proxy report target could not be queried", source))?
-        .unwrap_or(false);
-    if !matches!(source, Some((role, lifecycle, proxy, status, goal_id, false))
-        if role == "standard"
-            && lifecycle == "active"
-            && proxy.as_deref() == Some(input.session_id.as_str())
-            && status == super::run_projection::run_status_value(source_status)
-            && goal_id.as_deref() == source_goal_id.as_ref().map(GoalId::as_str))
-        || !target_valid
-    {
+    // 结算事务重查同助理归属或旧代理关系，队列清空或工作会话有本轮待答问题时投递。
+    let allowed:bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sessions w JOIN runs r ON r.session_id=w.session_id
+         JOIN inputs i ON i.input_id=r.input_id JOIN sessions c ON c.session_id=?3
+         WHERE w.session_id=?1 AND r.run_id=?2 AND r.status=?4 AND i.goal_id IS ?5
+          AND w.role='standard' AND (w.lifecycle='active' OR (w.assistant_id IS NOT NULL AND r.status IN ('cancelled','interrupted'))) AND c.role='controller' AND c.lifecycle='active' AND c.contact_id IS w.contact_id
+          AND (NOT EXISTS(SELECT 1 FROM inputs q WHERE q.session_id=w.session_id AND q.input_id!=i.input_id AND q.state='queued')
+            OR (w.assistant_id IS NOT NULL AND EXISTS(SELECT 1 FROM session_feedback f WHERE f.session_id=w.session_id
+                 AND f.run_id=r.run_id AND json_extract(f.snapshot_json,'$.status')='pending')))
+          AND ((w.assistant_id=c.assistant_id AND c.contact_id IS w.contact_id AND EXISTS(SELECT 1 FROM assistants a WHERE a.assistant_id=c.assistant_id AND a.deleting_at_ms IS NULL))
+            OR (w.assistant_id IS NULL AND c.assistant_id IS NULL AND w.proxy_controller_session_id=c.session_id)))",
+        params![source_session_id.as_str(),source_run_id.as_str(),input.session_id.as_str(),super::run_projection::run_status_value(source_status),source_goal_id.as_ref().map(GoalId::as_str)], |r|r.get(0)).map_err(|e|internal_error("proxy report eligibility could not be read",e))?;
+    if !allowed {
         return Err(conflict("proxy report is not currently accepted"));
     }
 
@@ -1436,12 +1529,20 @@ fn parse_input_origin(value: &str) -> StorageResult<InputOrigin> {
     }
 }
 
+/// 已暂存的答案已在源主控 Run 活动期间通过准入。重启后该 Run 可能已结算。
+pub(super) enum AcceptancePhase {
+    Admit,
+    AssistantMessage,
+    FinalizeAnswer,
+}
+
 /// 调用方持有唯一 Store worker，所有来源授权、Goal CAS、队列顺序与 Input 写入
 /// 共用传入事务；此函数不提交、不发布事件、不写文件，也不执行模型或工具。
 pub(super) fn apply_input_acceptance(
     transaction: &Transaction<'_>,
     input: &NewStoredInput,
     legacy_feedback: bool,
+    phase: AcceptancePhase,
 ) -> StorageResult<u64> {
     validate_input_message_with_channel_source(
         input.origin,
@@ -1512,7 +1613,11 @@ pub(super) fn apply_input_acceptance(
         .map_err(|source| internal_error("Goal reply route could not be encoded", source))?;
     if let Some(request) = &input.feedback_answer {
         if request.session_id != input.session_id
-            || request.mode != assistant_protocol::FeedbackMode::EndTurn
+            || (request.mode != assistant_protocol::FeedbackMode::EndTurn
+                && !matches!(
+                    input.cross_session.as_ref().map(|e| &e.binding),
+                    Some(CrossSessionInputBinding::ControllerDelivery { .. })
+                ))
             || request.status != assistant_protocol::FeedbackStatus::Answered
         {
             return Err(conflict("feedback input ownership mismatch"));
@@ -1531,6 +1636,14 @@ pub(super) fn apply_input_acceptance(
         .as_ref()
         .map(|envelope| &envelope.binding)
     {
+        Some(
+            CrossSessionInputBinding::AssistantMessage { .. }
+            | CrossSessionInputBinding::AssistantPeerDeleted { .. },
+        ) => {
+            if !matches!(phase, AcceptancePhase::AssistantMessage) {
+                return Err(conflict("peer message requires atomic admission"));
+            }
+        }
         Some(CrossSessionInputBinding::ControllerDelivery {
             controller_session_id,
             controller_run_id,
@@ -1539,69 +1652,133 @@ pub(super) fn apply_input_acceptance(
             // Controller 投递只在来源 Run 仍执行、目标仍受其代理且目标队列为空时接纳。
             let starts_goal = input.new_goal.is_some();
             if input.origin != InputOrigin::Runtime
-                || input.goal_binding.is_some() != starts_goal
+                || input.goal_binding.is_some()
+                    != (starts_goal
+                        || input.feedback_answer.is_some() && input.resumed_goal.is_some())
                 || input.skill_activation.is_some()
-                || input.resumed_goal.is_some()
+                || (input.resumed_goal.is_some() && input.feedback_answer.is_none())
                 || input.generated_title.is_some()
                 || input.idempotency_key.is_none()
             {
                 return Err(invalid_data("controller delivery input shape is invalid"));
             }
-            let source = transaction
-                .query_row(
-                    "SELECT sessions.role, sessions.lifecycle, runs.status
-                         FROM sessions JOIN runs ON runs.session_id = sessions.session_id
-                         WHERE sessions.session_id = ?1 AND runs.run_id = ?2",
-                    params![controller_session_id.as_str(), controller_run_id.as_str()],
-                    |row| {
-                        Ok((
-                            row.get::<_, String>(0)?,
-                            row.get::<_, String>(1)?,
-                            row.get::<_, String>(2)?,
-                        ))
-                    },
-                )
-                .optional()
-                .map_err(|source| {
-                    internal_error("controller delivery source could not be queried", source)
-                })?;
-            let target = transaction
-                .query_row(
-                    "SELECT role, lifecycle, proxy_controller_session_id
-                         FROM sessions WHERE session_id = ?1",
-                    [input.session_id.as_str()],
-                    |row| {
-                        Ok((
-                            row.get::<_, String>(0)?,
-                            row.get::<_, String>(1)?,
-                            row.get::<_, Option<String>>(2)?,
-                        ))
-                    },
-                )
-                .optional()
-                .map_err(|source| {
-                    internal_error("controller delivery target could not be queried", source)
-                })?;
-            let queue_exists = transaction
-                    .query_row(
-                        "SELECT EXISTS(SELECT 1 FROM inputs WHERE session_id = ?1 AND state = 'queued')",
-                        [input.session_id.as_str()],
-                        |row| row.get::<_, bool>(0),
-                    )
-                    .map_err(|source| {
-                        internal_error("controller delivery queue could not be queried", source)
-                    })?;
-            if !matches!(source, Some((role, lifecycle, status))
-                    if role == "controller"
-                        && lifecycle == "active"
-                        && matches!(status.as_str(), "running" | "cancelling"))
-                || !matches!(target, Some((role, lifecycle, proxy))
-                        if role == "standard"
-                            && lifecycle == "active"
-                            && proxy.as_deref() == Some(controller_session_id.as_str()))
-                || queue_exists
-            {
+            // 旧代理保持空队列限制，助理派工按主控与工作会话的共同归属接纳。
+            // 助理派工可在主人确认后送达，此时派工的那一轮已结算移出，按归属接纳（v0.36.0 F05）。
+            let allowed: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sessions c JOIN sessions w ON w.session_id=?3
+                 WHERE c.session_id=?1 AND (c.assistant_id IS NOT NULL OR EXISTS (
+                      SELECT 1 FROM runs r WHERE r.session_id=c.session_id AND r.run_id=?2 AND r.status IN ('running','cancelling')))
+                   AND c.role='controller' AND w.role='standard' AND c.lifecycle='active' AND w.lifecycle='active'
+                   AND ((w.assistant_id=c.assistant_id AND c.contact_id IS w.contact_id AND EXISTS(SELECT 1 FROM assistants a WHERE a.assistant_id=c.assistant_id AND a.deleting_at_ms IS NULL))
+                     OR (c.assistant_id IS NULL AND w.assistant_id IS NULL AND w.proxy_controller_session_id=c.session_id
+                         AND NOT EXISTS(SELECT 1 FROM inputs i WHERE i.session_id=w.session_id AND i.state='queued'))))",
+                params![controller_session_id.as_str(),controller_run_id.as_str(),input.session_id.as_str()],
+                |r|r.get(0)).map_err(|e|internal_error("controller delivery eligibility could not be read",e))?;
+            if !allowed {
                 return Err(conflict("controller delivery is not currently accepted"));
+            }
+        }
+        Some(CrossSessionInputBinding::ContactDelegation {
+            contact_id,
+            source_session_id,
+            ..
+        }) => {
+            // 委托只允许从同助理该联系人的接待会话投递到主人的主控（contact_id IS NULL）。
+            let valid: bool = transaction
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sessions t JOIN assistants a ON a.assistant_id=t.assistant_id
+                     JOIN sessions s ON s.session_id=?2
+                     WHERE t.session_id=?1 AND t.role='controller' AND t.lifecycle='active'
+                       AND t.contact_id IS NULL AND a.deleting_at_ms IS NULL
+                       AND s.role='controller' AND s.assistant_id=t.assistant_id AND s.contact_id=?3)",
+                    params![input.session_id.as_str(), source_session_id.as_str(), contact_id.as_str()],
+                    |r| r.get(0),
+                )
+                .map_err(|e| internal_error("contact delegation eligibility unavailable", e))?;
+            if !valid {
+                return Err(conflict("contact delegation target or source is invalid"));
+            }
+        }
+        Some(CrossSessionInputBinding::ContactDelivery {
+            contact_id,
+            source_session_id,
+            ..
+        }) => {
+            // 交付只允许来自同助理主人的主控；对方要求换地方继续时，也可在群与私聊的接待会话之间转交。
+            let valid: bool = transaction
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sessions t JOIN assistants a ON a.assistant_id=t.assistant_id
+                     JOIN sessions s ON s.session_id=?2
+                     WHERE t.session_id=?1 AND t.role='controller' AND t.lifecycle='active'
+                       AND t.contact_id=?3 AND a.deleting_at_ms IS NULL
+                       AND s.role='controller' AND s.assistant_id=t.assistant_id
+                       AND (s.contact_id IS NULL OR EXISTS(
+                         SELECT 1 FROM assistant_contacts f JOIN assistant_contacts g
+                         WHERE f.contact_id=s.contact_id AND g.contact_id=t.contact_id
+                           AND (f.group_reception_json IS NULL)<>(g.group_reception_json IS NULL))))",
+                    params![input.session_id.as_str(), source_session_id.as_str(), contact_id.as_str()],
+                    |r| r.get(0),
+                )
+                .map_err(|e| internal_error("contact delivery eligibility unavailable", e))?;
+            if !valid {
+                return Err(conflict("contact delivery target or source is invalid"));
+            }
+        }
+        Some(CrossSessionInputBinding::ContactConfirmationReceipt { .. }) => {
+            let valid: bool = transaction
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sessions c JOIN assistants a ON a.assistant_id=c.assistant_id
+                     WHERE c.session_id=?1 AND c.role='controller' AND c.lifecycle='active'
+                       AND a.deleting_at_ms IS NULL)",
+                    [input.session_id.as_str()],
+                    |r| r.get(0),
+                )
+                .map_err(|e| internal_error("confirmation receipt eligibility unavailable", e))?;
+            if !valid {
+                return Err(conflict("confirmation receipt target is unavailable"));
+            }
+        }
+        Some(
+            CrossSessionInputBinding::AssistantHostRestart
+            | CrossSessionInputBinding::AssistantMatterDigest
+            | CrossSessionInputBinding::WorkResultConfirmed { .. }
+            | CrossSessionInputBinding::WorkSessionQuestion { .. },
+        ) => {
+            let question = input.cross_session.as_ref().and_then(|e| match &e.binding {
+                CrossSessionInputBinding::WorkSessionQuestion {
+                    source_session_id,
+                    request_id,
+                } => Some((source_session_id.as_str(), request_id.as_str())),
+                _ => None,
+            });
+            // 确认后的工作汇报只能来自同一助理、同一联系人的工作会话。
+            if let Some(CrossSessionInputBinding::WorkResultConfirmed {
+                source_session_id, ..
+            }) = input.cross_session.as_ref().map(|e| &e.binding)
+            {
+                let valid: bool = transaction
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM sessions c JOIN sessions w ON w.session_id=?2
+                           WHERE c.session_id=?1 AND c.contact_id IS NOT NULL AND w.role='standard'
+                             AND w.assistant_id=c.assistant_id AND w.contact_id=c.contact_id)",
+                        params![input.session_id.as_str(), source_session_id.as_str()],
+                        |r| r.get(0),
+                    )
+                    .map_err(|e| internal_error("work result source unavailable", e))?;
+                if !valid {
+                    return Err(conflict("work result source is unavailable"));
+                }
+            }
+            let valid: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sessions c JOIN assistants a ON a.assistant_id=c.assistant_id
+                   WHERE c.session_id=?1 AND c.role='controller' AND c.lifecycle='active' AND a.deleting_at_ms IS NULL
+                     AND (?2 IS NULL OR EXISTS (SELECT 1 FROM sessions w JOIN session_feedback q ON q.session_id=w.session_id
+                          WHERE w.session_id=?2 AND w.assistant_id=c.assistant_id AND w.contact_id IS c.contact_id AND w.role='standard' AND w.lifecycle='active'
+                            AND q.request_id=?3 AND json_extract(q.snapshot_json,'$.status')='pending')))",
+                params![input.session_id.as_str(),question.map(|q|q.0),question.map(|q|q.1)],|r|r.get(0)
+            ).map_err(|e|internal_error("work notification eligibility unavailable",e))?;
+            if !valid {
+                return Err(conflict("work notification is no longer eligible"));
             }
         }
         Some(CrossSessionInputBinding::ScheduleReport { execution_id }) => {
@@ -1716,7 +1893,7 @@ pub(super) fn apply_input_acceptance(
             || goal.generation != binding.generation
             || goal.turn != binding.turn
             || (input.origin == InputOrigin::Runtime
-                && (input.idempotency_key.is_some()
+                && ((input.idempotency_key.is_some() && input.feedback_answer.is_none())
                     || input.generated_title.is_some()
                     || input.new_goal.is_some()))
         {

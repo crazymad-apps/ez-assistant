@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { BackgroundRunSummary, ScheduleDelivery, ScheduleExecution, ScheduleResultFile } from "@ez-assistant/protocol";
+import type { BackgroundRunSummary, ScheduleExecution, ScheduleResultFile } from "@ez-assistant/protocol";
 import { Button } from "../../../components/Button";
 import { Icon } from "../../../components/Icon";
 import { MarkdownContent } from "../../../components/MarkdownContent";
@@ -7,6 +7,7 @@ import { useAppearance } from "../../../stores/AppearanceContext";
 import { BackgroundOutputDialog } from "../../context-panel/BackgroundRunsSection/BackgroundOutputDialog";
 import type { RuntimeClient } from "../../../runtime-client/RuntimeClient";
 import { executionReason } from "./display";
+import { useReportTargetName } from "./targetName";
 import styles from "./index.module.scss";
 
 export function ExecutionResult(props: Readonly<{
@@ -20,9 +21,13 @@ export function ExecutionResult(props: Readonly<{
   on_refresh: () => void;
   on_download: (file: ScheduleResultFile) => void;
   on_bundle_download: () => void;
-  on_delivery: (delivery: ScheduleDelivery) => void;
+  /** 结果已发送到协作会话时，点击跳转到该会话（切换到协作模式）。 */
+  on_open_session?: (session_id: string) => void;
 }>) {
   const { execution } = props;
+  const target_name = useReportTargetName();
+  const target = execution.settings.report_target;
+  const name = target_name(target);
   const theme = useAppearance().preset;
   const [output, setOutput] = useState<BackgroundRunSummary | null>(null);
   const { agent_result, script_result } = execution;
@@ -67,12 +72,16 @@ export function ExecutionResult(props: Readonly<{
           onClick={props.on_bundle_download}>下载全部文件</Button></li>}
       </ul>
     </div>}
-    {execution.status !== "running" && execution.status !== "skipped" &&
+    {execution.status !== "running" && execution.status !== "skipped"
+      && (target.kind !== "none" || execution.settings.report_target_invalidated || !execution.result_finalized) &&
       <div className={styles.delivery}>
-        {execution.delivery ? <Button size="small" disabled={props.busy || props.stale}
-          onClick={() => props.on_delivery(execution.delivery!)}>前往助理会话 <Icon name="external-link" size={14} /></Button>
-          : execution.settings.report_to_controller ? <span>等待投递至助理会话</span>
-            : <span>仅保存在执行记录</span>}
+        {execution.settings.report_target_invalidated ? <span>汇报目标已失效，未投递</span>
+          : target.kind === "session" && execution.delivery ? (props.on_open_session
+            ? <Button size="small" variant="text" onClick={() => props.on_open_session?.(target.session_id)}>
+              已发送到{name}</Button>
+            : <span>已发送到{name}</span>)
+            : target.kind === "assistant" ? <span>{execution.delivery ? "已交给" : "等待投递给"}{name}</span>
+              : target.kind === "session" ? <span>等待投递给{name}</span> : null}
         {!execution.result_finalized && (execution.result_error
           ? <div role="alert"><p>{execution.result_error}</p>
             <Button size="small" disabled={props.busy || props.stale} onClick={props.on_retry}>重试结果处理</Button>

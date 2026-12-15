@@ -26,6 +26,11 @@ pub(crate) async fn serve(config: ServeConfig) -> Result<(), Box<dyn Error>> {
     let mut interrupt = tokio::signal::windows::ctrl_c()?;
     #[cfg(windows)]
     let mut terminate = tokio::signal::windows::ctrl_c()?;
+    let started_at_ms = i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_millis(),
+    )?;
     prepare_runtime_home(&config.runtime_home)?;
     let instance = RuntimeInstanceGuard::acquire(&config.runtime_home)?;
     let layout_home = config.runtime_home.clone();
@@ -95,6 +100,7 @@ pub(crate) async fn serve(config: ServeConfig) -> Result<(), Box<dyn Error>> {
         state.startup.clone(),
         enterprise,
     );
+    domains.shared.host_boot = Some((endpoint.instance_id().to_owned(), started_at_ms));
     domains.shared.protected_files = state.access.protected_files.clone();
     state.desktop = Some(desktop.handle.clone());
     state.domains = Some(handle);

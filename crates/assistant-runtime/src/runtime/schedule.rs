@@ -1,11 +1,13 @@
 //! 计划定义的校验、更新与查询。Store 是唯一权威，下一次本地时间在读取时派生。
 
+mod access;
 mod agent;
 mod calendar;
 mod delivery;
 pub(in crate::runtime) mod management_tools;
 mod scheduler;
 
+pub(in crate::runtime) use access::ScheduleCaller;
 pub(super) use agent::{MATERIALIZATION_KEY_PREFIX, agent_visibility};
 pub(crate) use agent::{ScheduledSession, is_scheduled_session};
 pub(super) use delivery::report_source;
@@ -16,9 +18,10 @@ use assistant_protocol::{
     BackgroundRunSummary, CreateScheduleRequest, GetWorkspaceRequest, ListBackgroundRunsRequest,
     ListSchedulesRequest, ListSchedulesResult, PreviewScheduleRequest, PreviewScheduleResult,
     ReadBackgroundOutputRequest, ReadBackgroundOutputResult, ReadScheduleBackgroundOutputRequest,
-    ScheduleAction, ScheduleBackgroundTarget, ScheduleId, ScheduleSettings, ScheduleSnapshot,
-    ScheduleTarget, SessionId, SetScheduleEnabledRequest, StopBackgroundRunRequest,
-    StopBackgroundRunResult, UpdateScheduleRequest, WorkspaceId, WorkspaceLifecycle,
+    ScheduleAction, ScheduleBackgroundTarget, ScheduleId, ScheduleOwner, ScheduleSettings,
+    ScheduleSnapshot, ScheduleTarget, SessionId, SetScheduleEnabledRequest,
+    StopBackgroundRunRequest, StopBackgroundRunResult, UpdateScheduleRequest, WorkspaceId,
+    WorkspaceLifecycle,
 };
 use chrono::{DateTime, Local, SecondsFormat, Utc};
 
@@ -38,19 +41,29 @@ impl AssistantRuntime {
         &self,
         request: ListSchedulesRequest,
     ) -> RuntimeResult<ListSchedulesResult> {
+        self.list_schedules_as(&ScheduleCaller::Client, request)
+            .await
+    }
+
+    pub(in crate::runtime) async fn list_schedules_as(
+        &self,
+        caller: &ScheduleCaller,
+        request: ListSchedulesRequest,
+    ) -> RuntimeResult<ListSchedulesResult> {
         let window = PageWindow::new(request.page)?;
         let stored = self
             .store
-            .list_schedules(window.offset, window.limit)
+            .list_schedules(
+                window.offset,
+                window.limit,
+                Some(caller.list_owner(request.owner)),
+            )
             .await
             .map_err(|error| RuntimeError::from_store("list schedules", error))?;
-        let now = Utc::now();
-        let scheduler = self.scheduler.is_configured();
-        let schedules = stored
-            .schedules
-            .into_iter()
-            .map(|schedule| snapshot(schedule, now, scheduler))
-            .collect::<RuntimeResult<_>>()?;
+        let mut schedules = Vec::with_capacity(stored.schedules.len());
+        for schedule in stored.schedules {
+            schedules.push(self.project_schedule(schedule).await?);
+        }
         Ok(ListSchedulesResult {
             schedules,
             page: stored.page,
@@ -62,11 +75,28 @@ impl AssistantRuntime {
     /// # Errors
     /// ID 不存在或定义无法读取时返回错误。
     pub async fn get_schedule(&self, request: ScheduleTarget) -> RuntimeResult<ScheduleSnapshot> {
-        snapshot(
-            self.load_schedule(request.schedule_id).await?,
-            Utc::now(),
-            self.scheduler.is_configured(),
-        )
+        self.get_schedule_as(&ScheduleCaller::Client, request).await
+    }
+
+    pub(in crate::runtime) async fn get_schedule_as(
+        &self,
+        caller: &ScheduleCaller,
+        request: ScheduleTarget,
+    ) -> RuntimeResult<ScheduleSnapshot> {
+        let plan = self
+            .load_visible_schedule(caller, request.schedule_id)
+            .await?;
+        self.project_schedule(plan).await
+    }
+
+    /// 投影为协议快照，并推导当前的受阻原因。
+    async fn project_schedule(&self, stored: StoredSchedule) -> RuntimeResult<ScheduleSnapshot> {
+        let blocked = self
+            .schedule_blocked_reason(&stored.owner, &stored.settings)
+            .await?;
+        let mut projected = snapshot(stored, Utc::now(), self.scheduler.is_configured())?;
+        projected.blocked_reason = blocked;
+        Ok(projected)
     }
 
     /// 创建定义并在 Store 可靠提交后返回。先持有生命周期读门禁，再串行化定义变更。
@@ -78,15 +108,29 @@ impl AssistantRuntime {
         &self,
         request: CreateScheduleRequest,
     ) -> RuntimeResult<ScheduleSnapshot> {
+        self.create_schedule_as(&ScheduleCaller::Client, request)
+            .await
+    }
+
+    pub(in crate::runtime) async fn create_schedule_as(
+        &self,
+        caller: &ScheduleCaller,
+        request: CreateScheduleRequest,
+    ) -> RuntimeResult<ScheduleSnapshot> {
         let _operation = self.operation_gate.read().await;
         self.ensure_running()?;
         let _mutation = self.schedule_mutation_gate.lock().await;
+        let owner = caller.new_owner();
         let settings = ScheduleSettings {
             configuration: request.configuration,
-            report_to_controller: request.report_to_controller.unwrap_or(true),
+            report_target: caller.report_target(request.report_target),
+            report_target_invalidated: false,
         };
         self.validate_schedule_workspace(settings.configuration.workspace_id.as_ref())?;
+        self.check_plan_owner_rules(&owner, &settings).await?;
+        self.validate_report_target(&settings.report_target).await?;
         let (settings, next_run_at) = validate_settings(settings, None, Utc::now())?;
+        let blocked_reason = self.schedule_blocked_reason(&owner, &settings).await?;
         let next_due_at_ms = next_run_at.as_ref().map(DateTime::timestamp_millis);
         let _notify = ScheduleNotifier(self);
         for _ in 0..id::GENERATION_ATTEMPTS {
@@ -100,6 +144,7 @@ impl AssistantRuntime {
                 .store
                 .insert_schedule(StoredSchedule {
                     schedule_id: schedule_id.clone(),
+                    owner: owner.clone(),
                     deleting: false,
                     once_triggered: false,
                     settings: settings.clone(),
@@ -112,8 +157,10 @@ impl AssistantRuntime {
                     deleting: false,
                     once_triggered: false,
                     schedule_id,
+                    owner,
                     settings,
                     next_run_at: next_run_at.map(format_local),
+                    blocked_reason,
                 });
             }
         }
@@ -130,10 +177,33 @@ impl AssistantRuntime {
         &self,
         request: UpdateScheduleRequest,
     ) -> RuntimeResult<ScheduleSnapshot> {
+        self.update_schedule_as(&ScheduleCaller::Client, request)
+            .await
+    }
+
+    pub(in crate::runtime) async fn update_schedule_as(
+        &self,
+        caller: &ScheduleCaller,
+        mut request: UpdateScheduleRequest,
+    ) -> RuntimeResult<ScheduleSnapshot> {
         let _operation = self.operation_gate.read().await;
         self.ensure_running()?;
         let _mutation = self.schedule_mutation_gate.lock().await;
-        let previous = self.load_schedule(request.schedule_id).await?;
+        let previous = self
+            .load_visible_schedule(caller, request.schedule_id)
+            .await?;
+        match (caller, &previous.owner) {
+            // 助理安排的跟进由助理自己维护；客户端只能启停或删除。
+            (ScheduleCaller::Client, ScheduleOwner::Assistant { .. }) => {
+                return Err(RuntimeError::InvalidRequest {
+                    reason: "助理的计划请通过聊天修改",
+                });
+            }
+            (ScheduleCaller::Assistant(_), _) => {
+                request.settings.report_target = caller.report_target(None);
+            }
+            _ => {}
+        }
         if request
             .expected_settings
             .as_deref()
@@ -155,10 +225,21 @@ impl AssistantRuntime {
         &self,
         request: SetScheduleEnabledRequest,
     ) -> RuntimeResult<ScheduleSnapshot> {
+        self.set_schedule_enabled_as(&ScheduleCaller::Client, request)
+            .await
+    }
+
+    pub(in crate::runtime) async fn set_schedule_enabled_as(
+        &self,
+        caller: &ScheduleCaller,
+        request: SetScheduleEnabledRequest,
+    ) -> RuntimeResult<ScheduleSnapshot> {
         let _operation = self.operation_gate.read().await;
         self.ensure_running()?;
         let _mutation = self.schedule_mutation_gate.lock().await;
-        let previous = self.load_schedule(request.schedule_id).await?;
+        let previous = self
+            .load_visible_schedule(caller, request.schedule_id)
+            .await?;
         let mut settings = previous.settings.clone();
         settings.configuration.enabled = request.enabled;
         self.replace_schedule_settings(previous, settings).await
@@ -182,10 +263,21 @@ impl AssistantRuntime {
     async fn replace_schedule_settings(
         &self,
         previous: StoredSchedule,
-        settings: ScheduleSettings,
+        mut settings: ScheduleSettings,
     ) -> RuntimeResult<ScheduleSnapshot> {
         if previous.deleting {
             return Err(RuntimeError::ScheduleBusy);
+        }
+        // 失效标记由 Runtime 维护：目标未变时沿用原标记，重新选择目标即清除。
+        let target_changed = settings.report_target != previous.settings.report_target;
+        settings.report_target_invalidated =
+            !target_changed && previous.settings.report_target_invalidated;
+        if target_changed {
+            self.validate_report_target(&settings.report_target).await?;
+        }
+        if previous.settings.configuration.action != settings.configuration.action {
+            self.check_plan_owner_rules(&previous.owner, &settings)
+                .await?;
         }
         if settings.configuration.enabled
             || previous.settings.configuration.workspace_id != settings.configuration.workspace_id
@@ -198,6 +290,8 @@ impl AssistantRuntime {
         let once_triggered = previous.once_triggered
             && previous.settings.configuration.rule == settings.configuration.rule;
         let schedule_id = previous.schedule_id;
+        let owner = previous.owner;
+        let blocked_reason = self.schedule_blocked_reason(&owner, &settings).await?;
         let _notify = ScheduleNotifier(self);
         let replaced = self
             .store
@@ -205,6 +299,7 @@ impl AssistantRuntime {
                 deleting: false,
                 once_triggered,
                 schedule_id: schedule_id.clone(),
+                owner: owner.clone(),
                 settings: settings.clone(),
                 next_due_at_ms,
             })
@@ -217,8 +312,10 @@ impl AssistantRuntime {
             deleting: false,
             once_triggered,
             schedule_id,
+            owner,
             settings,
             next_run_at: next_run_at.map(format_local),
+            blocked_reason,
         })
     }
 
@@ -227,10 +324,21 @@ impl AssistantRuntime {
     /// # Errors
     /// 计划不存在、Runtime 正在关闭、进程尚未回收或 Store 无法继续时返回错误。
     pub async fn delete_schedule(&self, request: ScheduleTarget) -> RuntimeResult<ScheduleTarget> {
+        self.delete_schedule_as(&ScheduleCaller::Client, request)
+            .await
+    }
+
+    pub(in crate::runtime) async fn delete_schedule_as(
+        &self,
+        caller: &ScheduleCaller,
+        request: ScheduleTarget,
+    ) -> RuntimeResult<ScheduleTarget> {
         {
             let _operation = self.operation_gate.read().await;
             self.ensure_running()?;
             let _mutation = self.schedule_mutation_gate.lock().await;
+            self.load_visible_schedule(caller, request.schedule_id.clone())
+                .await?;
             let _notify = ScheduleNotifier(self);
             let marked = self
                 .store
@@ -419,10 +527,12 @@ fn snapshot(
     };
     Ok(ScheduleSnapshot {
         schedule_id: stored.schedule_id,
+        owner: stored.owner,
         settings: stored.settings,
         deleting: stored.deleting,
         once_triggered: stored.once_triggered,
         next_run_at: next.map(format_local),
+        blocked_reason: None,
     })
 }
 

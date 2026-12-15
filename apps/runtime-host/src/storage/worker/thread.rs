@@ -16,16 +16,17 @@ pub(super) fn run_worker(
     paths: std::sync::Arc<crate::user_paths::UserPaths>,
 ) {
     let mut engine = match StorageEngine::open_with_progress(&runtime_home, progress.as_ref()) {
-        Ok(mut engine) => {
-            engine.resource_paths = paths;
-            let _ = ready.send(Ok(()));
-            engine
-        }
+        Ok(engine) => engine,
         Err(error) => {
             let _ = ready.send(Err(error));
             return;
         }
     };
+    engine.resource_paths = paths;
+    if let Err(error) = engine.recover_assistant_deletions() {
+        eprintln!("event=assistant_deletion_scan_failed error={error}");
+    }
+    let _ = ready.send(Ok(()));
 
     while let Some(command) = receiver.blocking_recv() {
         match command {
@@ -34,6 +35,15 @@ pub(super) fn run_worker(
             }
             Command::MarkScheduleDeleting { id, reply } => {
                 let _ = reply.send(engine.mark_schedule_deleting(id));
+            }
+            Command::RetireLegacyController { id, reply } => {
+                let _ = reply.send(engine.retire_legacy_controller(id));
+            }
+            Command::DropScheduleReportTarget { id, reply } => {
+                let _ = reply.send(engine.drop_schedule_report_target(id));
+            }
+            Command::InvalidateScheduleTargets { target, reply } => {
+                let _ = reply.send(engine.invalidate_schedule_targets(target));
             }
             Command::ArchiveScheduleResult { id, reply } => {
                 let _ = reply.send(engine.archive_schedule_result(id));
@@ -77,9 +87,10 @@ pub(super) fn run_worker(
             Command::ListSchedules {
                 offset,
                 limit,
+                owner,
                 reply,
             } => {
-                let _ = reply.send(engine.list_schedules(offset, limit));
+                let _ = reply.send(engine.list_schedules(offset, limit, owner));
             }
             Command::GetSchedule { id, reply } => {
                 let _ = reply.send(engine.get_schedule(id));
@@ -177,9 +188,6 @@ pub(super) fn run_worker(
             Command::InvalidateServerHistoryBindings { key, reply } => {
                 let _ = reply.send(engine.invalidate_server_history_bindings(key));
             }
-            Command::InvalidateControllerServerHistoryBindings { key, reply } => {
-                let _ = reply.send(engine.invalidate_controller_server_history_bindings(key));
-            }
             Command::GetModelFixedConfig { selection, reply } => {
                 let _ = reply.send(engine.get_model_fixed_config(selection));
             }
@@ -256,6 +264,9 @@ pub(super) fn run_worker(
             Command::RevokeDevice { change, reply } => {
                 let _ = reply.send(engine.revoke_device(change));
             }
+            Command::AssignDevice { change, reply } => {
+                let _ = reply.send(engine.assign_device(change));
+            }
             Command::SetPcOutputHosting { change, reply } => {
                 let _ = reply.send(engine.set_pc_output_hosting(change));
             }
@@ -283,17 +294,70 @@ pub(super) fn run_worker(
             Command::SetPersona { mutation, reply } => {
                 let _ = reply.send(engine.set_persona(mutation));
             }
-            Command::GetControllerPrompt { reply } => {
-                let _ = reply.send(engine.get_controller_prompt());
+            Command::AssistantGroups { lookup, reply } => {
+                let _ = reply.send(engine.assistant_groups(lookup));
             }
-            Command::SetControllerPrompt { mutation, reply } => {
-                let _ = reply.send(engine.set_controller_prompt(mutation));
+            Command::SaveAssistantGroup { change, reply } => {
+                let _ = reply.send(engine.save_assistant_group(change));
             }
-            Command::ListPinnedMemories { reply } => {
-                let _ = reply.send(engine.list_pinned_memories());
+            Command::GroupMessages { read, reply } => {
+                let _ = reply.send(engine.group_messages(read));
             }
-            Command::MutatePinnedMemory { mutation, reply } => {
-                let _ = reply.send(engine.mutate_pinned_memory(mutation));
+            Command::AppendGroupMessage { message, reply } => {
+                let _ = reply.send(engine.append_group_message(message));
+            }
+            Command::SaveGroupFile { file, reply } => {
+                let _ = reply.send(engine.save_group_file(file));
+            }
+            Command::GetGroupFile {
+                group_id,
+                file_id,
+                reply,
+            } => {
+                let _ = reply.send(engine.get_group_file(group_id, file_id));
+            }
+            Command::LinkGroupFile { link, reply } => {
+                let _ = reply.send(engine.link_group_file(link));
+            }
+            Command::PendingGroupHandoffs {
+                assistant_id,
+                reply,
+            } => {
+                let _ = reply.send(engine.pending_group_handoffs(assistant_id));
+            }
+            Command::RecordGroupHandoff { handoff, reply } => {
+                let _ = reply.send(engine.record_group_handoff(handoff));
+            }
+            Command::AssistantPeerSummaries {
+                assistant_id,
+                reply,
+            } => {
+                let _ = reply.send(engine.assistant_peer_summaries(assistant_id));
+            }
+            Command::AssistantPeerExchanges { query, reply } => {
+                let _ = reply.send(engine.assistant_peer_exchanges(query));
+            }
+            Command::AssistantMatters { query, reply } => {
+                let _ = reply.send(engine.assistant_matters(query));
+            }
+            Command::SaveMatter { change, reply } => {
+                let _ = reply.send(engine.save_matter(change));
+            }
+            Command::MatterDigestStates { reply } => {
+                let _ = reply.send(engine.matter_digest_states());
+            }
+            Command::CommitMatterDigest { commit, reply } => {
+                let _ = reply.send(engine.commit_matter_digest(commit));
+            }
+            Command::LoadPinnedCollection { scope, reply } => {
+                let _ = reply.send(engine.load_pinned_collection(&scope));
+            }
+            Command::MutatePinnedMemory {
+                scope,
+                mutation,
+                reply,
+            } => {
+                let _ = reply.send(engine.mutate_pinned_memory(&scope, mutation));
             }
             Command::RegisterWorkspace {
                 registration,
@@ -312,6 +376,142 @@ pub(super) fn run_worker(
             }
             Command::UploadAttachment { upload, reply } => {
                 let _ = reply.send(engine.upload_attachment(upload));
+            }
+            Command::BrowseChat {
+                assistant_id,
+                browse,
+                reply,
+            } => {
+                let _ = reply.send(engine.browse_chat(assistant_id, browse));
+            }
+            Command::ChatMessages {
+                assistant_id,
+                read,
+                reply,
+            } => {
+                let _ = reply.send(engine.chat_messages(assistant_id, read));
+            }
+            Command::AppendChatMessage { message, reply } => {
+                let _ = reply.send(engine.append_chat_message(message));
+            }
+            Command::RecordChatHandoff { handoff, reply } => {
+                let _ = reply.send(engine.record_chat_handoff(handoff));
+            }
+            Command::PendingChatDeliveries {
+                assistant_id,
+                reply,
+            } => {
+                let _ = reply.send(engine.pending_chat_deliveries(assistant_id));
+            }
+            Command::UpdateChatDelivery { update, reply } => {
+                let _ = reply.send(engine.update_chat_delivery(update));
+            }
+            Command::RecoverChatDeliveries { reply } => {
+                let _ = reply.send(engine.recover_chat_deliveries());
+            }
+            Command::AssistantChannels { reply } => {
+                let _ = reply.send(engine.assistant_channels());
+            }
+            Command::InsertAssistantChannel { channel, reply } => {
+                let _ = reply.send(engine.insert_assistant_channel(channel));
+            }
+            Command::SetChannelOwner {
+                channel_id,
+                owner,
+                updated_at_ms,
+                reply,
+            } => {
+                let _ = reply.send(engine.set_channel_owner(channel_id, owner, updated_at_ms));
+            }
+            Command::SetChannelReception {
+                channel_id,
+                reception,
+                updated_at_ms,
+                reply,
+            } => {
+                let _ =
+                    reply.send(engine.set_channel_reception(channel_id, reception, updated_at_ms));
+            }
+            Command::SetGroupReception {
+                contact_id,
+                reception,
+                updated_at_ms,
+                reply,
+            } => {
+                let _ =
+                    reply.send(engine.set_group_reception(contact_id, reception, updated_at_ms));
+            }
+            Command::UpsertAssistantContact { contact, reply } => {
+                let _ = reply.send(engine.upsert_assistant_contact(contact));
+            }
+            Command::AssistantContacts {
+                assistant_id,
+                reply,
+            } => {
+                let _ = reply.send(engine.assistant_contacts(assistant_id));
+            }
+            Command::SetAssistantChannelActivation { activation, reply } => {
+                let _ = reply.send(engine.set_assistant_channel_activation(activation));
+            }
+            Command::SaveChatFile { request, reply } => {
+                let _ = reply.send(engine.save_chat_file(request));
+            }
+            Command::GetChatFile {
+                assistant_id,
+                file_id,
+                reply,
+            } => {
+                let _ = reply.send(engine.get_chat_file(assistant_id, file_id));
+            }
+            Command::ImportSessionFiles { request, reply } => {
+                let _ = reply.send(engine.import_session_files(request));
+            }
+            Command::LinkChatFile { link, reply } => {
+                let _ = reply.send(engine.link_chat_file(link));
+            }
+            Command::AssistantDeletionScope { id, reply } => {
+                let _ = reply.send(engine.assistant_deletion_scope(id));
+            }
+            Command::MarkAssistantDeleting { id, now, reply } => {
+                let _ = reply.send(engine.mark_assistant_deleting(id, now));
+            }
+            Command::FinishAssistantDeletion { id, reply } => {
+                let _ = reply.send(engine.finish_assistant_deletion(id));
+            }
+            Command::SetAssistantAvatar {
+                id,
+                upload,
+                now,
+                reply,
+            } => {
+                let _ = reply.send(engine.set_assistant_avatar(id, upload, now));
+            }
+            Command::AssistantAvatar { id, reply } => {
+                let _ = reply.send(engine.assistant_avatar(id));
+            }
+            Command::CollectUnusedBlobs => {
+                if let Err(error) = engine.collect_startup_blobs() {
+                    eprintln!("event=blob_gc_failed error={error}");
+                }
+            }
+            Command::ExpireChatFiles { cutoff, reply } => {
+                let _ = reply.send(engine.expire_chat_files(cutoff));
+            }
+            Command::Assistants { lookup, reply } => {
+                let _ = reply.send(engine.assistants(lookup));
+            }
+            Command::PendingCapabilityBackfills { reply } => {
+                let _ = reply.send(engine.pending_capability_backfills());
+            }
+            Command::FinishCapabilityBackfill {
+                id,
+                capabilities,
+                reply,
+            } => {
+                let _ = reply.send(engine.finish_capability_backfill(&id, capabilities.as_ref()));
+            }
+            Command::UpdateAssistant { snapshot, reply } => {
+                let _ = reply.send(engine.update_assistant(snapshot));
             }
             Command::CreateSession { session, reply } => {
                 let _ = reply.send(engine.create_session(*session));
@@ -408,8 +608,14 @@ pub(super) fn run_worker(
             } => {
                 let _ = reply.send(engine.find_request_acceptance(&session_id, &key));
             }
+            Command::AcceptAssistantMessage { send, input, reply } => {
+                let _ = reply.send(engine.accept_assistant_message(*send, input.map(|i| *i)));
+            }
             Command::AcceptInput { input, reply } => {
                 let _ = reply.send(engine.accept_input(*input));
+            }
+            Command::AcceptInputBatch { inputs, reply } => {
+                let _ = reply.send(engine.accept_input_batch(inputs));
             }
             Command::AcceptSessionControl { command, reply } => {
                 let _ = reply.send(engine.accept_session_command(*command));

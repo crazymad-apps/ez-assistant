@@ -1,9 +1,9 @@
 //! 有界 JSON Command ingress 与 Runtime 薄 dispatch。
 
 use assistant_protocol::{
-    DeviceGatewayCommand, DeviceGatewayCommandResult, DeviceGatewayMutationResult,
-    HostAccessCommand, HostAccessStatus, RuntimeCommand, RuntimeCommandResult, RuntimeErrorInfo,
-    UpdateSpeechConfigurationResult,
+    AssistantChannelCommand, AssistantChannelCommandResult, DeviceGatewayCommand,
+    DeviceGatewayCommandResult, DeviceGatewayMutationResult, HostAccessCommand, HostAccessStatus,
+    RuntimeCommand, RuntimeCommandResult, RuntimeErrorInfo, UpdateSpeechConfigurationResult,
 };
 use assistant_runtime::RuntimeError;
 use axum::{
@@ -35,6 +35,8 @@ pub(crate) enum HostCommand {
     Runtime(RuntimeCommand),
     DeviceGateway(DeviceGatewayCommand),
     HostAccess(HostAccessCommand),
+    /// 助理外部渠道连接：平台连通与连接状态在 Host，持久事实经 Runtime 落账。
+    AssistantChannel(AssistantChannelCommand),
 }
 
 /// Host Command 成功后的关联响应。
@@ -49,8 +51,9 @@ pub(crate) struct CommandResponse {
 #[serde(tag = "scope", content = "payload", rename_all = "snake_case")]
 pub(crate) enum HostCommandResult {
     Runtime(Box<RuntimeCommandResult>),
-    DeviceGateway(DeviceGatewayCommandResult),
+    DeviceGateway(Box<DeviceGatewayCommandResult>),
     HostAccess(HostAccessStatus),
+    AssistantChannel(AssistantChannelCommandResult),
 }
 
 /// Command 失败时返回的脱敏响应体。
@@ -65,6 +68,7 @@ pub(super) async fn handle_command(
     Extension(permit): Extension<AccessPermit>,
     payload: Result<Json<CommandRequest>, JsonRejection>,
 ) -> Response {
+    let received_at = tokio::time::Instant::now();
     let Json(request) = match payload {
         Ok(payload) => payload,
         Err(_) => {
@@ -145,7 +149,26 @@ pub(super) async fn handle_command(
         })
         .into_response();
     }
-    let services = match state.user_services(&permit).await {
+    let delete_deadline =
+        received_at + assistant_runtime::AssistantRuntime::ASSISTANT_DELETE_REQUEST_TIMEOUT;
+    let services = state.user_services(&permit);
+    let ready = if matches!(
+        request.command,
+        HostCommand::Runtime(RuntimeCommand::DeleteAssistant(_))
+    ) {
+        match tokio::time::timeout_at(delete_deadline, services).await {
+            Ok(result) => result,
+            Err(_) => {
+                return command_error(
+                    Some(request.request_id),
+                    RuntimeError::AssistantDeletionTimeout.to_protocol_info(),
+                );
+            }
+        }
+    } else {
+        services.await
+    };
+    let services = match ready {
         Ok(services) => services,
         Err(error) => return error.into_response(),
     };
@@ -157,7 +180,7 @@ pub(super) async fn handle_command(
     {
         return command_error(Some(request.request_id), error.protocol_info());
     }
-    let dispatched = dispatch(&state, &services, request.command, permit).await;
+    let dispatched = dispatch(&state, &services, request.command, permit, delete_deadline).await;
     let _response = assistant_runtime::request_diagnostics::request_phase(
         assistant_runtime::request_diagnostics::RequestPhase::Response,
     );
@@ -190,12 +213,20 @@ async fn dispatch(
     services: &super::ReadyServices,
     command: HostCommand,
     permit: AccessPermit,
+    delete_deadline: tokio::time::Instant,
 ) -> Result<(HostCommandResult, bool), RuntimeErrorInfo> {
     match command {
-        HostCommand::Runtime(command) => dispatch_runtime(state, services, command, &permit)
-            .await
-            .map_err(|error| error.to_protocol_info()),
+        HostCommand::Runtime(command) => {
+            dispatch_runtime(state, services, command, &permit, delete_deadline)
+                .await
+                .map_err(|error| error.to_protocol_info())
+        }
         HostCommand::DeviceGateway(command) => dispatch_device_gateway(services, command).await,
+        HostCommand::AssistantChannel(command) => services
+            .channels
+            .command(command)
+            .await
+            .map(|result| (HostCommandResult::AssistantChannel(result), false)),
         HostCommand::HostAccess(command) => state
             .access
             .command(Some(command), permit)
@@ -305,6 +336,21 @@ async fn dispatch_device_gateway(
                 .map_err(|error| error.to_protocol_info())?;
             services.device_gateway.notify_changed();
             DeviceGatewayCommandResult::RenameDevice(DeviceGatewayMutationResult {
+                snapshot: services
+                    .device_gateway
+                    .snapshot()
+                    .await
+                    .map_err(|error| error.to_protocol_info())?,
+            })
+        }
+        DeviceGatewayCommand::AssignDevice(request) => {
+            services
+                .runtime
+                .assign_paired_device(request.device_id, request.assistant_id)
+                .await
+                .map_err(|error| error.to_protocol_info())?;
+            services.device_gateway.notify_changed();
+            DeviceGatewayCommandResult::AssignDevice(DeviceGatewayMutationResult {
                 snapshot: services
                     .device_gateway
                     .snapshot()
@@ -433,7 +479,7 @@ async fn dispatch_device_gateway(
             DeviceGatewayCommandResult::TestTtsConfiguration(result)
         }
     };
-    Ok((HostCommandResult::DeviceGateway(result), false))
+    Ok((HostCommandResult::DeviceGateway(Box::new(result)), false))
 }
 
 async fn dispatch_runtime(
@@ -441,6 +487,7 @@ async fn dispatch_runtime(
     services: &super::ReadyServices,
     command: RuntimeCommand,
     permit: &AccessPermit,
+    delete_deadline: tokio::time::Instant,
 ) -> Result<(HostCommandResult, bool), RuntimeError> {
     let runtime = services.runtime.as_ref();
     let feedback = crate::access::enterprise::feedback::FeedbackAccess::for_permit(
@@ -448,6 +495,151 @@ async fn dispatch_runtime(
         permit.clone(),
     );
     let (result, shutdown) = match command {
+        RuntimeCommand::SendAssistantMessage(request) => (
+            RuntimeCommandResult::SendAssistantMessage(
+                services.runtime.send_assistant_message(request).await?,
+            ),
+            false,
+        ),
+        RuntimeCommand::ListAssistantChatFiles(request) => (
+            RuntimeCommandResult::ListAssistantChatFiles(
+                runtime.list_assistant_chat_files(request).await?,
+            ),
+            false,
+        ),
+        RuntimeCommand::SearchAssistantChat(request) => (
+            RuntimeCommandResult::SearchAssistantChat(
+                runtime.search_assistant_chat(request).await?,
+            ),
+            false,
+        ),
+        RuntimeCommand::GetAssistantChat(request) => (
+            RuntimeCommandResult::GetAssistantChat(runtime.get_assistant_chat(request).await?),
+            false,
+        ),
+        RuntimeCommand::ListAssistantGroups {} => (
+            RuntimeCommandResult::ListAssistantGroups(runtime.list_assistant_groups().await?),
+            false,
+        ),
+        RuntimeCommand::CreateAssistantGroup(request) => (
+            RuntimeCommandResult::CreateAssistantGroup(
+                runtime.create_assistant_group(request).await?,
+            ),
+            false,
+        ),
+        RuntimeCommand::UpdateAssistantGroup(request) => (
+            RuntimeCommandResult::UpdateAssistantGroup(
+                runtime.update_assistant_group(request).await?,
+            ),
+            false,
+        ),
+        RuntimeCommand::DeleteAssistantGroup(request) => (
+            RuntimeCommandResult::DeleteAssistantGroup(
+                runtime.delete_assistant_group(request).await?,
+            ),
+            false,
+        ),
+        RuntimeCommand::GetAssistantGroupChat(request) => (
+            RuntimeCommandResult::GetAssistantGroupChat(
+                runtime.get_assistant_group_chat(request).await?,
+            ),
+            false,
+        ),
+        RuntimeCommand::SendAssistantGroupMessage(request) => (
+            RuntimeCommandResult::SendAssistantGroupMessage(
+                services
+                    .runtime
+                    .send_assistant_group_message(request)
+                    .await?,
+            ),
+            false,
+        ),
+        RuntimeCommand::ListAssistants {} => (
+            RuntimeCommandResult::ListAssistants(runtime.list_assistants().await?),
+            false,
+        ),
+        RuntimeCommand::GetAssistantDebugGraph(request) => (
+            RuntimeCommandResult::GetAssistantDebugGraph(Box::new(
+                runtime.get_assistant_debug_graph(request).await?,
+            )),
+            false,
+        ),
+        RuntimeCommand::ListAssistantPeerExchanges(request) => (
+            RuntimeCommandResult::ListAssistantPeerExchanges(
+                runtime.list_assistant_peer_exchanges(request).await?,
+            ),
+            false,
+        ),
+        RuntimeCommand::AssistantDebugRead(request) => (
+            RuntimeCommandResult::AssistantDebugRead(runtime.assistant_debug_read(request).await?),
+            false,
+        ),
+        RuntimeCommand::ClearAssistantDebugSession(request) => (
+            RuntimeCommandResult::ClearAssistantDebugSession(
+                runtime.clear_assistant_debug_session(request).await?,
+            ),
+            false,
+        ),
+        RuntimeCommand::ListAssistantContacts(request) => (
+            RuntimeCommandResult::ListAssistantContacts(
+                runtime.list_assistant_contacts(request).await?,
+            ),
+            false,
+        ),
+        RuntimeCommand::ListAssistantConfirmations(request) => (
+            RuntimeCommandResult::ListAssistantConfirmations(
+                runtime.list_assistant_confirmations(request).await?,
+            ),
+            false,
+        ),
+        RuntimeCommand::ResolveAssistantConfirmation(request) => (
+            RuntimeCommandResult::ResolveAssistantConfirmation(
+                services
+                    .runtime
+                    .resolve_assistant_confirmation(request)
+                    .await?,
+            ),
+            false,
+        ),
+        RuntimeCommand::CreateAssistant(request) => (
+            RuntimeCommandResult::CreateAssistant(runtime.create_assistant(request).await?),
+            false,
+        ),
+        RuntimeCommand::PrepareDeleteAssistant(request) => (
+            RuntimeCommandResult::PrepareDeleteAssistant(
+                runtime.prepare_delete_assistant(request).await?,
+            ),
+            false,
+        ),
+        RuntimeCommand::DeleteAssistant(request) => {
+            let runtime = services.runtime.clone();
+            let terminals = state.terminals.clone();
+            let owner = permit.user_key().cloned();
+            let assistant_id = request.assistant_id.clone();
+            runtime
+                .delete_assistant_with_notification(request, delete_deadline, move |sessions| {
+                    // PTY 回收与启动共用门禁，但不占用删除请求的剩余时间。
+                    tokio::spawn(async move {
+                        let _gate = terminals.source_gate.lock().await;
+                        for session in sessions {
+                            terminals
+                                .source_removed(owner.as_ref(), Some(&session), None)
+                                .await;
+                        }
+                    });
+                })
+                .await?;
+            (
+                RuntimeCommandResult::DeleteAssistant(assistant_protocol::DeleteAssistantResult {
+                    assistant_id,
+                }),
+                false,
+            )
+        }
+        RuntimeCommand::UpdateAssistant(request) => (
+            RuntimeCommandResult::UpdateAssistant(runtime.update_assistant(request).await?),
+            false,
+        ),
         RuntimeCommand::GetFeedbackSupport {} => (
             RuntimeCommandResult::GetFeedbackSupport(feedback.support().await.into()),
             false,
@@ -905,18 +1097,6 @@ async fn dispatch_runtime(
             RuntimeCommandResult::SetPersona(runtime.set_persona(request).await?),
             false,
         ),
-        RuntimeCommand::GetControllerPrompt(request) => (
-            RuntimeCommandResult::GetControllerPrompt(
-                runtime.get_controller_prompt(request).await?,
-            ),
-            false,
-        ),
-        RuntimeCommand::SetControllerPrompt(request) => (
-            RuntimeCommandResult::SetControllerPrompt(
-                runtime.set_controller_prompt(request).await?,
-            ),
-            false,
-        ),
         RuntimeCommand::ListPinnedMemories(request) => (
             RuntimeCommandResult::ListPinnedMemories(runtime.list_pinned_memories(request).await?),
             false,
@@ -956,24 +1136,6 @@ async fn dispatch_runtime(
         RuntimeCommand::ReplacePermissionDocument(request) => (
             RuntimeCommandResult::ReplacePermissionDocument(
                 runtime.replace_permission_document(request).await?,
-            ),
-            false,
-        ),
-        RuntimeCommand::ListPermissionGrants(request) => (
-            RuntimeCommandResult::ListPermissionGrants(
-                runtime.list_permission_grants(request).await?,
-            ),
-            false,
-        ),
-        RuntimeCommand::CreatePermissionGrant(request) => (
-            RuntimeCommandResult::CreatePermissionGrant(
-                runtime.create_permission_grant(request).await?,
-            ),
-            false,
-        ),
-        RuntimeCommand::RevokePermissionGrant(request) => (
-            RuntimeCommandResult::RevokePermissionGrant(
-                runtime.revoke_permission_grant(request).await?,
             ),
             false,
         ),
@@ -1018,11 +1180,11 @@ async fn dispatch_runtime(
             false,
         ),
         RuntimeCommand::CreateSchedule(request) => (
-            RuntimeCommandResult::CreateSchedule(runtime.create_schedule(request).await?),
+            RuntimeCommandResult::CreateSchedule(runtime.create_schedule(*request).await?),
             false,
         ),
         RuntimeCommand::UpdateSchedule(request) => (
-            RuntimeCommandResult::UpdateSchedule(runtime.update_schedule(request).await?),
+            RuntimeCommandResult::UpdateSchedule(runtime.update_schedule(*request).await?),
             false,
         ),
         RuntimeCommand::SetScheduleEnabled(request) => (
@@ -1179,21 +1341,18 @@ async fn dispatch_runtime(
             })),
             false,
         ),
-        RuntimeCommand::SubmitInput(request) => {
-            let session_id = request.session_id.clone();
-            let result = runtime
-                .submit_session_input(assistant_runtime::SubmitSessionInputRequest {
-                    input: request,
-                    source: assistant_runtime::InputChannelSource::desktop_text(),
-                })
-                .await?;
-            // 新内容进入主控会话后立即打断在线终端仍在播报的旧长文本 TTS。
-            services
-                .device_gateway
-                .interrupt_controller_playbacks_if_session(&session_id, "interrupted_by_input")
-                .await;
-            (RuntimeCommandResult::SubmitInput(result), false)
-        }
+        // v0.34.0 旧主控已退役，设备不再播报任何会话输出，桌面输入无需打断终端播报。
+        RuntimeCommand::SubmitInput(request) => (
+            RuntimeCommandResult::SubmitInput(
+                runtime
+                    .submit_session_input(assistant_runtime::SubmitSessionInputRequest {
+                        input: request,
+                        source: assistant_runtime::InputChannelSource::desktop_text(),
+                    })
+                    .await?,
+            ),
+            false,
+        ),
         RuntimeCommand::ClearWorkPlan(request) => (
             RuntimeCommandResult::ClearWorkPlan(runtime.clear_work_plan(request).await?),
             false,
@@ -1286,18 +1445,6 @@ async fn dispatch_runtime(
             RuntimeCommandResult::SetSessionPinned(runtime.set_session_pinned(request).await?),
             false,
         ),
-        RuntimeCommand::SetSessionProxy(request) => (
-            RuntimeCommandResult::SetSessionProxy(runtime.set_session_proxy(request).await?),
-            false,
-        ),
-        RuntimeCommand::SetCurrentControllerOutputHosting(request) => (
-            RuntimeCommandResult::SetCurrentControllerOutputHosting(
-                runtime
-                    .set_current_controller_output_hosting(request)
-                    .await?,
-            ),
-            false,
-        ),
         RuntimeCommand::SetMessageFeedback(request) => (
             RuntimeCommandResult::SetMessageFeedback(runtime.set_message_feedback(request).await?),
             false,
@@ -1332,15 +1479,10 @@ async fn dispatch_runtime(
             ),
             false,
         ),
-        RuntimeCommand::CancelRun(request) => {
-            let session_id = request.session_id.clone();
-            let result = runtime.cancel_run(request).await?;
-            services
-                .device_gateway
-                .interrupt_controller_playbacks_if_session(&session_id, "cancelled")
-                .await;
-            (RuntimeCommandResult::CancelRun(result), false)
-        }
+        RuntimeCommand::CancelRun(request) => (
+            RuntimeCommandResult::CancelRun(runtime.cancel_run(request).await?),
+            false,
+        ),
         RuntimeCommand::ShutdownRuntime(request) => (
             RuntimeCommandResult::ShutdownRuntime(runtime.shutdown(request).await?),
             true,

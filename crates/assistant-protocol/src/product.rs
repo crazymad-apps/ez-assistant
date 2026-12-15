@@ -260,6 +260,19 @@ pub enum ConversationItem {
         message_id: MessageId,
         text: String,
     },
+    /// 只由助理调试读取产生：Runtime 以隐藏 user 消息注入的内部上下文。通用读取不返回。
+    InternalContext {
+        message_id: MessageId,
+        parts: Vec<InternalContextPartSnapshot>,
+    },
+}
+
+/// 一段内部上下文；`kind` 为 Runtime 的来源类别（如 `controller_delivery`），普通文字为 `text`。
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[ts(export_to = "assistant-protocol.ts")]
+pub struct InternalContextPartSnapshot {
+    pub kind: String,
+    pub text: String,
 }
 
 /// 可见 Input 的产品来源；旧记录与旧客户端缺省为真实用户。

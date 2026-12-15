@@ -419,7 +419,8 @@ async fn quoted_text_direct_locator_is_normalized_and_submitted_as_a_structured_
             | ConversationItem::ControlResult { .. }
             | ConversationItem::ShellSwitchResult { .. }
             | ConversationItem::SkillRefreshResult { .. }
-            | ConversationItem::ContextSummary { .. } => None,
+            | ConversationItem::ContextSummary { .. }
+            | ConversationItem::InternalContext { .. } => None,
         })
         .expect("source user message");
     let quote = QuotedTextSnapshot {

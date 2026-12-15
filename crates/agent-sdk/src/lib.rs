@@ -14,6 +14,9 @@ mod agent;
 mod builder;
 mod ephemeral_recorder;
 mod error;
+#[cfg(feature = "providers")]
+pub mod model;
+pub use agent_model::ModelProtocol;
 
 pub use agent::Agent;
 pub use builder::AgentBuilder;

@@ -1,0 +1,167 @@
+@use "../../../styles/fields";
+
+.directory {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  border-right: 1px solid var(--ez-border);
+  background: var(--ez-left-sidebar-background, var(--ez-sidebar));
+
+  nav[aria-label$='分区'] {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 4px 12px;
+    overflow: auto;
+  }
+  nav[aria-label$='分区'] > button {
+    --ez-control-default-height: var(--ez-control-height-default);
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+    padding: 0 9px;
+    border: 0;
+    border-radius: var(--ez-radius-small);
+    color: var(--ez-text-secondary);
+    background: transparent;
+    text-align: left;
+
+    &:first-child { margin-bottom: 8px; padding-inline-start: 3px; }
+    &:hover:not(:disabled), &:focus-visible { color: var(--ez-text); background: color-mix(in srgb, var(--ez-text) 6%, transparent); }
+  }
+}
+// 与会话侧栏顶部一致：macOS 为系统窗口按钮留出位置。
+.native_control_region {
+  display: flex;
+  flex: none;
+  height: 42px;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 12px;
+}
+:global(html[data-platform='windows']) .native_control_region,
+:global(html[data-platform='unsupported']) .native_control_region {
+  justify-content: flex-start;
+}
+:global(html[data-platform='macos']) .native_control_region {
+  padding-inline: 72px 8px;
+}
+.page { --settings-width: 680px; }
+.scroller {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 28px var(--ez-conversation-edge-spacing) 48px;
+  container-type: inline-size;
+}
+// 层级：分区标题最醒目，字段标签和说明退后；分区靠留白区分，只有删除前保留一条分隔线。
+.form {
+  gap: 36px;
+  max-width: var(--settings-width);
+  margin-inline: auto;
+
+  > section { padding: 0; border: 0; outline: 0; scroll-margin-top: 4px; }
+  h3 { font-size: var(--ez-font-large); line-height: 1.4; }
+  p { margin: 2px 0 12px; color: var(--ez-text-muted); font-size: var(--ez-font-small); }
+  small { color: var(--ez-text-muted); font-size: var(--ez-font-small); }
+  [role='alert'] { color: var(--ez-danger); }
+}
+.identity {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+}
+.models {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
+  margin-top: 20px;
+}
+.digest {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 200px;
+  align-items: center;
+  gap: 16px;
+  margin-top: 20px;
+
+  button, button span { color: var(--ez-text); font-size: var(--ez-font-base); font-weight: 400; }
+}
+.digest_copy {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  color: var(--ez-text-secondary);
+  font-size: var(--ez-font-small);
+}
+@container (max-width: 420px) {
+  .digest { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+}
+.field {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  color: var(--ez-text-secondary);
+  font-size: var(--ez-font-small);
+
+  input, button, button span { color: var(--ez-text); font-size: var(--ez-font-base); font-weight: 400; }
+}
+.card {
+  overflow: hidden;
+  border: 1px solid var(--ez-border);
+  border-radius: var(--ez-radius-medium);
+
+  > label { padding: 12px 14px; }
+  > p { margin: 0 14px 12px; }
+  > details { margin: 0; border: 0; border-top: 1px solid var(--ez-border); border-radius: 0; }
+  > details > summary { min-height: 44px; padding-inline: 14px; border-radius: 0; }
+}
+.instructions {
+  display: block;
+  width: 100%;
+  min-height: 160px;
+  padding: 9px 10px;
+  border: 1px solid var(--ez-border-strong);
+  border-radius: var(--ez-radius-small);
+  outline: 0;
+  resize: vertical;
+  color: var(--ez-text);
+  background: var(--ez-surface);
+  font: inherit;
+  line-height: 1.6;
+
+  &:focus { @include fields.focus-border; }
+}
+.danger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--ez-text-muted);
+  font-size: var(--ez-font-small);
+}
+.danger .delete { color: var(--ez-danger); }
+.form > .danger { padding-top: 20px; border-top: 1px solid var(--ez-border); }
+// 按钮与表单右缘对齐，宽窗口中不会远离内容。
+.footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px max(var(--ez-conversation-edge-spacing), (100% - var(--settings-width)) / 2);
+  border-top: 1px solid var(--ez-border);
+
+  > p, > small { flex: 1; min-width: 0; margin: 0; color: var(--ez-text-muted); font-size: var(--ez-font-small); }
+  > p { color: var(--ez-danger); }
+}
+
+.placeholder {
+  padding: 16px;
+  border: 1px dashed var(--ez-border);
+  border-radius: var(--ez-radius-medium);
+  text-align: center;
+}

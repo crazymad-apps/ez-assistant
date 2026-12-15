@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    ApprovalMode, ContextPage, ContextPageRequest, CustomAgentSelection, IdempotencyKey,
-    ModelSelection, ScheduleExecutionId, ScheduleId, WorkspaceId,
+    ApprovalMode, AssistantId, ContextPage, ContextPageRequest, CustomAgentSelection,
+    IdempotencyKey, ModelSelection, ScheduleExecutionId, ScheduleId, SessionId, WorkspaceId,
 };
 
 /// 所有日历字段均使用执行设备的本地时间。日期格式为 YYYY-MM-DD，时间格式为 HH:MM。
@@ -77,18 +77,56 @@ pub struct ScheduleConfiguration {
 pub struct CreateScheduleRequest {
     #[serde(flatten)]
     pub configuration: ScheduleConfiguration,
+    /// 缺省由创建入口决定：定时任务页为不汇报，会话内的计划工具为当前会话。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub report_to_controller: Option<bool>,
+    pub report_target: Option<ScheduleReportTarget>,
 }
 
-/// 可编辑的完整定义。更新时必须明确传入是否向主控汇报。
+/// 计划结果的汇报目标。
+///
+/// 以 `kind` 区分目标类型，后续版本可增加渠道等新类型；本版不预留任何渠道变体。
+/// 客户端遇到不认识的 `kind` 时只读展示，提交其他修改时原样保留，不得改写为已知类型。
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[ts(export_to = "assistant-protocol.ts")]
+pub enum ScheduleReportTarget {
+    #[default]
+    None,
+    /// 活动中的协作会话；结果在该会话中整理，不执行工具。
+    Session { session_id: SessionId },
+    /// 助理主控；结果由主控继续办理。
+    Assistant { assistant_id: AssistantId },
+}
+
+/// 计划归属。创建时确定，之后不可修改。
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[ts(export_to = "assistant-protocol.ts")]
+pub enum ScheduleOwner {
+    /// 主人在定时任务页或协作会话中建立的计划。
+    #[default]
+    User,
+    /// 助理主控建立的计划，只在该助理的私聊与右侧栏中管理。
+    Assistant { assistant_id: AssistantId },
+}
+
+/// 可编辑的完整定义。更新时必须明确传入汇报目标。
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
 #[ts(export_to = "assistant-protocol.ts")]
 pub struct ScheduleSettings {
     #[serde(flatten)]
     pub configuration: ScheduleConfiguration,
-    pub report_to_controller: bool,
+    /// 更新时必须明确传入；迁移已把旧定义改写为显式目标，读取不依赖缺省值。
+    pub report_target: ScheduleReportTarget,
+    /// 原目标被删除或归档后由 Runtime 置为 true；重新选择目标时清除。
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[ts(as = "Option<bool>", optional)]
+    pub report_target_invalidated: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// 下次时间带执行设备的 UTC 偏移，供跨设备客户端显示当地时间。
@@ -101,8 +139,14 @@ pub struct ScheduleSnapshot {
     #[serde(default)]
     pub once_triggered: bool,
     pub schedule_id: ScheduleId,
+    #[serde(default)]
+    pub owner: ScheduleOwner,
     pub settings: ScheduleSettings,
     pub next_run_at: Option<String>,
+    /// 由当前状态推导、不持久化：计划虽启用但不会执行的原因，例如所属助理已禁止 Shell。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub blocked_reason: Option<ScheduleExecutionReason>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
@@ -147,6 +191,10 @@ pub struct ListSchedulesRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub page: Option<ContextPageRequest>,
+    /// 缺省只列主人的计划（定时任务页口径）；指定助理时只列该助理的计划。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub owner: Option<ScheduleOwner>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
@@ -211,6 +259,8 @@ pub enum ScheduleExecutionReason {
     AgentRunFailed,
     AgentApprovalRequired,
     BackgroundFailed,
+    /// 计划所属助理已开启「禁止 Shell」，脚本型计划不再执行。
+    ShellDenied,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize, TS)]

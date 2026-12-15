@@ -1,6 +1,18 @@
 //! AssistantRuntime 生命周期门禁和 Session Registry。
 
 mod approval;
+mod assistant;
+mod assistant_capability;
+mod assistant_channel;
+pub(crate) mod assistant_chat;
+mod assistant_debug;
+mod assistant_deletion;
+pub(crate) mod assistant_group;
+mod assistant_matters;
+mod assistant_reception;
+mod assistant_work;
+mod legacy_controller;
+pub(crate) use assistant_work::is_work_session;
 mod attachment;
 mod background;
 mod cards;
@@ -39,6 +51,7 @@ mod shutdown;
 pub use shutdown::ShutdownWork;
 mod sidebar;
 mod skills;
+pub(crate) mod system_prompt;
 pub(crate) mod tasks;
 mod title;
 mod tool_assembly;
@@ -46,6 +59,7 @@ pub(crate) mod tool_input_projection;
 mod work_plan;
 mod workspace;
 
+pub use assistant_reception::OpenedConfirmationAttachment;
 pub use schedule::{ScheduleScriptExecutor, ScheduleScriptFuture};
 
 pub use attachment::{StagedAttachmentUpload, StagedSessionAttachment};
@@ -84,8 +98,7 @@ use self::tasks::RuntimeTasks;
 use crate::{
     ChildTaskWorkspaceFactory, ModelServiceFactory, NewStoredSession, RecoveredRuntime,
     RunToolFactory, RuntimeConfig, RuntimeConfigSource, RuntimeError, RuntimeResult, RuntimeStore,
-    SessionEnvironmentFactory, SessionEnvironmentFactoryRequest, StoreErrorKind, StoredWorkspace,
-    WorkspaceEnvironmentSource,
+    SessionEnvironmentFactory, StoreErrorKind, StoredWorkspace,
     config::{ConfigRegistry, ConfigSnapshot, project_status},
     delegation::ChildTaskRegistry,
     observation::ObservationCoordinator,
@@ -129,8 +142,30 @@ pub struct AssistantRuntime {
     store: Arc<dyn RuntimeStore>,
     operation_gate: Arc<AsyncRwLock<()>>,
     model_binding_gate: Arc<AsyncRwLock<()>>,
+    assistant_mutation_gate: AsyncMutex<()>,
+    chat_workers: Mutex<BTreeMap<assistant_protocol::AssistantId, bool>>,
+    /// 串行化接待会话的建立，避免同一联系人的并发来信各建一个。
+    reception_gate: tokio::sync::Mutex<()>,
+    /// 联系人委托与交付的内存待确认登记表；Host 重启即清空，不持久化。
+    contact_confirmations: Arc<assistant_reception::ContactConfirmationRegistry>,
+    /// 事项汇总监督者是否已启动。
+    matter_digest_started: std::sync::atomic::AtomicBool,
+    /// 每个助理一个外部投递者；值为运行中被再次唤醒的 dirty 位。
+    /// 外部投递者，按（助理，收件人）各一个：联系人的慢投递不阻塞主人私聊，同一收件人保持顺序。
+    outbound_workers: Mutex<
+        BTreeMap<
+            (
+                assistant_protocol::AssistantId,
+                Option<assistant_protocol::AssistantContactId>,
+            ),
+            bool,
+        >,
+    >,
+    /// Host 装配后接入的外部渠道端口；未接入时外部发布退回内置 IM。
+    chat_channel_port: std::sync::OnceLock<Arc<dyn crate::ChatChannelPort>>,
     workspace_mutation_gate: AsyncMutex<()>,
     schedule_mutation_gate: AsyncMutex<()>,
+    assistant_runtime: std::sync::OnceLock<std::sync::Weak<Self>>,
     scheduler: schedule::Scheduler,
     device_mutation_gate: AsyncMutex<()>,
     config_registry: Arc<ConfigRegistry>,
@@ -157,9 +192,14 @@ pub struct AssistantRuntime {
 }
 
 #[derive(Clone)]
+enum DeleteTarget {
+    Session(SessionId, DeleteSessionImpact),
+    Assistant(assistant_protocol::AssistantId),
+}
+
+#[derive(Clone)]
 struct PendingDeleteConfirmation {
-    session_id: SessionId,
-    impact: DeleteSessionImpact,
+    target: DeleteTarget,
     expires_at_ms: i64,
 }
 
@@ -329,8 +369,16 @@ impl AssistantRuntime {
             store,
             operation_gate: Arc::new(AsyncRwLock::new(())),
             model_binding_gate: Arc::new(AsyncRwLock::new(())),
+            assistant_mutation_gate: AsyncMutex::new(()),
+            chat_workers: Mutex::new(BTreeMap::new()),
+            reception_gate: tokio::sync::Mutex::new(()),
+            contact_confirmations: Arc::default(),
+            matter_digest_started: std::sync::atomic::AtomicBool::new(false),
+            outbound_workers: Mutex::new(BTreeMap::new()),
+            chat_channel_port: std::sync::OnceLock::new(),
             workspace_mutation_gate: AsyncMutex::new(()),
             schedule_mutation_gate: AsyncMutex::new(()),
+            assistant_runtime: Default::default(),
             scheduler: schedule::Scheduler::new(),
             device_mutation_gate: AsyncMutex::new(()),
             config_registry: Arc::new(ConfigRegistry::new(
@@ -613,7 +661,6 @@ impl AssistantRuntime {
             })
             .await?;
         drop(_binding);
-        let _ = self.ensure_controller_session(false).await;
         Ok(ReloadConfigResult {
             status: self.configuration_status(&snapshot),
         })
@@ -638,6 +685,19 @@ impl AssistantRuntime {
         role: crate::SessionRole,
         generated_title: &str,
     ) -> RuntimeResult<CreateSessionResult> {
+        self.create_owned_session(request, role, generated_title, None, None)
+            .await
+    }
+
+    /// 助理调用方持有助理变更 gate，Store 原子创建资料与主控后才登记内存并通知客户端。
+    async fn create_owned_session(
+        &self,
+        request: CreateSessionRequest,
+        role: crate::SessionRole,
+        generated_title: &str,
+        assistant: Option<crate::NewAssistant>,
+        work: Option<assistant_work::NewWorkSession>,
+    ) -> RuntimeResult<CreateSessionResult> {
         let (title, title_origin) = match request.title {
             Some(title) => (title, assistant_protocol::SessionTitleOrigin::User),
             None => (
@@ -659,7 +719,9 @@ impl AssistantRuntime {
             None => None,
         };
 
-        let session_id = {
+        let session_id = if let Some(work) = &work {
+            work.session_id.clone()
+        } else {
             let sessions =
                 self.sessions
                     .read()
@@ -673,40 +735,70 @@ impl AssistantRuntime {
             .as_ref()
             .map(|workspace_id| self.workspace_for_new_session(workspace_id))
             .transpose()?;
-        let memory_context = self
-            .store
-            .load_memory_context()
-            .await
-            .map_err(|source| RuntimeError::from_store("load memory context", source))?;
-        let prepared = self
-            .session_environment_factory
-            .create_environment(SessionEnvironmentFactoryRequest {
-                session_id: &session_id,
-                workspace: workspace
-                    .as_ref()
-                    .map(|workspace| WorkspaceEnvironmentSource {
-                        workspace_id: &workspace.workspace_id,
-                        label: &workspace.label,
-                        user_directory: workspace.user_directory.as_deref(),
-                        additional_directories: &workspace.additional_directories,
-                        agent_directory: &workspace.agent_directory,
-                    }),
-                memory_context: &memory_context,
-            })
-            .map_err(|source| RuntimeError::SessionEnvironmentBuildFailed { source })?;
-        let skill_catalog = self
+        let mut skill_catalog = self
             .prepare_session_skill_catalog(workspace.as_ref().map(workspace_directories))
             .await?;
-        let system_prompt = skill_catalog.augment_system_prompt(prepared.system_prompt);
+        // 助理的会话只包含名单内的 Skill。
+        let work_settings = match &work {
+            Some(work) => {
+                assistant_capability::load(
+                    self.store.as_ref(),
+                    Some(&work.owner),
+                    work.contact_id.as_ref(),
+                    crate::SessionRole::Standard,
+                )
+                .await?
+            }
+            None => None,
+        };
+        if let Some(capabilities) = assistant
+            .as_ref()
+            .map(|assistant| &assistant.snapshot.capabilities)
+            .or(work_settings
+                .as_ref()
+                .map(|settings| &settings.capabilities))
+        {
+            skill_catalog.retain_allowed(capabilities);
+        }
+        let prepared = self
+            .prompt_sources()
+            .generate(
+                &session_id,
+                workspace.as_ref(),
+                system_prompt::PromptOwner {
+                    new_assistant: assistant.as_ref().map(|assistant| &assistant.snapshot),
+                    assistant_id: assistant
+                        .as_ref()
+                        .map(|assistant| &assistant.snapshot.assistant_id)
+                        .or(work.as_ref().map(|work| &work.owner)),
+                    contact_id: work.as_ref().and_then(|work| work.contact_id.as_ref()),
+                    role,
+                    scheduled: false,
+                    custom_agent: work.as_ref().and_then(|work| work.specialist.as_ref()),
+                    reception_mode: work_settings
+                        .as_ref()
+                        .and_then(|settings| settings.reception_mode),
+                },
+                &skill_catalog,
+            )
+            .await?;
         let _binding = self.model_binding_gate.read().await;
         if let Some(prepared) = &prepared_model {
             prepared.ensure_current(&self.config_registry)?;
         }
         let (agent_shell_kind, agent_shell_environment) = self.initial_agent_shell().await?;
+        let approval_mode = if assistant.is_some() || work.is_some() {
+            ApprovalMode::Auto
+        } else {
+            ApprovalMode::Ask
+        };
         let stored = self
             .store
             .create_session(NewStoredSession {
-                custom_agent: None,
+                assistant,
+                work_owner: work.as_ref().map(|work| work.owner.clone()),
+                contact_id: work.as_ref().and_then(|work| work.contact_id.clone()),
+                custom_agent: work.and_then(|work| work.specialist),
                 agent_shell_kind,
                 agent_shell_environment,
                 session_id: session_id.clone(),
@@ -714,11 +806,10 @@ impl AssistantRuntime {
                 title_origin,
                 model_selection,
                 reasoning_effort: None,
-                system_prompt,
-
+                system_prompt: prepared.system_prompt,
                 environment: prepared.environment,
                 current_variant: AgentVariant::Build,
-                approval_mode: ApprovalMode::Ask,
+                approval_mode,
                 role,
                 materialization_key: None,
                 automatic_title_pending: role == crate::SessionRole::Standard
@@ -758,50 +849,19 @@ impl AssistantRuntime {
         drop(sessions);
 
         let summary = session.summary()?;
-        self.publish(RuntimeEvent::SessionCreated {
-            session: summary.clone(),
-        });
+        if session.assistant_id.is_none() {
+            self.publish(RuntimeEvent::SessionCreated {
+                session: summary.clone(),
+            });
+        }
         Ok(CreateSessionResult { session: summary })
-    }
-
-    /// 模型配置与计划汇报共用同一个主控创建边界。结果通知可在只装配脚本的用户域落账。
-    async fn ensure_controller_session(
-        &self,
-        allow_without_model: bool,
-    ) -> RuntimeResult<Arc<SessionController>> {
-        let _creation = self.workspace_mutation_gate.lock().await;
-        if let Some(controller) = self.controller_sessions().await?.into_iter().next() {
-            return Ok(controller);
-        }
-        if !allow_without_model && self.config_registry.snapshot()?.active().is_none() {
-            return Err(RuntimeError::ControllerUnavailable);
-        }
-        let created = self
-            .create_session_inner(
-                CreateSessionRequest {
-                    title: None,
-                    model_selection: None,
-                    workspace_id: None,
-                },
-                crate::SessionRole::Controller,
-                "主控会话",
-            )
-            .await?;
-        self.session(&created.session.session_id).await
-    }
-
-    /// 设备路由直接按角色取得当前主控，不依赖普通列表首页。
-    pub async fn controller_summary(&self) -> RuntimeResult<SessionSummary> {
-        self.controller_summaries()
-            .await?
-            .into_iter()
-            .next()
-            .ok_or(RuntimeError::ControllerUnavailable)
     }
 
     async fn controller_summaries(&self) -> RuntimeResult<Vec<SessionSummary>> {
         let mut rows = self
             .query_session_summaries(crate::SessionSummaryQuery {
+                assistant_id: None,
+                contact_id: None,
                 group: None,
                 pinned_only: false,
                 filter: assistant_protocol::SessionListFilter::Active,
@@ -820,12 +880,15 @@ impl AssistantRuntime {
         Ok(rows)
     }
 
-    pub(crate) async fn controller_sessions(&self) -> RuntimeResult<Vec<Arc<SessionController>>> {
-        let mut result = Vec::new();
-        for row in self.controller_summaries().await? {
-            result.push(self.session(&row.session_id).await?);
+    fn prompt_sources(&self) -> system_prompt::PromptSources {
+        system_prompt::PromptSources {
+            store: self.store.clone(),
+            environment_factory: self.session_environment_factory.clone(),
+            workspaces: self.workspaces.clone(),
+            skill_package_source: self.skill_package_source.clone(),
+            plugin: self.plugin.clone(),
+            terminals: Arc::new(self.assistant_terminals()),
         }
-        Ok(result)
     }
 
     async fn prepare_session_skill_catalog(
@@ -850,6 +913,8 @@ impl AssistantRuntime {
         let limit = request.limit.unwrap_or(100).clamp(1, u32::MAX - 1);
         let mut summaries = self
             .query_session_summaries(crate::SessionSummaryQuery {
+                assistant_id: None,
+                contact_id: None,
                 group: request.group,
                 pinned_only: false,
                 filter: request.filter,
@@ -888,6 +953,8 @@ impl AssistantRuntime {
     pub async fn get_session(&self, request: GetSessionRequest) -> RuntimeResult<GetSessionResult> {
         let session = self
             .query_session_summaries(crate::SessionSummaryQuery {
+                assistant_id: None,
+                contact_id: None,
                 group: None,
                 pinned_only: false,
                 filter: assistant_protocol::SessionListFilter::All,
@@ -1108,6 +1175,39 @@ impl AssistantRuntime {
         self.session_loader.prepare(session_id).await
     }
 
+    /// 按读取口径加载会话。调试口径经助理内部入口加载，因此能读到工作会话与分身会话，
+    /// 但只接受助理名下的会话；定时执行会话两种口径都不可见。只加载，不改变会话状态。
+    async fn session_for(
+        &self,
+        session_id: &SessionId,
+        access: SessionAccess,
+    ) -> RuntimeResult<Arc<SessionController>> {
+        let session = match access {
+            SessionAccess::Product => self.session_loader.load(session_id).await?,
+            SessionAccess::AssistantDebug => {
+                self.session_loader.load_scoped(session_id, true).await?
+            }
+        };
+        access.check(&session)?;
+        Ok(session)
+    }
+
+    /// 与 [`Self::session_for`] 相同的口径，并准备执行状态（会话视图需要队列与实时 Run）。
+    async fn prepared_session_for(
+        &self,
+        session_id: &SessionId,
+        access: SessionAccess,
+    ) -> RuntimeResult<Arc<SessionController>> {
+        let session = match access {
+            SessionAccess::Product => self.session_loader.prepare(session_id).await?,
+            SessionAccess::AssistantDebug => {
+                self.session_loader.prepare_scoped(session_id, true).await?
+            }
+        };
+        access.check(&session)?;
+        Ok(session)
+    }
+
     fn publish(&self, event: RuntimeEvent) {
         let _ = self.event_sender.send(event);
     }
@@ -1248,3 +1348,28 @@ async fn allocate_new_run(
 mod tests;
 
 pub(crate) use mcp::management_tools::McpManagementAuthorizationFacts;
+
+/// 会话读取的访问口径。
+///
+/// 通用读取对助理的工作会话与分身会话按不存在处理；v0.37.1 的助理调试读取可以读取
+/// 助理名下的全部会话（定时执行会话除外），且会话投影包含以隐藏消息注入的内部内容。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SessionAccess {
+    Product,
+    AssistantDebug,
+}
+
+impl SessionAccess {
+    fn check(self, session: &SessionController) -> RuntimeResult<()> {
+        if self == Self::AssistantDebug && session.assistant_id.is_none() {
+            return Err(RuntimeError::SessionNotFound {
+                session_id: session.id().clone(),
+            });
+        }
+        Ok(())
+    }
+
+    fn includes_internal(self) -> bool {
+        self == Self::AssistantDebug
+    }
+}

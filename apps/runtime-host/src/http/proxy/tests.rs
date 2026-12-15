@@ -38,7 +38,7 @@ fn command_gate_rejects_global_management_and_allows_scoped_permissions() {
         "runtime",
         json!({"type":"prepare_custom_agent","payload":{"selection":{"name":"test","source":{"type":"personal"}}}})
     )));
-    let settings = json!({"name":"fixture","enabled":false,"report_to_controller":false,
+    let settings = json!({"name":"fixture","enabled":false,"report_target":{"kind":"none"},
         "rule":{"type":"daily","time":"09:00"},"action":{"type":"script","command":"echo fixture"}});
     for command in [
         json!({"type":"move_sidebar_item","payload":{"scope":"workspaces","workspace_id":"a","reference_id":"b","placement":"before"}}),
@@ -88,16 +88,10 @@ fn command_gate_rejects_global_management_and_allows_scoped_permissions() {
         "runtime",
         json!({"type":"replace_permission_document","payload":{"scope":{"type":"controller"},"expected_revision":{"type":"missing"},"document":{"schema_version":1,"rules":[]}}})
     )));
-    for denied in [
-        json!({"type":"get_controller_prompt","payload":{}}),
-        json!({"type":"set_controller_prompt","payload":{"expected_revision":0,"enabled":true,"content":"brief"}}),
-        json!({"type":"reload_controller_permissions","payload":{}}),
-        json!({"type":"list_permission_grants","payload":{"include_exhausted":false}}),
-        json!({"type":"create_permission_grant","payload":{"scope":"controller","variants":["build"],"matcher":{"type":"general","payload":{"tool_name":"speak"}},"max_uses":1,"note":""}}),
-        json!({"type":"revoke_permission_grant","payload":{"grant_id":"grant-1"}}),
-    ] {
-        assert!(!allowed::allowed(&request("runtime", denied)));
-    }
+    assert!(!allowed::allowed(&request(
+        "runtime",
+        json!({"type":"reload_controller_permissions","payload":{}})
+    )));
     assert!(allowed::allowed(&request(
         "runtime",
         json!({"type":"get_permission_document","payload":{"scope":{"type":"session","payload":{"session_id":"test"}}}})

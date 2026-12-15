@@ -1,0 +1,11 @@
+.steps {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding-inline-start: 20px;
+  line-height: 1.5;
+
+  code {
+    overflow-wrap: anywhere;
+  }
+}

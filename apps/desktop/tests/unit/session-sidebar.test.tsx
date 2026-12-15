@@ -100,7 +100,7 @@ describe("SessionSidebar grouping", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "加载更多" })).not.toBeInTheDocument());
   });
 
-  it("keeps the controller in a dedicated quick action and out of ordinary lists", () => {
+  it("offers workspace modes while keeping the legacy controller out of navigation and search", () => {
     const store = connectedStore();
     const snapshot = applicationSnapshot();
     const controller = { ...sessionSummary("controller-1", "版本主控", null), role: "controller" as const };
@@ -108,16 +108,15 @@ describe("SessionSidebar grouping", () => {
     store.projection.applyApplicationSnapshot({ observed_sequence: 2, value: snapshot });
 
     render(<RootStoreProvider store={store}><SessionSidebar /></RootStoreProvider>);
-    expect(screen.getByRole("button", { name: "助理会话" })).toBeEnabled();
+    expect(screen.getByRole("radio", { name: "协作模式" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.queryByRole("button", { name: "助理会话" })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "主控会话" })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "置顶会话" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "助理会话" }));
-    expect(store.navigation.selected_session_id).toBe("controller-1");
 
     fireEvent.click(screen.getByRole("button", { name: "搜索会话" }));
     const dialog = screen.getByRole("dialog", { name: "搜索会话" });
     fireEvent.change(within(dialog).getByRole("searchbox", { name: "搜索会话名称" }), { target: { value: "无匹配" } });
-    expect(screen.getByRole("button", { name: "助理会话" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "助理会话" })).not.toBeInTheDocument();
 
     fireEvent.click(within(dialog).getByRole("button", { name: "已归档" }));
     expect(screen.queryByRole("region", { name: "主控会话" })).not.toBeInTheDocument();

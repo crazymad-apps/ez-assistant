@@ -198,3 +198,53 @@ fn grouped_snapshot_pages_before_projection_and_keeps_pins_outside_project_prefi
     assert_ne!(global[0].session_id.as_str(), "row-00-00");
     assert!(engine.connection.is_autocommit());
 }
+
+#[test]
+fn assistant_ownership_filters_lists_groups_pins_and_legacy_controller_lookup() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.runtime-test");
+    fs::create_dir_all(&root).unwrap();
+    let home = tempfile::Builder::new()
+        .prefix("v0340-sidebar-")
+        .tempdir_in(root)
+        .unwrap();
+    let mut engine = open_engine(&home);
+    for (id, role) in [
+        ("legacy", SessionRole::Controller),
+        ("owned", SessionRole::Controller),
+        ("private-work", SessionRole::Standard),
+        ("work", SessionRole::Standard),
+    ] {
+        let mut session = new_session(id, &engine.sessions_directory);
+        session.role = role;
+        engine.create_session(session).unwrap();
+    }
+    engine.connection.execute_batch("INSERT INTO assistants(assistant_id,name,specialist_agents_json,capabilities_json,created_at_ms,updated_at_ms) VALUES('assistant','A','[]','{}',1,1);
+        UPDATE sessions SET assistant_id='assistant' WHERE session_id IN ('owned','private-work');
+        UPDATE sessions SET is_pinned=1, pin_order=100 WHERE session_id='private-work';").unwrap();
+    let snapshot = engine
+        .query_sidebar(GetApplicationSnapshotRequest::default())
+        .unwrap();
+    assert!(snapshot.pinned_sessions.is_empty());
+    assert_eq!(snapshot.session_groups[0].sessions.len(), 1);
+    assert_eq!(
+        snapshot.session_groups[0].sessions[0].session_id.as_str(),
+        "work"
+    );
+    let controllers = engine
+        .query_session_summaries(SessionSummaryQuery {
+            role: Some(assistant_protocol::SessionRoleSnapshot::Controller),
+            limit: 10,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(controllers.len(), 1);
+    assert_eq!(controllers[0].session_id.as_str(), "legacy");
+    let hit = engine
+        .search_conversation_titles(ConversationSearchRequest {
+            scope: ConversationSearchScope::Global,
+            query: "private".into(),
+            limit: 10,
+        })
+        .unwrap();
+    assert!(hit.hits.is_empty());
+}

@@ -282,7 +282,7 @@ test("model settings apply provider rules, field templates and wire effort mappi
       await expect(dialog.getByRole("button", { name: purpose, exact: true })).toContainText(model);
     }
     await dialog.getByRole("button", { name: "关闭设置", exact: true }).click();
-    await page.getByRole("button", { name: "助理会话" }).click();
+    await page.getByText("M2 临时会话", { exact:true }).first().click();
     await page.getByRole("button", { name: "模型设置", exact: true }).click();
     const default_option = page.getByRole("menuitemradio", { name: "默认模型", exact: true });
     await expect(default_option).toBeFocused();
@@ -330,7 +330,8 @@ test("model settings apply provider rules, field templates and wire effort mappi
     const effort_category = page.getByRole("menuitem", { name: /推理强度/ });
     await expect(effort_category).toBeVisible();
     expect(await effort_category.evaluate(element => element.previousElementSibling?.getAttribute("role"))).toBe("separator");
-    await effort_category.click();
+    await effort_category.focus();
+    await effort_category.press("ArrowRight");
     await expect(page.getByRole("menu", { name: "推理强度", exact: true })).toBeVisible();
     await page.screenshot({ path: test.info().outputPath("model-default-effort-separator.png") });
     await page.keyboard.press("Escape");
@@ -388,8 +389,11 @@ test("model settings apply provider rules, field templates and wire effort mappi
     const model_menu = page.getByRole("menu", { name: "套餐映射验证", exact: true });
     await expect(model_menu.locator("strong")).toHaveCount(0);
     await expect(model_menu.getByRole("button", { name: "刷新", exact: true })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "返回一级", exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: test.info().outputPath("model-cascade-390.png") });
+    // 侧向空间不足时二级菜单改为内嵌；普通会话工具条的位置与旧主控不同。
+    await page.setViewportSize({ width: 320, height: 844 });
+    await expect(page.getByRole("button", { name: "返回一级", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "返回一级", exact: true }).click();
     await expect(page.getByRole("menuitem", { name: /套餐映射验证/ })).toBeFocused();
     const fetch_count = paths.filter(path => path === "/compatible-mode/v1/models").length;

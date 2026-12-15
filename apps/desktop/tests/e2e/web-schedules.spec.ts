@@ -219,7 +219,7 @@ test("计划编辑、聊天授权、手动脚本、逆序分页和删除", async
   await choose(page, "执行频率", "每周");
   await page.getByLabel("周一", { exact: true }).check();
   await page.getByLabel("周五", { exact: true }).check();
-  await page.getByLabel("将执行结果返回主控会话").uncheck();
+  await expect(page.getByText("结果只保存在定时任务页。")).toBeVisible();
   const { next_run_at } = await command("preview_schedule", {
     rule: { type: "weekly", time: "09:00", weekdays: ["monday", "friday"] },
   });
@@ -241,7 +241,7 @@ test("计划编辑、聊天授权、手动脚本、逆序分页和删除", async
   const schedule = (await command("list_schedules", {})).schedules.find((item) => item.settings.name === name)!;
   expect(schedule.settings.action).toEqual({ type: "script", command: script });
   expect(schedule.settings.rule).toMatchObject({ type: "weekly", weekdays: ["monday", "friday"] });
-  expect(schedule.settings.report_to_controller).toBe(false);
+  expect(schedule.settings.report_target).toEqual({ kind: "none" });
   const schedule_id = schedule.schedule_id;
 
   const { session } = await command("create_session", { title: "定时任务管理对话" });
@@ -289,7 +289,8 @@ test("计划编辑、聊天授权、手动脚本、逆序分页和删除", async
   await expect(entries.first().locator("..").getByRole("region", { name: "执行结果" })).toBeVisible();
   await expect(result.getByLabel("标准错误")).toHaveText("标准错误夹具\n");
   await expect(result.getByText("退出码 0")).toBeVisible();
-  await expect(result.getByText("仅保存在执行记录")).toBeVisible();
+  // F03：不汇报的计划在结果页不显示投递行。
+  await expect(result.getByText(/投递|已发送到|已交给/)).toHaveCount(0);
   await expect(result.getByRole("button", { name: "前往助理会话" })).toHaveCount(0);
 
   for (let index = 0; index < 10; index++) {
@@ -353,8 +354,10 @@ test("计划编辑、聊天授权、手动脚本、逆序分页和删除", async
   console.log(`F02 M4 fixture API ${base_url}, deleted plan ${schedule_id} and 11 executions`);
 });
 
-test("主控整理 Agent 结果，原文默认折叠并保留归档下载", async ({ page }) => {
+// F03：旧主控删除后，结果按汇报目标送达；这里汇报给协作会话，由该会话整理。
+test("个人版结果页保留归档下载，协作会话接收并整理汇报", async ({ page }) => {
   const { command } = await openSchedules(page);
+  const report_session = (await command("create_session", { title: "定时汇报会话" })).session;
   const dirname = process.env.EZ_ASSISTANT_E2E_NEW_WORKSPACE!;
   await writeFile(join(dirname, "schedule-report.txt"), "F02 归档文件正文\n");
   await writeFile(join(dirname, "schedule-details.txt"), "F02 明细文件正文\n");
@@ -365,7 +368,9 @@ test("主控整理 Agent 结果，原文默认折叠并保留归档下载", asyn
   await page.getByLabel("名称", { exact: true }).fill("计划界面 · Agent");
   await page.getByLabel("任务指令", { exact: true }).fill("F02_AGENT_JOB");
   await choose(page, "关联项目", "定时任务文件项目");
-  await expect(page.getByLabel("将执行结果返回主控会话")).toBeChecked();
+  await expect(page.getByText("结果只保存在定时任务页。")).toBeVisible();
+  await choose(page, "汇报目标", "定时汇报会话");
+  await expect(page.getByText("结果会在该会话中整理成一条说明，不会执行工具。")).toBeVisible();
   await page.getByRole("button", { name: "保存计划" }).click();
   await page.getByRole("button", { name: "立即执行" }).click();
   const result = page.getByRole("region", { name: "执行结果" });
@@ -385,36 +390,31 @@ test("主控整理 Agent 结果，原文默认折叠并保留归档下载", asyn
   expect(zip.subarray(0, 4)).toEqual(Buffer.from("504b0304", "hex"));
   expect(zip.includes(Buffer.from("F02 归档文件正文"))).toBe(true);
   expect(zip.includes(Buffer.from("F02 明细文件正文"))).toBe(true);
-  await result.getByRole("button", { name: "前往助理会话" }).click();
-  await expect(page.getByRole("heading", { name: "计划界面 · Agent" })).toHaveCount(0);
-  const source = page.locator('[data-source="schedule_report"]');
-  const raw = source.getByText("Agent 归档汇报", { exact: true }).and(source.locator('[data-streamdown="strong"]'));
-  const files = source.getByRole("button", { name: "定时归档文件" }).locator("..");
-  const expectFileSpacing = async () => {
-    await expect(files).toHaveCSS("padding", "6px");
-    await expect(files).toHaveCSS("border-top-width", "1px");
-  };
-  await expect(source.locator("details")).not.toHaveAttribute("open");
-  await expect(raw).toBeHidden();
-  await expectFileSpacing();
-  await expect(page.getByText("助理已整理定时任务结果，两份文件可以直接下载。", { exact: true })).toBeVisible();
-  await source.locator("summary").click();
-  await expect(raw).toBeVisible();
-  await expect(raw).toHaveCSS("font-weight", "600");
-  await expect(source.getByRole("listitem")).toHaveCount(2);
-  await expect(source.locator("code").getByText("schedule-report.txt", { exact: true })).toBeVisible();
-  await expectFileSpacing();
-  await source.locator("summary").click();
-  await expect(raw).toBeHidden();
-  await expect(page.getByRole("button", { name: "定时归档文件", exact: false }).first()).toBeVisible();
+  await expect(result.getByRole("button", {name:"前往助理会话"})).toHaveCount(0);
+  await expect(result.getByRole("button", { name: "已发送到会话「定时汇报会话」" })).toBeVisible();
   const plan = (await command("list_schedules", {})).schedules.find((item) => item.settings.name === "计划界面 · Agent")!;
-  await command("delete_schedule", { schedule_id: plan.schedule_id });
-  const delivered = page.waitForEvent("download");
-  await page.getByRole("button", { name: "下载全部文件", exact: true }).click();
-  const retained = await delivered;
-  const retained_zip = await readFile((await retained.path())!);
+  const history = await command("list_schedule_executions", {schedule_id:plan.schedule_id,page:{offset:0,limit:1}});
+  const execution = await command("get_schedule_execution", {execution_id:history.executions[0].execution_id});
+  const delivery = execution.delivery!;
+  expect(delivery).toBeTruthy();
+  expect(delivery.session_id).toBe(report_session.session_id);
+  await expect.poll(async () => JSON.stringify((await command("get_session_view", {session_id:delivery.session_id})).snapshot.value.conversation))
+    .toContain("助理已整理定时任务结果，两份文件可以直接下载。");
+  await command("delete_schedule", {schedule_id:plan.schedule_id});
+  const host = JSON.parse(process.env.EZ_ASSISTANT_E2E_BOOTSTRAP!);
+  const retained = await fetch(host.base_url + "/schedule-results/" + execution.execution_id + "/files/download", {
+    method:"POST", headers:{...compatibilityHeaders(),Authorization:"Bearer "+host.access_token,"Content-Type":"application/json"},
+    body:JSON.stringify({file_ids:execution.files.map(f => f.file_id)}),
+  });
+  expect(retained.ok).toBe(true);
+  const retained_zip = Buffer.from(await retained.arrayBuffer());
   expect(retained_zip.includes(Buffer.from("F02 归档文件正文"))).toBe(true);
   expect(retained_zip.includes(Buffer.from("F02 明细文件正文"))).toBe(true);
+  await page.getByText("M2 临时会话", {exact:true}).first().click();
+  const composer = page.getByRole("textbox", {name:"输入消息",exact:true});
+  await composer.fill("检查协作会话消息区布局");
+  await composer.press("Enter");
+  await expect(page.getByLabel("消息列表", {exact:true})).toContainText("检查协作会话消息区布局");
 
   const layout = (scroll: Locator) => scroll.evaluate((node) => [
     getComputedStyle(node).padding, getComputedStyle(node.firstElementChild!).maxWidth,

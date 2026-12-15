@@ -284,11 +284,16 @@ impl AssistantRuntime {
                 .map_err(|source| RuntimeError::RunToolsBuildFailed { source })?
         };
         let config = self.config_registry.snapshot()?;
+        let settings =
+            super::assistant_capability::for_session(self.store.as_ref(), &session).await?;
         let prepared = compile_run_agent(
             session.clone(),
             &config,
             &self.config_registry,
             RunCompilationResources {
+                capabilities: settings.as_ref().map(|s| &s.capabilities),
+                reception_mode: settings.as_ref().and_then(|s| s.reception_mode),
+                prompt_sources: self.prompt_sources(),
                 background: self.background_services(),
                 plugin: self.plugin.clone(),
                 attachments: self.attachments.clone(),
@@ -297,15 +302,15 @@ impl AssistantRuntime {
                 skill_package_source: self.skill_package_source.clone(),
                 model_factory: self.model_factory.clone(),
                 context_window: self.context_window.clone(),
-                run_tool_factory: self.run_tool_factory.as_ref(),
+                run_tool_factory: &self.run_tool_factory,
                 child_task_workspace_factory: self.child_task_workspace_factory.clone(),
                 child_tasks: self.child_tasks.clone(),
                 store: self.store.clone(),
                 recall_reference_codec: self.recall_reference_codec.clone(),
-                controller_tools: self.controller_tool_coordinator(),
                 output_dispatcher: self.output_dispatcher.clone(),
                 mcp_registry: self.mcp_service.registry.clone(),
                 mcp_management: self.mcp_management(),
+                assistant_runtime: self.assistant_runtime.get().cloned(),
                 schedule_runtime: self.scheduler.runtime(),
                 mcp_image_materializer: self.mcp_service.image_materializer.clone(),
             },
@@ -319,6 +324,7 @@ impl AssistantRuntime {
                 cancellation: self.root_cancellation.child_token(),
                 events: self.event_sender.clone(),
                 resume_paused_goal: goal_effect.is_some(),
+                start_goal_on_claim: false,
                 goal_binding: input.goal_binding.as_ref().map(|binding| GoalRunBinding {
                     goal_id: binding.goal_id.clone(),
                     generation: binding.generation,

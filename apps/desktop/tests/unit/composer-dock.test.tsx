@@ -23,6 +23,8 @@ import {
   uploadSelectedAttachment,
 } from "../../src/native-bridge/nativeResource";
 import { RootStore } from "../../src/stores/RootStore";
+import { AppearanceProvider } from "../../src/stores/AppearanceContext";
+import { AppearanceStore } from "../../src/stores/AppearanceStore";
 import { RuntimeLifecycleCoordinator } from "../../src/stores/RuntimeLifecycleCoordinator";
 import { RuntimeClientError, type RuntimeClient } from "../../src/runtime-client/RuntimeClient";
 import { RootStoreProvider } from "../../src/stores/RootStoreContext";
@@ -1220,7 +1222,7 @@ describe("ComposerDock", () => {
     await user.click(screen.getByRole("button", { name: "添加附件" }));
     await user.click(await screen.findByRole("button", { name: "查看附件 notes.md" }));
     expect(await screen.findByRole("dialog", { name: "notes.md" })).toBeVisible();
-    expect(await screen.findByText("# Preview")).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Preview" })).toBeVisible();
     expect(screen.getByText("text/markdown")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "关闭附件详情" }));
 
@@ -1670,70 +1672,6 @@ describe("ComposerDock", () => {
     expect(screen.queryByRole("button", { name: "取消目标标记" })).not.toBeInTheDocument();
   });
 
-  it("offers only online reply channels with category icons and no subtitles", async () => {
-    const user = userEvent.setup();
-    const store = renderComposer({ session: { role: "controller" } });
-    store.device_gateway.stale = false;
-    store.device_gateway.snapshot = {
-      enabled: true,
-      available: true,
-      installation_id: "installation-1",
-      certificate_fingerprint: "fingerprint",
-      pending_pairings: [],
-      discovered_devices: [],
-      devices: [{
-        device_id: "device-1",
-        display_name: "客厅终端",
-        lifecycle: "paired",
-        paired_at_ms: 1,
-        updated_at_ms: 1,
-        revoked_at_ms: null,
-        connection: {
-          connected_at_ms: 2,
-          output_preference: "text",
-          capabilities: {
-            input_text: true,
-            input_pcm16_16k_mono: false,
-            output_text: true,
-            output_pcm16_16k_mono: false,
-            playback_cancel: false,
-            display_status: true,
-            display_transcript: true,
-          },
-        },
-      }, {
-        device_id: "device-2",
-        display_name: "离线终端",
-        lifecycle: "paired",
-        paired_at_ms: 1,
-        updated_at_ms: 1,
-        revoked_at_ms: null,
-      }],
-      speech_services: { asr: "unavailable", tts: "unavailable" },
-    };
-    const set_hosting = vi.spyOn(store.device_gateway, "setOutputHosting").mockResolvedValue(true);
-
-    const trigger = screen.getByRole("button", { name: "选择回复频道" });
-    expect(trigger.querySelector("svg")).toHaveAttribute("data-icon", "channel");
-    await user.click(trigger);
-
-    const menu = screen.getByRole("menu", { name: "选择回复频道" });
-    const desktop = within(menu).getByRole("menuitem", { name: "仅在 Desktop 显示" });
-    const device = within(menu).getByRole("menuitem", { name: "客厅终端" });
-    expect(desktop.querySelector("svg")).toHaveAttribute("data-icon", "desktop");
-    expect(device.querySelector("svg")).toHaveAttribute("data-icon", "device");
-    expect(within(menu).queryByRole("menuitem", { name: "离线终端" })).not.toBeInTheDocument();
-    expect(within(menu).getByRole("menuitem", { name: "管理智能终端" })).toBeVisible();
-    expect(menu.querySelector("small")).not.toBeInTheDocument();
-
-    await user.click(device);
-    expect(set_hosting).toHaveBeenCalledWith("device-1");
-
-    await user.click(trigger);
-    await user.click(screen.getByRole("menuitem", { name: "管理智能终端" }));
-    expect(store.settings.is_open).toBe(true);
-    expect(store.settings.page).toBe("devices");
-  });
 });
 
 function enableHistoryEditing(store: RootStore) {
@@ -1792,9 +1730,11 @@ function renderComposer(overrides: Readonly<{
   render(
     <>
       <div data-conversation-area>
-        <RootStoreProvider store={store}>
-          <ComposerDock read_only={overrides.read_only} />
-        </RootStoreProvider>
+        <AppearanceProvider store={new AppearanceStore()}>
+          <RootStoreProvider store={store}>
+            <ComposerDock read_only={overrides.read_only} />
+          </RootStoreProvider>
+        </AppearanceProvider>
       </div>
       <div id="overlay-root" />
     </>,

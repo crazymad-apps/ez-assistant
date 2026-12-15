@@ -56,6 +56,14 @@ impl ApprovalResolution {
         }
     }
 
+    /// 宿主按会话职责预先放行，不产生审批。
+    pub(crate) fn preauthorized() -> Self {
+        Self {
+            authorization: ToolAuthorization::Allow,
+            recheck_ask_rules: false,
+        }
+    }
+
     pub(crate) fn user_denied(_approval_id: ApprovalId, _decision: ApprovalDecision) -> Self {
         Self {
             authorization: deny("tool call was denied by the user"),
@@ -97,6 +105,7 @@ pub(crate) struct RuntimeToolAuthorizer {
     permission_coordinator: Arc<PermissionCoordinator>,
     permission_grants: Option<Arc<PermissionGrantCoordinator>>,
     infrastructure_policies: Vec<Arc<dyn ToolPolicy>>,
+    attachment_read_source: Option<Arc<dyn agent_tools::FileReadSource>>,
     default_rules: Option<Arc<dyn super::PermissionRuleSource>>,
     workspace_roots: Vec<AbsolutePath>,
     private_roots: Vec<AbsolutePath>,
@@ -144,6 +153,7 @@ impl RuntimeToolAuthorizer {
             permission_grants: None,
             infrastructure_policies,
             default_rules: None,
+            attachment_read_source: None,
             workspace_roots,
             private_roots,
             approval_resolver,
@@ -157,6 +167,14 @@ impl RuntimeToolAuthorizer {
         grants: Option<Arc<PermissionGrantCoordinator>>,
     ) -> Self {
         self.permission_grants = grants;
+        self
+    }
+
+    pub(crate) fn with_attachment_read_source(
+        mut self,
+        source: Option<Arc<dyn agent_tools::FileReadSource>>,
+    ) -> Self {
+        self.attachment_read_source = source;
         self
     }
 
@@ -286,6 +304,12 @@ impl RuntimeToolAuthorizer {
         }
         // Goal 终态信号后仍允许本输出周期完成播报；speak 不改变 Goal 或其他持久业务状态。
         // 这也使同一 Run 的隐藏补播 Loop 不必为绕过 latch 另建 Input/Run。
+        if invocation
+            .facts::<crate::runtime::assistant_chat::publish::PublishTextFacts>()
+            .is_some()
+        {
+            return ToolAuthorization::Allow;
+        }
         if invocation.facts::<SpeakAuthorizationFacts>().is_some() {
             return ToolAuthorization::Allow;
         }
@@ -399,9 +423,13 @@ impl RuntimeToolAuthorizer {
         let Ok(rules) = self.current_rules().await else {
             return deny("permission rules are unavailable");
         };
-        let Ok(paths) = super::PermissionPaths::load(invocation).await else {
-            return deny("permission paths are unavailable");
-        };
+        let paths =
+            match super::PermissionPaths::load(invocation, self.attachment_read_source.as_deref())
+                .await
+            {
+                Ok(paths) => paths,
+                Err(reason) => return deny(reason),
+            };
 
         if let Some(facts) = invocation.facts::<FileBatchAuthorizationFacts>() {
             // Workspace 缺省能力只依赖 Session 创建时冻结的目录，不落入可编辑权限文件。
@@ -505,6 +533,7 @@ impl RuntimeToolAuthorizer {
         effective_approval_mode: ApprovalMode,
     ) -> ToolAuthorization {
         if self.session_role == SessionRole::Controller
+            && self.session.contact_id.is_none()
             && let Some(grants) = &self.permission_grants
         {
             let Ok(timestamp_ms) = now_ms() else {
@@ -591,7 +620,9 @@ impl RuntimeToolAuthorizer {
                 "permission rules became unavailable while approval was pending",
             ));
         };
-        let Ok(paths) = super::PermissionPaths::load(invocation).await else {
+        let Ok(paths) =
+            super::PermissionPaths::load(invocation, self.attachment_read_source.as_deref()).await
+        else {
             return Some(deny(
                 "permission paths became unavailable while approval was pending",
             ));
@@ -934,6 +965,8 @@ mod tests {
                 channel_source: None,
             },
             Arc::new(SessionController::new(crate::StoredSession {
+                assistant_id: None,
+                contact_id: None,
                 context_management_mode: None,
                 server_history_key: None,
                 custom_agent: None,

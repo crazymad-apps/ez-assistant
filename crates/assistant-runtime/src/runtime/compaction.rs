@@ -321,6 +321,10 @@ async fn run_manual_compaction(
 async fn execute_manual_compaction(
     context: &mut ManualCompactionContext,
 ) -> RuntimeResult<CompactSessionResult> {
+    context.compactor = context
+        .compactor
+        .with_rebuilt_prompt(&context.session)
+        .await?;
     let candidate = context
         .compactor
         .compact_manual(
@@ -408,6 +412,7 @@ async fn commit_manual_replacement(
         ContextReplacement {
             target: target.clone(),
             conversation: conversation.clone(),
+            system_prompt: context.compactor.rebuilt_prompt(),
             changed_at_ms: super::now_ms()?,
         },
         context.source_generation,
@@ -431,7 +436,13 @@ async fn commit_manual_replacement(
             Ok(())
         },
         |committed| {
-            install_session_replacement(&session, conversation, committed, &context.events)?;
+            install_session_replacement(
+                &session,
+                conversation,
+                context.compactor.rebuilt_prompt(),
+                committed,
+                &context.events,
+            )?;
             context
                 .guard
                 .finish(SessionCompactionFinishedOutcome::Compacted {

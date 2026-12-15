@@ -604,3 +604,22 @@ RuntimeHostHealth 增加可选 progress（completed／total），既有启动阶
 - 本版早期测试构建与最终分组快照不支持混用，最低配套仍为 0.33.1；本段替代旧快照前缀字段的当前用法。
 
 - M2 增加 `MoveSidebarItem`（有类型的范围、实体与参照 ID、前后位置）和 `ResetSidebarOrder`（不含置顶）；成功只返回空确认，`SidebarOrderChanged` 无载荷。失效参照沿用 `conflict`，不暴露排序整数或增加幂等键。
+
+## v0.36.0 F05 待确认用途
+
+- `AssistantConfirmationSnapshot` 增加可选 `purpose`（`work`、`ask`、`work_result`、`owner_reply`），缺省时客户端按 `kind` 显示；
+  只存在于内存投影，无持久化或迁移。TS 由 Rust 导出器生成。
+
+## v0.36.0 F05 汇总频率
+
+- `AssistantSnapshot.digest_interval_minutes` 缺省为 60；`CreateAssistantRequest`／`UpdateAssistantRequest` 的同名字段可选，
+  省略时新建为每小时、修改不变。可选值由 `DIGEST_INTERVAL_CHOICES`（0、30、60、120、240）给出，0 表示关闭。
+
+## v0.36.0 F02 M0 内置群
+
+- 新增 `AssistantGroupId` 与群契约（`assistant_group.rs`）：群快照只列成员助理 ID（主人不入列）与最近一条消息；群消息的发言人为
+  `owner` 或 `assistant { assistant_id }`，`mentions` 缺省表示没有 @，主人发言的 `owner_status` 汇总各助理的转交结果。
+- 命令：`list_assistant_groups`、`create_assistant_group`（至少 `MIN_GROUP_ASSISTANTS` 个助理，群名可省略）、`update_assistant_group`
+  （改名、`add`、`remove`）、`delete_assistant_group`、`get_assistant_group_chat`（与私聊相同，按序号倒序分页）、
+  `send_assistant_group_message`（M0 只收文字，M1 起可带 `POST /assistant-groups/{group_id}/files` 上传的文件）。事件：`AssistantGroupsChanged`、`AssistantGroupChatChanged`。
+- 群消息与私聊消息共用 `AssistantMessageId`，群消息 ID 以 `gim_` 开头。TS 由 Rust 导出器生成。

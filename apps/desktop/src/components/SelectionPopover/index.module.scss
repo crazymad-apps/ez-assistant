@@ -54,6 +54,32 @@ div.trigger[data-variant="field"] {
   padding: 0 10px;
 }
 
+// 工具栏图标触发：外观同 Button 的 text + iconOnly（透明底、无边框、等宽高），展开时保持悬停底色。
+// 用 :where 保持与 .trigger 同等优先级，调用方的 trigger_class_name（如输入框的圆形按钮）可以覆盖形状。
+.trigger:where([data-variant="icon"]) {
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: var(--ez-control-height);
+  height: var(--ez-control-height);
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ez-radius-small);
+  color: var(--ez-text-secondary);
+  background: transparent;
+  line-height: 0;
+
+  &:hover:not(:disabled),
+  &:focus-visible,
+  &[aria-expanded="true"] {
+    outline: 0;
+    color: var(--ez-text);
+    background: var(--ez-surface-muted);
+  }
+  &:disabled { color: var(--ez-text-muted); }
+}
+
 .trigger_label {
   // 固定单行高度下省略长标签，不能让文字换行或把展开箭头挤出边框。
   min-width: 0;

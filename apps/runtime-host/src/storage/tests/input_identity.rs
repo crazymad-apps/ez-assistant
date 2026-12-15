@@ -416,6 +416,7 @@ fn proxy_report_rechecks_target_file_identity_before_finalization_and_recovery()
     report.channel_source = None;
     report.idempotency_key = Some(IdempotencyKey::new("report-key").unwrap());
     report.cross_session = Some(CrossSessionInputEnvelope {
+        chain_id: None,
         binding: CrossSessionInputBinding::ProxyReport {
             source_session_id: source.clone(),
             source_run_id: fixture_run_id(&worker).clone(),
@@ -650,12 +651,35 @@ fn v1_request_keys_transfer_only_at_publish_and_survive_restart_and_retry() {
          ALTER TABLE session_resources DROP COLUMN sort_order;
          ALTER TABLE sessions DROP COLUMN pin_order;
          CREATE INDEX session_resources_workspace ON session_resources(workspace_id,session_id);
+         DROP TABLE assistant_capability_backfill;
+         DROP TABLE assistant_chat_deliveries;
+         DROP TABLE assistant_contacts;
+         DROP TABLE assistant_channels;
+         DROP TABLE assistant_file_imports;
+         DROP TABLE assistant_collab_messages;
+         DROP TABLE assistant_collab_chains;
+         DROP TABLE assistant_chat_files;
+         DROP TABLE assistant_chat_messages;
+         DROP TABLE assistant_group_files;
+         DROP TABLE assistant_group_messages;
+         DROP TABLE assistant_group_members;
+         DROP TABLE assistant_groups;
+         DROP TABLE assistant_matters;
+         DROP INDEX devices_assistant;
+         ALTER TABLE devices DROP COLUMN assistant_id;
+         DROP INDEX pinned_memories_assistant;
+         ALTER TABLE pinned_memories DROP COLUMN assistant_id;
+         DROP INDEX sessions_assistant_controller;
+         DROP INDEX sessions_assistant;
+         ALTER TABLE sessions DROP COLUMN contact_id;
+         ALTER TABLE sessions DROP COLUMN assistant_id;
+         DROP TABLE assistants;
          DROP TABLE controller_permission_grants;
          DROP TABLE controller_prompt;
          DROP TABLE schedule_deliveries;
          DROP TABLE schedule_executions;
          DROP TABLE schedules;
-         DELETE FROM schema_migrations WHERE version IN ('0.33.1','0.33.2');
+         DELETE FROM schema_migrations WHERE version IN ('0.33.1','0.33.2','0.34.0','0.35.0','0.36.0','0.37.0','0.37.1');
          UPDATE database_compatibility SET min_compatible_host_version='0.33.0';
          CREATE TRIGGER fail_v2_publish BEFORE INSERT ON schema_migrations
          WHEN NEW.version='0.33.1' BEGIN SELECT RAISE(ABORT,'injected v2 publish failure'); END;",

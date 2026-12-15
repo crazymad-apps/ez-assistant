@@ -1,3 +1,4 @@
+import { Checkbox } from "../../../../components/Checkbox";
 import { priorityLabel, serverIdentity, sourceLabel } from "./draft";
 import { observer } from "mobx-react-lite";
 import { useEffect, useRef, useState } from "react";
@@ -63,7 +64,7 @@ export const McpSettingsPage = observer(function McpSettingsPage(props: Readonly
             <i data-state={server.needs_refresh ? "pending" : server.runtime_state} />
             <span><strong>{server.display_name} <code>{server.server_key}</code></strong><em>{server.description || "未配置业务范围"}</em><small>{sourceLabel(server)} · {server.transport === "stdio" ? "本地 stdio" : "Streamable HTTP"} · {stateLabel(server)}</small></span><Icon name="chevron-right" size={15} />
           </button>
-          <label className={shared.switch}><input aria-label={`启用 ${server.display_name}`} checked={server.managed?.configured_enabled ?? server.enabled} disabled={readonly || server.managed?.source_available === false} onChange={(event) => { void settings.mutate(server.managed?.revision ?? snapshot!.revision, server.managed ? { type: "patch_managed", payload: { target: { source: server.source, server_key: server.server_key }, expected_definition_digest: server.managed.definition_digest, enabled: event.target.checked, environment: {}, headers: {} } } : { type: "set_enabled", payload: { server_key: server.server_key, enabled: event.target.checked } }); }} type="checkbox" /><span /><b>{(server.managed?.configured_enabled ?? server.enabled) ? "已启用" : "已禁用"}</b></label>
+          <label className={shared.switch}><Checkbox aria-label={`启用 ${server.display_name}`} checked={server.managed?.configured_enabled ?? server.enabled} disabled={readonly || server.managed?.source_available === false} onChange={(event) => { void settings.mutate(server.managed?.revision ?? snapshot!.revision, server.managed ? { type: "patch_managed", payload: { target: { source: server.source, server_key: server.server_key }, expected_definition_digest: server.managed.definition_digest, enabled: event.target.checked, environment: {}, headers: {} } } : { type: "set_enabled", payload: { server_key: server.server_key, enabled: event.target.checked } }); }} variant="switch" /><b>{(server.managed?.configured_enabled ?? server.enabled) ? "已启用" : "已禁用"}</b></label>
         </article>)}</div>
       </div>
     </SettingsPageContainer>;

@@ -88,6 +88,7 @@ fn tool_name(value: &str) -> ToolName {
 /// 带 reasoning 字段的方言（DeepSeek 形态字面量；具名构造见 [`ChatProtocolAdapter::deepseek`]）。
 fn reasoning_adapter() -> ChatProtocolAdapter {
     ChatProtocolAdapter {
+        compatible_stream: false,
         provider: provider_id("deepseek"),
         protocol: protocol_id("openai.chat_completions"),
         reasoning_response_fields: vec!["reasoning_content".to_owned()],

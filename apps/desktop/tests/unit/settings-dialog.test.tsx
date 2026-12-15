@@ -839,7 +839,8 @@ describe('SettingsDialog model management', () => {
     expect(screen.queryByText('旧式配对码终端')).not.toBeInTheDocument();
     expect(screen.queryByPlaceholderText('配对码')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '重新读取' })).not.toBeInTheDocument();
-    expect(screen.getByText('Mosaico 终端开机连上同一 Wi-Fi 后会自动出现在这里。')).toBeVisible();
+    expect(screen.getByText('尚未配对 Mosaico 终端。')).toBeVisible();
+    expect(screen.getByText('在助理的「渠道」中添加终端，对终端说话就是和这个助理私聊。')).toBeVisible();
     expect(screen.getAllByText('不可用')).toHaveLength(2);
 
     fireEvent.click(screen.getByRole('switch', { name: '智能终端接入' }));
@@ -894,6 +895,7 @@ describe('SettingsDialog model management', () => {
     expect(screen.queryByText('文字输入 · 文字输出')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '重命名' })).toBeVisible();
     expect(screen.getByRole('button', { name: '解除配对' })).toBeVisible();
+    expect(screen.getByText('未加入助理')).toBeVisible();
 
     fireEvent.click(screen.getByRole('button', { name: '查看 Node 模拟终端 详情' }));
     expect(screen.getByRole('heading', { name: 'Node 模拟终端' })).toBeVisible();
@@ -906,95 +908,6 @@ describe('SettingsDialog model management', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '返回设备列表' }));
     expect(screen.getByRole('heading', { name: '智能终端' })).toBeVisible();
-  });
-
-  it('supports one-click confirm and reject for direct_confirm pairing candidates and labels offline device MCP', () => {
-    const store = settingsStore();
-    store.settings.page = 'devices';
-    store.device_gateway.stale = false;
-    store.device_gateway.snapshot = {
-      enabled: true,
-      available: true,
-      installation_id: 'installation-1',
-      certificate_fingerprint: 'fingerprint',
-      pairing_window: { expires_at_ms: 10_000 },
-      pending_pairings: [
-        {
-          pairing_request_id: 'pairing-direct',
-          display_name: 'ESP-Pika Gateway',
-          mode: 'direct_confirm',
-          peer_address: '192.168.101.25',
-          key_fingerprint: '1A2B-3C4D',
-          client_version: 'esp-pika-gateway/0.3.0',
-          expires_at_ms: 10_000,
-          remaining_attempts: 1,
-          capabilities: {
-            input_text: true,
-            input_pcm16_16k_mono: false,
-            output_text: true,
-            output_pcm16_16k_mono: false,
-            playback_cancel: false,
-            display_status: true,
-            display_transcript: true,
-          },
-        },
-      ],
-      discovered_devices: [],
-      devices: [],
-      speech_services: { asr: 'unavailable', tts: 'unavailable' },
-    };
-    vi.spyOn(store.device_gateway, 'load').mockResolvedValue();
-    const confirm = vi.spyOn(store.device_gateway, 'confirmPairing').mockResolvedValue(true);
-    const reject = vi.spyOn(store.device_gateway, 'rejectPairing').mockResolvedValue(true);
-    renderDialog(store);
-
-    expect(screen.getByText('ESP-Pika Gateway')).toBeVisible();
-    expect(screen.getByText(/192\.168\.101\.25/)).toBeVisible();
-    expect(screen.getByText(/指纹 1A2B-3C4D/)).toBeVisible();
-    expect(screen.queryByPlaceholderText('配对码')).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: '确认配对' }));
-    expect(confirm).toHaveBeenCalledWith('pairing-direct', null, null);
-    fireEvent.click(screen.getByRole('button', { name: '拒绝' }));
-    expect(reject).toHaveBeenCalledWith('pairing-direct');
-  });
-
-  it('shows nearby auto-discovered Mosaico devices and connects in one click even when access switch is off', () => {
-    const store = settingsStore();
-    store.settings.page = 'devices';
-    store.device_gateway.stale = false;
-    store.device_gateway.snapshot = {
-      enabled: false,
-      available: false,
-      installation_id: '',
-      certificate_fingerprint: '',
-      pending_pairings: [],
-      discovered_devices: [
-        {
-          discovery_id: 'Mosaico-5BF0._ez-device._tcp.local.',
-          display_name: 'Mosaico-5BF0',
-          model: 'esp32s31-mosaico',
-          peer_address: '192.168.110.88',
-          control_port: 8765,
-          key_fingerprint: '1A2B-3C4D',
-        },
-      ],
-      devices: [],
-      speech_services: { asr: 'unavailable', tts: 'unavailable' },
-    };
-    vi.spyOn(store.device_gateway, 'load').mockResolvedValue();
-    const connect = vi.spyOn(store.device_gateway, 'connectDiscoveredDevice').mockResolvedValue(true);
-    renderDialog(store);
-
-    expect(screen.getByText('Mosaico-5BF0')).toBeVisible();
-    expect(screen.getByText(/esp32s31-mosaico/)).toBeVisible();
-    expect(screen.getByText(/192\.168\.110\.88/)).toBeVisible();
-    expect(screen.getByText(/指纹 1A2B-3C4D/)).toBeVisible();
-
-    const connectBtn = screen.getByRole('button', { name: '连接' });
-    expect(connectBtn).toBeEnabled();
-    fireEvent.click(connectBtn);
-    expect(connect).toHaveBeenCalledWith('Mosaico-5BF0._ez-device._tcp.local.');
   });
 
   it('labels device-sourced MCP servers as 智能终端 and 终端已离线 when offline', () => {
@@ -1257,61 +1170,6 @@ describe('SettingsDialog permission management', () => {
     expect(effect).toHaveTextContent('拒绝');
   });
 
-  it('manages controller one-time grants on the 助理会话 tab without native selects', async () => {
-    const store = settingsStore();
-    store.settings.page = 'permissions';
-    store.settings.permission_documents = [
-      permissionDocument({ type: 'global' }, true),
-      permissionDocument({ type: 'controller' }, true),
-    ];
-    store.settings.permission_grants = [
-      {
-        grant_id: 'grant-1',
-        scope: 'controller',
-        variants: ['build'],
-        matcher: { type: 'general', payload: { tool_name: 'speak' } },
-        max_uses: 1,
-        remaining_uses: 1,
-        note: 'voice confirmation',
-        created_at_ms: 100,
-      },
-    ];
-    const create_grant = vi.spyOn(store.settings, 'createPermissionGrant').mockResolvedValue(true);
-    const reload_permissions = vi.spyOn(store.settings, 'reloadPermissions').mockResolvedValue(true);
-    renderDialog(store);
-
-    fireEvent.click(screen.getByRole('tab', { name: '助理会话' }));
-    expect(screen.getByText('后台一次性预授权')).toBeVisible();
-    expect(screen.getByText('剩余 1 / 1 次')).toBeVisible();
-
-    fireEvent.click(screen.getByRole('button', { name: '重新加载' }));
-    expect(reload_permissions).toHaveBeenCalledWith('controller');
-
-    fireEvent.click(screen.getByRole('button', { name: '新增预授权' }));
-    expect(screen.getByRole('button', { name: '添加规则' })).toBeDisabled();
-    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
-    expect(document.querySelector('select')).toBeNull();
-
-    fireEvent.click(screen.getByRole('button', { name: '选择匹配类型' }));
-    fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: '通用工具' }));
-    fireEvent.change(screen.getByPlaceholderText('例如 delegate_task'), {
-      target: { value: 'speak' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: '保存预授权' }));
-
-    await waitFor(() =>
-      expect(create_grant).toHaveBeenCalledWith({
-        variants: ['build'],
-        matcher: { type: 'general', payload: { tool_name: 'speak' } },
-        max_uses: 1,
-        ttl_seconds: 3600,
-        note: '',
-      }),
-    );
-
-    fireEvent.click(screen.getByRole('button', { name: '添加规则' }));
-    expect(screen.getByRole('button', { name: '新增预授权' })).toBeDisabled();
-  });
 });
 
 describe('SettingsDialog memory management', () => {
@@ -1319,24 +1177,16 @@ describe('SettingsDialog memory management', () => {
     const store = settingsStore();
     store.settings.page = 'memory';
     store.memory_settings.persona = personaSnapshot();
-    store.memory_settings.controller_prompt = {
-      enabled: true,
-      content: '回答简短',
-      revision: 1,
-      updated_at_ms: 1,
-    };
-    store.memory_settings.controller_prompt_max_bytes = 16_384;
     store.memory_settings.capabilities = memoryCapabilities;
     store.memory_settings.collection = pinnedCollection();
     renderDialog(store);
 
-    expect(screen.getByText('助理会话提示词')).toBeVisible();
-    expect(screen.getByLabelText('助理会话提示词内容')).toHaveValue('回答简短');
-    expect(screen.getByText('尚未添加 Pinned Memory。')).toBeInTheDocument();
+    expect(screen.getByText('还没有记忆。')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '全局记忆' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '添加' }));
-    expect(screen.getByText('添加 Pinned Memory')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText('例如：协作偏好、常用约定')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText('记录需要跨会话长期保留的稳定信息')).toBeInTheDocument();
+    expect(screen.getByText('添加记忆')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('例如：工作偏好、常用约定')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('记录需要长期保留的稳定信息')).toBeInTheDocument();
   });
 });
 

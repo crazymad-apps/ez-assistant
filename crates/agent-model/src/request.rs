@@ -5,6 +5,29 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
+/// 当前 schema 支持的模型协议。
+#[derive(
+    Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelProtocol {
+    /// OpenAI Chat Completions 协议。
+    #[serde(rename = "openai_chat_completions")]
+    OpenAiChatCompletions,
+    /// OpenAI Responses 协议。
+    #[serde(rename = "openai_responses")]
+    OpenAiResponses,
+}
+
+impl ModelProtocol {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::OpenAiChatCompletions => "openai_chat_completions",
+            Self::OpenAiResponses => "openai_responses",
+        }
+    }
+}
+
 /// 已完成渲染并按顺序冻结的 System Prompt Parts。
 ///
 /// 本类型只保存模型可见的最终文本，不保存构建配置或结构化业务数据。公开接口只允许

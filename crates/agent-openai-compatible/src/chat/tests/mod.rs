@@ -51,6 +51,7 @@ fn base_adapter() -> ChatProtocolAdapter {
 /// 带 reasoning 字段的方言（用字面量构造，DeepSeek 形态；具名构造见 [`ChatProtocolAdapter::deepseek`]）。
 fn reasoning_adapter() -> ChatProtocolAdapter {
     ChatProtocolAdapter {
+        compatible_stream: false,
         provider: provider_id("deepseek"),
         protocol: protocol_id("openai.chat_completions"),
         reasoning_response_fields: vec!["reasoning_content".to_owned()],
@@ -72,6 +73,7 @@ fn reasoning_adapter() -> ChatProtocolAdapter {
 /// 所有 generation 参数都不支持的严格方言。
 fn limited_adapter() -> ChatProtocolAdapter {
     ChatProtocolAdapter {
+        compatible_stream: false,
         provider: provider_id("strict"),
         protocol: protocol_id("openai.chat_completions"),
         reasoning_response_fields: Vec::new(),

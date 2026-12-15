@@ -275,6 +275,74 @@ impl VolatileRuntimeStore {
             }))
     }
 
+    /// 与 Host 一致：解除代理关系与投递引用后清除旧主控会话。
+    pub(super) fn retire_legacy_controller_inner(
+        &self,
+        id: assistant_protocol::SessionId,
+    ) -> Result<bool, StoreError> {
+        let mut state = self.lock()?;
+        let legacy = state.sessions.get(&id).is_some_and(|session| {
+            session.role == crate::SessionRole::Controller && session.assistant_id.is_none()
+        });
+        if !legacy {
+            return Ok(false);
+        }
+        for session in state.sessions.values_mut() {
+            if session
+                .proxy
+                .as_ref()
+                .is_some_and(|proxy| proxy.controller_session_id == id)
+            {
+                session.proxy = None;
+            }
+        }
+        for execution in state.schedule_executions.values_mut() {
+            if execution
+                .record
+                .delivery
+                .as_ref()
+                .is_some_and(|delivery| delivery.session_id == id)
+            {
+                execution.record.delivery = None;
+            }
+        }
+        super::session::purge_session(&mut state, &id);
+        Ok(true)
+    }
+
+    pub(super) fn drop_schedule_report_target_inner(
+        &self,
+        id: ScheduleExecutionId,
+    ) -> Result<(), StoreError> {
+        let mut state = self.lock()?;
+        if let Some(execution) = state.schedule_executions.get_mut(&id)
+            && execution.record.delivery.is_none()
+            && execution.record.summary.status
+                != assistant_protocol::ScheduleExecutionStatus::Running
+        {
+            execution.record.settings.report_target =
+                assistant_protocol::ScheduleReportTarget::None;
+            execution.record.settings.report_target_invalidated = true;
+        }
+        Ok(())
+    }
+
+    pub(super) fn invalidate_schedule_targets_inner(
+        &self,
+        target: assistant_protocol::ScheduleReportTarget,
+    ) -> Result<u32, StoreError> {
+        let mut state = self.lock()?;
+        let mut changed = 0;
+        for plan in state.schedules.values_mut() {
+            if plan.settings.report_target == target {
+                plan.settings.report_target = assistant_protocol::ScheduleReportTarget::None;
+                plan.settings.report_target_invalidated = true;
+                changed += 1;
+            }
+        }
+        Ok(changed)
+    }
+
     pub(super) fn mark_schedule_deleting_inner(&self, id: ScheduleId) -> Result<bool, StoreError> {
         let mut state = self.lock()?;
         let Some(plan) = state.schedules.get_mut(&id) else {
@@ -333,7 +401,7 @@ impl VolatileRuntimeStore {
         if execution.record.summary.status.occupies_slot() {
             return Ok(());
         }
-        if execution.record.settings.report_to_controller
+        if execution.record.settings.report_target != assistant_protocol::ScheduleReportTarget::None
             && execution.record.delivery.is_none()
             && execution.record.summary.status != ScheduleExecutionStatus::Skipped
         {

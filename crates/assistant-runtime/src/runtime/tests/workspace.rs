@@ -270,7 +270,7 @@ struct FrozenWorkspacePromptFactory;
 impl SessionEnvironmentFactory for FrozenWorkspacePromptFactory {
     fn create_environment(
         &self,
-        request: SessionEnvironmentFactoryRequest<'_>,
+        request: crate::SessionEnvironmentFactoryRequest<'_>,
     ) -> Result<PreparedSessionEnvironment, SessionEnvironmentFactoryError> {
         let kind = request.workspace.as_ref().map_or("unbound", |workspace| {
             if workspace.user_directory.is_some() {
@@ -515,7 +515,7 @@ async fn workspace_form_rejects_invalid_labels_and_directory_sets_before_storage
 impl SessionEnvironmentFactory for WorkspacePromptFactory {
     fn create_environment(
         &self,
-        request: SessionEnvironmentFactoryRequest<'_>,
+        request: crate::SessionEnvironmentFactoryRequest<'_>,
     ) -> Result<PreparedSessionEnvironment, SessionEnvironmentFactoryError> {
         let description = request.workspace.as_ref().map_or_else(
             || "unbound".to_owned(),
@@ -612,35 +612,6 @@ async fn workspace_update_changes_current_projection_but_not_existing_session_en
     assert_eq!(context.primary_directory, "/workspace/primary");
     assert_eq!(context.additional_directories, vec!["/workspace/docs"]);
     assert!(!context.directories_match_current);
-
-    let controller_session_id = runtime
-        .create_session_inner(
-            CreateSessionRequest::default(),
-            crate::SessionRole::Controller,
-            "Controller",
-        )
-        .await
-        .expect("create controller")
-        .session
-        .session_id;
-    let managed = runtime
-        .controller_tool_coordinator()
-        .list_managed_sessions(&controller_session_id)
-        .await
-        .expect("managed sessions");
-    let managed_existing = managed
-        .iter()
-        .find(|session| session.session_id == existing.session_id.as_str())
-        .expect("existing session is managed");
-    assert_eq!(managed_existing.workspace_label.as_deref(), Some("Renamed"));
-    assert_eq!(
-        managed_existing.workspace_primary_directory.as_deref(),
-        Some("/workspace/primary")
-    );
-    assert_eq!(
-        managed_existing.workspace_additional_directories,
-        vec!["/workspace/docs"]
-    );
 
     let new_session = runtime
         .create_session(CreateSessionRequest {

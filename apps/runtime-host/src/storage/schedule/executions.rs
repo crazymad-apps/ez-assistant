@@ -26,7 +26,7 @@ impl StorageEngine {
         let raw = self
             .connection
             .query_row(
-                "SELECT schedule_id,settings_json,next_due_at_ms FROM schedules
+                "SELECT schedule_id,settings_json,next_due_at_ms,owner_assistant_id FROM schedules
              WHERE deleting=0 AND next_due_at_ms IS NOT NULL ORDER BY next_due_at_ms,schedule_id LIMIT 1",
                 [],
                 |row| {
@@ -34,15 +34,16 @@ impl StorageEngine {
                         row.get::<_, String>(0)?,
                         row.get::<_, String>(1)?,
                         row.get(2)?,
+                        row.get::<_, Option<String>>(3)?,
                     ))
                 },
             )
             .optional()
             .map_err(read_error)?;
-        raw.map(|(id, settings, next_due_at_ms)| {
+        raw.map(|(id, settings, next_due_at_ms, owner)| {
             let id = ScheduleId::new(id)
                 .map_err(|error| invalid_data_with_source("invalid schedule id", error))?;
-            decode(id, &settings, next_due_at_ms, false)
+            decode(id, &settings, next_due_at_ms, false, owner)
         })
         .transpose()
     }
@@ -60,13 +61,20 @@ impl StorageEngine {
         let schedule_id = command.schedule_id.as_str();
         let raw = tx
             .query_row(
-                "SELECT settings_json,next_due_at_ms FROM schedules WHERE schedule_id=?1 AND deleting=0",
+                "SELECT settings_json,next_due_at_ms,owner_assistant_id FROM schedules
+                 WHERE schedule_id=?1 AND deleting=0",
                 [schedule_id],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<i64>>(1)?)),
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Option<i64>>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                    ))
+                },
             )
             .optional()
             .map_err(read_error)?;
-        let Some((settings, expected_due)) = raw else {
+        let Some((settings, expected_due, owner)) = raw else {
             return Ok(ScheduleAdmitted::Missing);
         };
         let (key, due) = match &command.trigger {
@@ -86,7 +94,13 @@ impl StorageEngine {
         {
             return Ok(ScheduleAdmitted::Replayed(execution));
         }
-        let schedule = decode(command.schedule_id.clone(), &settings, expected_due, false)?;
+        let schedule = decode(
+            command.schedule_id.clone(),
+            &settings,
+            expected_due,
+            false,
+            owner,
+        )?;
         if let ScheduleTrigger::Due {
             at_ms,
             next_at_ms,
@@ -227,7 +241,8 @@ impl StorageEngine {
         row.map(
             |(summary, settings, result, session_id, files, result_finalized)| {
                 let settings =
-                    decode(summary.schedule_id.clone(), &settings, None, false)?.settings;
+                    // 执行快照只取冻结的定义；归属不在快照中，读取计划行时另行取得。
+                    decode(summary.schedule_id.clone(), &settings, None, false, None)?.settings;
                 let mut execution = ScheduleExecution {
                     summary,
                     settings,
@@ -394,13 +409,14 @@ mod tests {
         let mut db = StorageEngine::open(home.path()).unwrap();
         let schedule = ScheduleId::new("schedule_fixture").unwrap();
         let settings = serde_json::from_value(serde_json::json!({
-            "name":"fixture","enabled":true,"report_to_controller":false,
+            "name":"fixture","enabled":true,"report_target":{"kind":"none"},
             "rule":{"type":"daily","time":"09:00"},
             "action":{"type":"script","command":"echo fixture"}
         }))
         .unwrap();
         assert!(
             db.insert_schedule(StoredSchedule {
+                owner: Default::default(),
                 deleting: false,
                 once_triggered: false,
                 schedule_id: schedule.clone(),

@@ -14,6 +14,8 @@ fn fixture() -> Connection {
         INSERT INTO session_resources VALUES('a','w'),('b','w'),('hidden','w'),('c','w'),('controller','w'),('other','x'),('unbound',NULL),('removed-session','removed');").unwrap();
     db.execute_batch(include_str!("../migrations/v0_33_1/sidebar_order.sql"))
         .unwrap();
+    db.execute_batch("ALTER TABLE sessions ADD COLUMN assistant_id TEXT")
+        .unwrap();
     db
 }
 

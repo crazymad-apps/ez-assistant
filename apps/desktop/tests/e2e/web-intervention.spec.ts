@@ -93,20 +93,17 @@ test("直发同键核实后先显示可靠消息，再介入原队列项", async
   await expect(page.getByRole("article").filter({ hasText: "C05_STREAM 介入新轮" })).toHaveCount(1);
 });
 
-test("问答保留专用入口，普通草稿仍可通过 macOS 快捷键介入", async ({ page }) => {
-  await page.addInitScript(() => Object.defineProperty(navigator, "platform", { get: () => "MacIntel" }));
+test("等待回答时只显示专用问答，取消后恢复输入框与草稿", async ({ page }) => {
   const { command, input, session_id } = await openSession(page, "F03 待回答问题");
+  await input.fill("FIRST_CASE 未发送的草稿");
   await command("submit_input", { session_id, message: "F04_END", variant: "build" });
   const feedback = page.getByRole("region", { name: "等待你回答" });
   await expect(feedback).toBeVisible();
-  await input.fill("FIRST_CASE 改成新任务");
-  await expect(page.getByRole("button", { name: "发送消息" })).toHaveAttribute("title", "介入（Command + Enter）");
-  await input.press("Enter");
-  await expect(feedback).toBeVisible();
-  await expect(input).toHaveValue("FIRST_CASE 改成新任务");
-  await input.press("Meta+Enter");
-  await expect(page.getByRole("article").filter({ hasText: "FIRST_CASE 改成新任务" })).toHaveCount(1);
+  await expect(input).toHaveCount(0);
+  await feedback.getByRole("button", { name: "取消", exact: true }).click();
   await expect(feedback).toHaveCount(0);
+  await expect(input).toBeEditable();
+  await expect(input).toHaveValue("FIRST_CASE 未发送的草稿");
   expect((await command("list_feedback_requests", { session_id }))[0]?.status).toBe("cancelled");
 });
 

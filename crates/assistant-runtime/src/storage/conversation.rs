@@ -140,6 +140,8 @@ pub enum ContextReplacementTarget {
 pub struct ContextReplacement {
     pub target: ContextReplacementTarget,
     pub conversation: ConversationSnapshot,
+    /// 会话压缩时重建的系统提示词；子任务为空。
+    pub system_prompt: Option<agent_model::SystemPromptSnapshot>,
     pub changed_at_ms: i64,
 }
 
@@ -383,11 +385,10 @@ pub fn merge_context_replacement_with_product_history(
         && user.origin == agent_types::UserMessageOrigin::Runtime
         && user.transcript_visibility == agent_types::TranscriptVisibility::Hidden
         && !user.parts.is_empty()
-        && user.parts.len() <= 2
         && user.parts.iter().all(|part| {
             matches!(part,
             agent_types::UserPart::InternalContext(part) if matches!(part.kind.as_str(),
-                "mcp_server_directory" | "mcp_server_selection" | "shell_environment"))
+                "mcp_server_directory" | "mcp_server_selection" | "shell_environment" | "system_prompt_update"))
         })
     {
         retained = &retained[..retained.len() - 1];
@@ -581,6 +582,8 @@ pub struct StoredConversationMessageLocation {
     pub message_ordinal: u64,
     /// User/Assistant 可展示消息中的零基序号；非展示消息没有该位置。
     pub display_ordinal: Option<u64>,
+    /// 该消息之前的可展示消息数。助理调试读取据此定位隐藏消息（v0.37.1）。
+    pub visible_before: u64,
 }
 
 #[cfg(test)]

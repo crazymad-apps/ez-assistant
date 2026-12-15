@@ -384,8 +384,8 @@ v0.6.0 不修改正式 Runtime，由顶层 `tools/reliability-demo` 私有验证
 
 少量常驻记忆由实现无关的 `PinnedMemoryStore` 管理。创建新 Session 时，上层读取当前
 条目并确定性渲染为一个 System Prompt Part，随后与其他 system parts 一起冻结为
-`SystemPromptSnapshot`。修改 Store 不刷新当前 Session；恢复、继续、压缩续接和分支
-必须复用原快照，不能读取最新 Store 重建。
+`SystemPromptSnapshot`。恢复、继续和分支复用原快照；修改 Store 后，变化随下一次输入告知当前
+Session，清空或压缩时才由 Runtime 按最新内容重建快照。
 
 最终 Session 只需保存渲染完成的 System Prompt 状态。结构化条目、容量规则和 Store Adapter
 属于初始化输入与能力装配，不进入 Core 执行状态机。

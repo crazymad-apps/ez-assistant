@@ -23,6 +23,8 @@ pub(crate) struct CardPublisher {
     store: Arc<dyn RuntimeStore>,
     plugin: Arc<PluginManager>,
     events: ObservationCoordinator,
+    /// 助理会话按插件白名单限制可发布的卡片；普通会话为 `None`，不限制。
+    plugin_allowlist: Option<Arc<[String]>>,
 }
 
 impl CardPublisher {
@@ -42,7 +44,13 @@ impl CardPublisher {
             store,
             plugin,
             events,
+            plugin_allowlist: None,
         }
+    }
+
+    pub(crate) fn restrict_plugins(mut self, allowlist: Option<&[String]>) -> Self {
+        self.plugin_allowlist = allowlist.map(Arc::from);
+        self
     }
 
     pub(crate) fn for_child(&self, id: assistant_protocol::ChildTaskId) -> Self {
@@ -187,6 +195,15 @@ impl Tool for PublishCardTool {
     ) -> ToolExecuteFuture<'a, Value> {
         Box::pin(async move {
             let publisher = &self.0;
+            if publisher
+                .plugin_allowlist
+                .as_deref()
+                .is_some_and(|allowed| !allowed.iter().any(|name| name == &input.plugin))
+            {
+                return Err(ToolError::execution(
+                    "plugin not enabled for this assistant",
+                ));
+            }
             let (entry, lease, _) = publisher
                 .plugin
                 .ui_entry(&input.plugin, &input.entry)

@@ -14,6 +14,5 @@
 .heading { display: flex; align-items: center; justify-content: space-between; }
 .heading span { color: var(--ez-text-muted); font-size: 12px; }
 .toggle { display: flex; gap: 8px; align-items: center; }
-.toggle input { accent-color: var(--ez-primary); }
 .error { color: var(--ez-danger); }
 .card .warning { color: var(--ez-warning-text); }

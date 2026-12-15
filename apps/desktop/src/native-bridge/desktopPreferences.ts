@@ -5,6 +5,7 @@ import type { AppearancePreferences } from "../styles/appearanceOptions";
 import { DEFAULT_THEME_ID, isThemeId, type ThemeId } from "../styles/themePresets";
 
 export type DesktopPreferences = {
+  readonly assistant_view?: unknown;
   readonly desktop_workspace?: unknown;
   readonly left_sidebar_open: boolean;
   readonly right_sidebar_open: boolean;
@@ -78,12 +79,16 @@ export function viewingSnapshot(value: ResourceWorkspaceSnapshot | null | undefi
 }
 export async function loadDesktopPreferences(namespace?: string): Promise<DesktopPreferences> {
   if (isTauri()) return invoke<DesktopPreferences>("load_desktop_preferences", {namespace: namespace ?? null});
-  const value = localStorage.getItem(WEB_KEY);
+  // 企业身份由 Host、中心、组织及账号组成。旧的站点偏好可提供布局默认值，
+  // 其中的助理选择与阅读位置仅属于个人模式。
+  const scoped = namespace ? localStorage.getItem(`${WEB_KEY}:${namespace}`) : null;
+  const value = scoped ?? localStorage.getItem(WEB_KEY);
   if (!value) return defaults;
   if (value.length > 4 * 1024 * 1024) throw new Error("视图记录过大，已使用默认布局。");
   const data = JSON.parse(value) as Partial<DesktopPreferences>;
   return {
     ...defaults,
+    assistant_view: namespace && scoped === null ? undefined : data.assistant_view,
     left_sidebar_open: typeof data.left_sidebar_open === "boolean" ? data.left_sidebar_open : true,
     right_sidebar_open: typeof data.right_sidebar_open === "boolean" ? data.right_sidebar_open : true,
     left_sidebar_width: typeof data.left_sidebar_width === "number" && Number.isFinite(data.left_sidebar_width) ? Math.min(420, Math.max(220, data.left_sidebar_width)) : 286,
@@ -95,9 +100,10 @@ export async function loadDesktopPreferences(namespace?: string): Promise<Deskto
 }
 export async function saveDesktopPreferences(preferences: DesktopPreferences, namespace?: string): Promise<void> {
   if (isTauri()) { await invoke("save_desktop_preferences", {preferences, namespace: namespace ?? null}); return; }
-  // 同源账号共享 Cookie，只持久化无用户数据的布局；资源、会话 ID 不写浏览器缓存。
+  // 企业工作台按登录身份分别保存。资源、正文和消息草稿均留在内存。
   // 普通 Web 不消费或保存 Desktop 设备默认，使用 Auto 并跟随 Runtime 全局模型默认。
   const text = JSON.stringify({
+    assistant_view: preferences.assistant_view,
     left_sidebar_open: preferences.left_sidebar_open,
     right_sidebar_open: preferences.right_sidebar_open,
     left_sidebar_width: preferences.left_sidebar_width,
@@ -105,5 +111,5 @@ export async function saveDesktopPreferences(preferences: DesktopPreferences, na
     close_behavior: preferences.close_behavior,
   });
   if (text.length > 4 * 1024 * 1024) throw new Error("视图记录过大，本次未保存。");
-  localStorage.setItem(WEB_KEY, text);
+  localStorage.setItem(namespace ? `${WEB_KEY}:${namespace}` : WEB_KEY, text);
 }

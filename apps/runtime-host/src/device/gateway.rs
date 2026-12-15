@@ -150,6 +150,8 @@ struct DiscoveredDeviceRecord {
 struct TargetedAutoApprove {
     peer_ip: IpAddr,
     display_name: Option<String>,
+    /// 从助理渠道发起连接时，配对完成即归该助理。
+    assistant_id: Option<assistant_protocol::AssistantId>,
     expires_at_ms: i64,
 }
 
@@ -184,12 +186,19 @@ pub(super) struct PendingPairingRegistration {
 pub(super) enum PairingDecision {
     ApproveSpake2 {
         pairing_code: String,
-        display_name: Option<String>,
+        approval: PairingApproval,
     },
     ApproveDirect {
-        display_name: Option<String>,
+        approval: PairingApproval,
     },
     Reject,
+}
+
+/// 确认配对时由主人给出的登记内容：可选的新名称，以及在助理渠道中配对时的归属助理。
+#[derive(Clone, Debug, Default)]
+pub(super) struct PairingApproval {
+    pub(super) display_name: Option<String>,
+    pub(super) assistant_id: Option<assistant_protocol::AssistantId>,
 }
 
 /// 一台已认证设备的当前唯一在线连接。
@@ -208,6 +217,9 @@ struct ActiveConnection {
     active_speaker_role: i32,
     speech_relay: bool,
     media_replay: super::protocol::MessageReplayWindow,
+    /// v0.37.0：最近一次受理回执的关联 ID。助理消息以它作为 `run_id` 推给终端，
+    /// 使现有线协议把回复归入当前交互；尚无交互时每条消息使用新 ID。
+    interaction_run_id: Option<assistant_protocol::RunId>,
     command: mpsc::Sender<ConnectionCommand>,
 }
 
@@ -352,11 +364,15 @@ impl DeviceGatewayService {
         pairing_expiry.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let should_auto_enable = match load_gateway_enabled_preference(&self.runtime_home) {
             Some(enabled) => enabled,
-            None => self.shared.runtime.registered_devices().is_ok_and(|devices| {
-                devices
-                    .iter()
-                    .any(|device| device.lifecycle == DeviceLifecycle::Paired)
-            }),
+            None => self
+                .shared
+                .runtime
+                .registered_devices()
+                .is_ok_and(|devices| {
+                    devices
+                        .iter()
+                        .any(|device| device.lifecycle == DeviceLifecycle::Paired)
+                }),
         };
         if should_auto_enable {
             match self.start_gateway().await {
@@ -569,11 +585,8 @@ impl DeviceGatewayService {
                 .serve(router.into_make_service_with_connect_info::<SocketAddr>())
                 .await
         });
-        let mcp_server_task = tokio::spawn(async move {
-            mcp_server
-                .serve(mcp_router.into_make_service())
-                .await
-        });
+        let mcp_server_task =
+            tokio::spawn(async move { mcp_server.serve(mcp_router.into_make_service()).await });
         Ok(ActiveGateway {
             server_handle,
             server_task,
@@ -788,6 +801,15 @@ impl DeviceGatewayService {
 }
 
 impl DeviceGatewayHandle {
+    /// v0.37.0：渠道投递端口把发往终端的分段交给网关。
+    pub(crate) async fn deliver_chat(
+        &self,
+        device_id: &assistant_protocol::DeviceId,
+        text: String,
+    ) -> assistant_runtime::ChannelSendOutcome {
+        self.shared.deliver_chat(device_id, text).await
+    }
+
     pub(crate) async fn set_enabled(&self, enabled: bool) -> Result<(), DeviceGatewayError> {
         let (response_tx, response_rx) = oneshot::channel();
         self.lifecycle
@@ -855,7 +877,10 @@ impl DeviceGatewayHandle {
                     pending.remaining_attempts -= 1;
                     PairingDecision::ApproveSpake2 {
                         pairing_code,
-                        display_name: request.display_name,
+                        approval: PairingApproval {
+                            display_name: request.display_name,
+                            assistant_id: request.assistant_id,
+                        },
                     }
                 }
                 DevicePairingModeSnapshot::DirectConfirm => {
@@ -868,7 +893,10 @@ impl DeviceGatewayHandle {
                     }
                     pending.remaining_attempts = 0;
                     PairingDecision::ApproveDirect {
-                        display_name: request.display_name,
+                        approval: PairingApproval {
+                            display_name: request.display_name,
+                            assistant_id: request.assistant_id,
+                        },
                     }
                 }
             };
@@ -960,7 +988,10 @@ impl DeviceGatewayHandle {
             self.shared.notify_changed();
             if decision_tx
                 .send(PairingDecision::ApproveDirect {
-                    display_name: preferred_name.clone(),
+                    approval: PairingApproval {
+                        display_name: preferred_name.clone(),
+                        assistant_id: request.assistant_id.clone(),
+                    },
                 })
                 .await
                 .is_ok()
@@ -989,6 +1020,7 @@ impl DeviceGatewayHandle {
                 TargetedAutoApprove {
                     peer_ip: discovered.peer_ip,
                     display_name: preferred_name,
+                    assistant_id: request.assistant_id.clone(),
                     expires_at_ms: target_expires_at,
                 },
             );
@@ -1064,6 +1096,7 @@ impl DeviceGatewayHandle {
                 paired_at_ms: device.paired_at_ms,
                 updated_at_ms: device.updated_at_ms,
                 revoked_at_ms: device.revoked_at_ms,
+                assistant_id: device.assistant_id,
             })
             .collect::<Vec<_>>();
         summaries.sort_by(|left, right| left.device_id.cmp(&right.device_id));
@@ -1155,21 +1188,6 @@ impl DeviceGatewayHandle {
 
     pub(crate) fn notify_changed(&self) {
         self.shared.notify_changed();
-    }
-
-    /// 当主控会话收到桌面端新输入或取消指令时，立即打断在线终端正在播报的旧长文本 TTS。
-    pub(crate) async fn interrupt_controller_playbacks_if_session(
-        &self,
-        session_id: &assistant_protocol::SessionId,
-        reason: &str,
-    ) -> usize {
-        let Ok(controller) = self.shared.runtime.controller_summary().await else {
-            return 0;
-        };
-        if controller.session_id != *session_id {
-            return 0;
-        }
-        self.shared.interrupt_playbacks(None, reason).await
     }
 
     pub(crate) async fn console_target(
@@ -1326,16 +1344,17 @@ impl GatewayShared {
             && let Some(fingerprint) = registration.key_fingerprint.as_deref()
         {
             let normalized_fp = fingerprint.to_ascii_uppercase();
-            let matches_peer = state.targeted_auto_approves.get(&normalized_fp).is_some_and(
-                |targeted| {
+            let matches_peer = state
+                .targeted_auto_approves
+                .get(&normalized_fp)
+                .is_some_and(|targeted| {
                     targeted.expires_at_ms > now
                         && registration.peer_address.as_deref().is_some_and(|addr| {
                             addr.parse::<IpAddr>().ok().is_some_and(|ip| {
                                 ip.to_canonical() == targeted.peer_ip.to_canonical()
                             })
                         })
-                },
-            );
+                });
             if matches_peer {
                 state.targeted_auto_approves.remove(&normalized_fp)
             } else {
@@ -1349,9 +1368,14 @@ impl GatewayShared {
                 .display_name
                 .or_else(|| Some(registration.display_name.clone()));
             drop(state);
-            let _ = registration.decision.try_send(PairingDecision::ApproveDirect {
-                display_name: preferred_name,
-            });
+            let _ = registration
+                .decision
+                .try_send(PairingDecision::ApproveDirect {
+                    approval: PairingApproval {
+                        display_name: preferred_name,
+                        assistant_id: targeted.assistant_id,
+                    },
+                });
             return Ok((window_expires, token));
         }
         let request_id = registration.request_id.clone();
@@ -1459,6 +1483,7 @@ impl GatewayShared {
                 active_speaker_role: 1,
                 speech_relay,
                 media_replay: super::protocol::MessageReplayWindow::default(),
+                interaction_run_id: None,
                 command: command_tx,
             },
         );
@@ -1776,6 +1801,103 @@ impl GatewayShared {
         };
         if let Some(sender) = sender {
             let _ = sender.send(command).await;
+        }
+    }
+
+    /// 记下终端当前连接的交互关联 ID（随受理回执发给终端）。
+    pub(super) async fn set_interaction(
+        &self,
+        device_id: &assistant_protocol::DeviceId,
+        run_id: assistant_protocol::RunId,
+    ) {
+        if let Some(connection) = self.state.lock().await.connections.get_mut(device_id) {
+            connection.interaction_run_id = Some(run_id);
+        }
+    }
+
+    /// v0.37.0：把一段助理私聊文字推到终端：先发文字，语音服务可用且终端能播放时再合成播报。
+    ///
+    /// 不看输出偏好。文字与音频都入队即为送达；离线、终端无可用输出或连接拥塞为明确失败，
+    /// 不重试（离线消息不补发）。
+    pub(super) async fn deliver_chat(
+        &self,
+        device_id: &assistant_protocol::DeviceId,
+        text: String,
+    ) -> assistant_runtime::ChannelSendOutcome {
+        let rejected = |code: &str| assistant_runtime::ChannelSendOutcome::Rejected {
+            code: code.to_owned(),
+            retryable: false,
+        };
+        let Some((command, capabilities, run_id)) = ({
+            let state = self.state.lock().await;
+            state.connections.get(device_id).map(|connection| {
+                (
+                    connection.command.clone(),
+                    connection.capabilities,
+                    connection.interaction_run_id.clone(),
+                )
+            })
+        }) else {
+            return rejected("device_offline");
+        };
+        let Ok(output_id) = super::crypto::random_token(12) else {
+            return rejected("device_output_failed");
+        };
+        let run_id = match run_id {
+            Some(run_id) => run_id,
+            None => match assistant_protocol::RunId::new(format!("chat-{output_id}")) {
+                Ok(run_id) => run_id,
+                Err(_) => return rejected("device_output_failed"),
+            },
+        };
+        let speak = capabilities.output_pcm16_16k_mono && self.speech.tts_available();
+        if !capabilities.output_text && !speak {
+            return rejected("device_output_unavailable");
+        }
+        if capabilities.output_text
+            && command
+                .try_send(ConnectionCommand::TextOutput(TextOutput {
+                    output_id: output_id.clone(),
+                    run_id: run_id.clone(),
+                    text: text.clone(),
+                }))
+                .is_err()
+        {
+            return rejected("device_busy");
+        }
+        if !speak {
+            return assistant_runtime::ChannelSendOutcome::Accepted { receipt: None };
+        }
+        let cancellation = tokio_util::sync::CancellationToken::new();
+        let Ok(target) =
+            PreparedPlayback::reserve(command, output_id.clone(), cancellation.child_token()).await
+        else {
+            // 文字已送达；播放队列已满或被打断时只少了播报。
+            return assistant_runtime::ChannelSendOutcome::Accepted { receipt: None };
+        };
+        let pcm = tokio::select! {
+            result = self.speech.synthesize(text.clone(), output_id.clone(), cancellation.child_token()) => result,
+            () = target.cancellation().cancelled() => Err(SpeechServiceError::Cancelled),
+        };
+        match pcm {
+            Ok(pcm) => {
+                let _ = target
+                    .attach(PlaybackOutput {
+                        output_id,
+                        run_id,
+                        text,
+                        pcm,
+                    })
+                    .await;
+                assistant_runtime::ChannelSendOutcome::Accepted { receipt: None }
+            }
+            Err(SpeechServiceError::Cancelled) => {
+                assistant_runtime::ChannelSendOutcome::Accepted { receipt: None }
+            }
+            Err(_) if capabilities.output_text => {
+                assistant_runtime::ChannelSendOutcome::Accepted { receipt: None }
+            }
+            Err(_) => rejected("tts_provider_failed"),
         }
     }
 
@@ -2273,7 +2395,10 @@ fn resolve_local_ip_for_peer(peer: IpAddr) -> Option<IpAddr> {
     };
     let socket = std::net::UdpSocket::bind(bind_addr).ok()?;
     socket.connect(SocketAddr::new(peer, 80)).ok()?;
-    socket.local_addr().ok().map(|addr| addr.ip().to_canonical())
+    socket
+        .local_addr()
+        .ok()
+        .map(|addr| addr.ip().to_canonical())
 }
 
 async fn send_connect_nudge(url: &str, payload: &serde_json::Value) -> Result<(), String> {

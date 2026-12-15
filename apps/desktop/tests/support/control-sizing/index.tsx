@@ -1,3 +1,4 @@
+import { Checkbox } from "../../../src/components/Checkbox";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { SelectionPopover } from "../../../src/components/SelectionPopover";
@@ -9,7 +10,9 @@ import type { HostUserIdentity } from "@ez-assistant/protocol";
 import { Icon } from "../../../src/components/Icon";
 import mcp from "../../../src/features/settings/SettingsDialog/McpSettingsPage/index.module.scss";
 import settings from "../../../src/features/settings/SettingsDialog/index.module.scss";
+import memory from "../../../src/features/memory/PinnedMemoryList/index.module.scss";
 import skills from "../../../src/features/settings/SettingsDialog/SkillSettingsPage.module.scss";
+import { ComposerPrimaryButton, composerStyles } from "../../../src/components/MessageComposer";
 import composer from "../../../src/features/composer/ComposerDock/index.module.scss";
 import workspace from "../../../src/features/workspaces/WorkspaceEditorDialog/index.module.scss";
 import "../../../src/styles/index.scss";
@@ -106,9 +109,9 @@ function ControlSizingFixture() {
       <div className={settings.permission_form}><label>权限路径<input aria-label="权限路径" /></label></div>
       <div className={settings.pending_device_list}><article><Icon name="check" /><div>待配对设备</div><span>待确认</span><label>设备配对码<input aria-label="设备配对码" /></label></article></div>
       <label className={workspace.label_field}>工作区名称<input aria-label="工作区名称" /></label>
-      <div className={settings.memory_persona}><textarea aria-label="Persona 内容" /></div>
-      <div className={settings.memory_editor}><input aria-label="记忆分类" /><textarea aria-label="记忆正文" /></div>
-      <div className={mcp.editor}><label><input type="checkbox" aria-label="焦点勾选项" />保留键盘提示</label></div>
+      <div className={settings.memory_persona}><textarea aria-label="全局身份内容" /></div>
+      <div className={memory.editor}><input aria-label="记忆分类" /><textarea aria-label="记忆正文" /></div>
+      <div className={mcp.editor}><label><Checkbox aria-label="焦点勾选项" />保留键盘提示</label></div>
     </section>
     <section>
       <h2>设置列表对齐</h2>
@@ -121,7 +124,7 @@ function ControlSizingFixture() {
               <span><strong>{health === "ready" ? "review" : `${health}-${"long-name-".repeat(12)}`}</strong><em>{"检查实现、测试和设计规范，保留较长说明的省略展示。".repeat(8)}</em><small>来源 · 当前状态</small></span>
               <Icon name="chevron-right" size={15} />
             </button>
-            <label className={settings.switch}><input aria-label={`${kind} ${health}`} defaultChecked={health === "ready"} disabled={health === "unavailable"} type="checkbox" /><span /><b>{health === "ready" ? "已启用" : "已禁用"}</b></label>
+            <label className={settings.switch}><Checkbox aria-label={`${kind} ${health}`} defaultChecked={health === "ready"} disabled={health === "unavailable"} variant="switch" /><b>{health === "ready" ? "已启用" : "已禁用"}</b></label>
           </article>)}
         </div>
       </div>)}
@@ -131,12 +134,12 @@ function ControlSizingFixture() {
       <div className={mcp.search} data-testid="mcp-search"><input aria-label="服务搜索" placeholder="搜索服务" /><button aria-label="搜索操作"><Icon name="refresh" /></button></div>
       <div className={mcp.secret_row} data-testid="mcp-env"><input aria-label="环境变量名称" /><input aria-label="环境变量值" /><button>移除</button></div>
       <div className={settings.permission_scope_tabs} data-testid="tabs"><button>全局</button><button>工作区</button></div>
-      <label className={settings.memory_search} data-testid="memory-search"><Icon name="search" /><input aria-label="记忆搜索" /></label>
-      <div className={composer.composer_actions} data-testid="composer-actions">
+      <label className={memory.search} data-testid="memory-search"><Icon name="search" /><input aria-label="记忆搜索" /></label>
+      <div className={composerStyles.actions} data-testid="composer-actions">
         <button className={composer.icon_button} aria-label="添加"><Icon name="plus" /></button>
         <button className={composer.execution_selector}>执行设置</button>
         <button className={composer.model_selector}>模型设置</button>
-        <button className={composer.send_button} aria-label="发送"><Icon name="arrow-down" /></button>
+        <ComposerPrimaryButton aria-label="发送" />
       </div>
       <textarea aria-label="多行说明" rows={3} defaultValue={"多行文本框保持可变高度\n不压缩成单行"} />
       <div className={mcp.server_list}><button className={mcp.server_body} data-testid="server-row"><span><strong>Pencil</strong><em>多行服务说明</em><small>已连接 · 14 个工具</small></span></button></div>

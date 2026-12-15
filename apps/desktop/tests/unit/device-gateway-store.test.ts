@@ -38,12 +38,6 @@ describe("DeviceGatewayStore", () => {
     });
     expect(refresh_application).toHaveBeenCalledTimes(1);
 
-    await store.setOutputHosting("device-1");
-    expect(runtime_command).toHaveBeenCalledWith({
-      type: "set_current_controller_output_hosting",
-      payload: { device_id: "device-1" },
-    });
-    expect(refresh_application).toHaveBeenCalledTimes(2);
   });
 
   it("validates pairing codes locally and coalesces invalidation refreshes", async () => {

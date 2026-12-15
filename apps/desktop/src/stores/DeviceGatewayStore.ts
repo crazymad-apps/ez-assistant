@@ -1,5 +1,6 @@
 import { action, makeObservable, observable, observableRef, runInAction } from "mobx";
 import type {
+  AssistantId,
   DeviceGatewaySnapshot,
   DeviceId,
   SaveAsrProfileRequest,
@@ -62,7 +63,6 @@ export class DeviceGatewayStore {
       connectDiscoveredDevice: action,
       renameDevice: action,
       revokeDevice: action,
-      setOutputHosting: action,
       clearMessages: action,
       dispose: action,
     });
@@ -141,6 +141,7 @@ export class DeviceGatewayStore {
     pairing_request_id: string,
     pairing_code: string | null,
     display_name: string | null,
+    assistant_id?: AssistantId,
   ): Promise<boolean> {
     if (pairing_code !== null && !/^\d{6}$/.test(pairing_code)) {
       this.error_message = "请输入终端显示或播报的 6 位配对码。";
@@ -155,6 +156,7 @@ export class DeviceGatewayStore {
           pairing_request_id,
           pairing_code: pairing_code ?? null,
           display_name: display_name?.trim() || null,
+          ...(assistant_id ? { assistant_id } : {}),
         },
       },
       pairing_code === null
@@ -177,13 +179,18 @@ export class DeviceGatewayStore {
   async connectDiscoveredDevice(
     discovery_id: string,
     display_name?: string | null,
+    assistant_id?: AssistantId,
   ): Promise<boolean> {
     const trimmed_name = display_name?.trim();
     return this.#runGatewayAction(
       `connect:${discovery_id}`,
       {
         type: "connect_discovered_device",
-        payload: trimmed_name ? { discovery_id, display_name: trimmed_name } : { discovery_id },
+        payload: {
+          discovery_id,
+          ...(trimmed_name ? { display_name: trimmed_name } : {}),
+          ...(assistant_id ? { assistant_id } : {}),
+        },
       },
       "正在连接设备，完成后将自动上线。",
     );
@@ -205,6 +212,15 @@ export class DeviceGatewayStore {
     return saved;
   }
 
+  /** v0.37.0：把终端加入助理，或以 `null` 移出；归属以 Host 快照为准。 */
+  async assignDevice(device_id: DeviceId, assistant_id: AssistantId | null): Promise<boolean> {
+    return this.#runGatewayAction(
+      `assign:${device_id}`,
+      { type: "assign_device", payload: { device_id, assistant_id } },
+      assistant_id ? "终端已加入。" : "终端已移出。",
+    );
+  }
+
   async revokeDevice(device_id: DeviceId): Promise<boolean> {
     const revoked = await this.#runGatewayAction(
       `revoke:${device_id}`,
@@ -213,33 +229,6 @@ export class DeviceGatewayStore {
     );
     if (revoked) await this.dependencies.refresh_application();
     return revoked;
-  }
-
-  async setOutputHosting(device_id: DeviceId | null): Promise<boolean> {
-    const client = this.dependencies.get_client();
-    if (!client || this.pending_action) return false;
-    this.pending_action = "hosting";
-    this.clearMessages();
-    try {
-      await client.command({
-        type: "set_current_controller_output_hosting",
-        payload: { device_id },
-      });
-      await this.dependencies.refresh_application();
-      runInAction(() => {
-        this.notice_message = device_id ? "PC 输出托管目标已更新。" : "PC 输出托管已解除。";
-      });
-      return true;
-    } catch (error: unknown) {
-      runInAction(() => {
-        this.error_message = displayError(error);
-      });
-      return false;
-    } finally {
-      runInAction(() => {
-        this.pending_action = null;
-      });
-    }
   }
 
   consoleJson<T>(

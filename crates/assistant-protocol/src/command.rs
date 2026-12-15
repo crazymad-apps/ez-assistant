@@ -6,7 +6,6 @@ use ts_rs::TS;
 use crate::{
     AgentVariant, ApprovalDecision, ApprovalId, ApprovalMode, ApprovalSnapshot, AttachmentId,
     AttachmentSummary, ChildTaskId, ChildTaskSnapshot, ConfigurationStatus,
-    ControllerPromptSnapshot, CreatePermissionGrantRequest, CreatePermissionGrantResult,
     DeleteConfirmationToken, GetApplicationSnapshotRequest, GetApplicationSnapshotResult,
     GetChildTaskViewRequest, GetChildTaskViewResult, GetConversationMessagePreviewRequest,
     GetConversationMessagePreviewResult, GetConversationPageAroundMessageRequest,
@@ -16,36 +15,17 @@ use crate::{
     GetToolDetailRequest, GetToolDetailResult, GoalId, GoalSnapshot, IdempotencyKey, InputId,
     InterruptRunRequest, InterruptRunResult, ListConversationNavigationRequest,
     ListConversationNavigationResult, ListConversationPageRequest, ListConversationPageResult,
-    ListPermissionGrantsRequest, ListPermissionGrantsResult, MemoryAttributeValue,
-    MemoryCapabilities, MessageFeedback, MessageId, PermissionDiagnostic, PermissionDocumentDraft,
-    PermissionDocumentRevision, PermissionDocumentScope, PermissionDocumentSnapshot,
-    PermissionFileSummary, PersonaSnapshot, PinnedMemoryCollectionSnapshot, PinnedMemorySnapshot,
-    PrioritizeQueuedInputRequest, PrioritizeQueuedInputResult, ProviderConnection,
-    ProviderCredentialChange, ProviderInstanceId, ReasoningEffortKey,
-    RejectApprovalAndStopRunRequest, RejectApprovalAndStopRunResult, ResumeQueuedInputRequest,
-    ResumeQueuedInputResult, RevokePermissionGrantRequest, RevokePermissionGrantResult, RunId,
-    RunSnapshot, RuntimeLifecycle, SearchConversationHistoryRequest,
-    SearchConversationHistoryResult, SessionId, SessionListFilter, SessionSummary,
-    SkillDetailSnapshot, SkillManagementSnapshot, SystemContextSnapshot, WorkPlanSnapshot,
-    WorkspaceId, WorkspaceSummary,
+    MemoryAttributeValue, MemoryCapabilities, MessageFeedback, MessageId, PermissionDiagnostic,
+    PermissionDocumentDraft, PermissionDocumentRevision, PermissionDocumentScope,
+    PermissionDocumentSnapshot, PermissionFileSummary, PersonaSnapshot,
+    PinnedMemoryCollectionSnapshot, PinnedMemorySnapshot, PrioritizeQueuedInputRequest,
+    PrioritizeQueuedInputResult, ProviderConnection, ProviderCredentialChange, ProviderInstanceId,
+    ReasoningEffortKey, RejectApprovalAndStopRunRequest, RejectApprovalAndStopRunResult,
+    ResumeQueuedInputRequest, ResumeQueuedInputResult, RunId, RunSnapshot, RuntimeLifecycle,
+    SearchConversationHistoryRequest, SearchConversationHistoryResult, SessionId,
+    SessionListFilter, SessionSummary, SkillDetailSnapshot, SkillManagementSnapshot,
+    SystemContextSnapshot, WorkPlanSnapshot, WorkspaceId, WorkspaceSummary,
 };
-
-/// 显式设置当前产品 Controller 的 PC 输出附加托管目标。
-///
-/// `None` 表示解除托管；该动作不影响设备来源输入优先回复其来源设备的规则。
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
-#[ts(export_to = "assistant-protocol.ts")]
-pub struct SetCurrentControllerOutputHostingRequest {
-    pub device_id: Option<crate::DeviceId>,
-}
-
-/// PC 输出托管变更后的 Controller 最新摘要及实际变更标记。
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
-#[ts(export_to = "assistant-protocol.ts")]
-pub struct SetCurrentControllerOutputHostingResult {
-    pub session: SessionSummary,
-    pub changed: bool,
-}
 
 /// 查询当前配置总体状态。
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, TS)]
@@ -1114,20 +1094,6 @@ pub struct SetSessionPinnedResult {
     pub session: SessionSummary,
 }
 
-/// 显式设置目标 Session 是否由当前产品主控代理；不受目标 Queue 是否为空影响。
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
-#[ts(export_to = "assistant-protocol.ts")]
-pub struct SetSessionProxyRequest {
-    pub session_id: SessionId,
-    pub enabled: bool,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
-#[ts(export_to = "assistant-protocol.ts")]
-pub struct SetSessionProxyResult {
-    pub session: SessionSummary,
-}
-
 /// 保存或清除一条 Assistant Message 的本地反馈。
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
 #[ts(export_to = "assistant-protocol.ts")]
@@ -1355,35 +1321,14 @@ pub struct SetPersonaResult {
     pub persona: PersonaSnapshot,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize, TS)]
 #[ts(export_to = "assistant-protocol.ts")]
-pub struct GetControllerPromptRequest {}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
-#[ts(export_to = "assistant-protocol.ts")]
-pub struct GetControllerPromptResult {
-    pub prompt: ControllerPromptSnapshot,
-    pub max_bytes: u32,
+pub struct ListPinnedMemoriesRequest {
+    /// 助理私有记忆的所属助理；缺省表示全局记忆。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub assistant_id: Option<crate::AssistantId>,
 }
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
-#[ts(export_to = "assistant-protocol.ts")]
-pub struct SetControllerPromptRequest {
-    pub expected_revision: u64,
-    pub enabled: bool,
-    pub content: String,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
-#[ts(export_to = "assistant-protocol.ts")]
-pub struct SetControllerPromptResult {
-    pub applied: bool,
-    pub prompt: ControllerPromptSnapshot,
-}
-
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, TS)]
-#[ts(export_to = "assistant-protocol.ts")]
-pub struct ListPinnedMemoriesRequest {}
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
 #[ts(export_to = "assistant-protocol.ts")]
@@ -1398,6 +1343,10 @@ pub struct CreatePinnedMemoryRequest {
     pub category: String,
     pub content: String,
     pub attributes: std::collections::BTreeMap<String, MemoryAttributeValue>,
+    /// 助理私有记忆的所属助理；缺省表示全局记忆。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub assistant_id: Option<crate::AssistantId>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
@@ -1408,6 +1357,10 @@ pub struct UpdatePinnedMemoryRequest {
     pub category: String,
     pub content: String,
     pub attributes: std::collections::BTreeMap<String, MemoryAttributeValue>,
+    /// 助理私有记忆的所属助理；缺省表示全局记忆。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub assistant_id: Option<crate::AssistantId>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
@@ -1415,6 +1368,10 @@ pub struct UpdatePinnedMemoryRequest {
 pub struct DeletePinnedMemoryRequest {
     pub id: String,
     pub expected_revision: u64,
+    /// 助理私有记忆的所属助理；缺省表示全局记忆。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub assistant_id: Option<crate::AssistantId>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
@@ -1550,8 +1507,6 @@ pub enum RuntimeCommand {
     GetMemoryCapabilities(GetMemoryCapabilitiesRequest),
     GetPersona(GetPersonaRequest),
     SetPersona(SetPersonaRequest),
-    GetControllerPrompt(GetControllerPromptRequest),
-    SetControllerPrompt(SetControllerPromptRequest),
     ListPinnedMemories(ListPinnedMemoriesRequest),
     CreatePinnedMemory(CreatePinnedMemoryRequest),
     UpdatePinnedMemory(UpdatePinnedMemoryRequest),
@@ -1565,17 +1520,40 @@ pub enum RuntimeCommand {
     GetPermissionDocument(GetPermissionDocumentRequest),
     /// 以 revision CAS 替换 Session、Workspace 或 Controller 权限文档。
     ReplacePermissionDocument(ReplacePermissionDocumentRequest),
-    ListPermissionGrants(ListPermissionGrantsRequest),
-    CreatePermissionGrant(CreatePermissionGrantRequest),
-    RevokePermissionGrant(RevokePermissionGrantRequest),
     ListPendingApprovals(ListPendingApprovalsRequest),
     DecideApproval(DecideApprovalRequest),
     /// 显式验证指定模型连接。
     ValidateModelConnection(ValidateModelConnectionRequest),
+    SendAssistantMessage(crate::SendAssistantMessageRequest),
+    GetAssistantChat(crate::GetAssistantChatRequest),
+    /// 助理右侧栏：私聊中的文件与图片。
+    ListAssistantChatFiles(crate::ListAssistantChatFilesRequest),
+    /// 助理右侧栏：查找聊天内容。
+    SearchAssistantChat(crate::SearchAssistantChatRequest),
+    ListAssistants {},
+    /// 内置群列表。
+    ListAssistantGroups {},
+    CreateAssistantGroup(crate::CreateAssistantGroupRequest),
+    /// 改群名、添加或移出成员。
+    UpdateAssistantGroup(crate::UpdateAssistantGroupRequest),
+    /// 解散群：删除群消息与群文件，各助理的对话与工作会话保留。
+    DeleteAssistantGroup(crate::AssistantGroupTarget),
+    GetAssistantGroupChat(crate::GetAssistantGroupChatRequest),
+    SendAssistantGroupMessage(crate::SendAssistantGroupMessageRequest),
+    /// 助理接待过的联系人（只读）。
+    ListAssistantContacts(crate::ListAssistantContactsRequest),
+    /// 助理当前等待主人确认的联系人委托与交付（只读，内存状态）。
+    ListAssistantConfirmations(crate::ListAssistantConfirmationsRequest),
+    /// 主人处理一项待确认的委托或交付；每项只能答复一次。
+    ResolveAssistantConfirmation(crate::ResolveAssistantConfirmationRequest),
+    CreateAssistant(crate::CreateAssistantRequest),
+    PrepareDeleteAssistant(crate::PrepareDeleteAssistantRequest),
+    DeleteAssistant(crate::DeleteAssistantRequest),
+    UpdateAssistant(crate::UpdateAssistantRequest),
     ListSchedules(crate::ListSchedulesRequest),
     GetSchedule(crate::ScheduleTarget),
-    CreateSchedule(crate::CreateScheduleRequest),
-    UpdateSchedule(crate::UpdateScheduleRequest),
+    CreateSchedule(Box<crate::CreateScheduleRequest>),
+    UpdateSchedule(Box<crate::UpdateScheduleRequest>),
     SetScheduleEnabled(crate::SetScheduleEnabledRequest),
     PreviewSchedule(crate::PreviewScheduleRequest),
     DeleteSchedule(crate::ScheduleTarget),
@@ -1614,6 +1592,14 @@ pub enum RuntimeCommand {
     DeleteSession(DeleteSessionRequest),
     /// 清空空闲 Session 的历史并重建 System Context。
     ClearSession(ClearSessionRequest),
+    /// v0.37.1 调试页：一个助理的会话关系图谱。
+    GetAssistantDebugGraph(crate::GetAssistantDebugGraphRequest),
+    /// v0.37.1 调试页：两位助理之间的来往记录。
+    ListAssistantPeerExchanges(crate::ListAssistantPeerExchangesRequest),
+    /// v0.37.1 调试页：读取助理名下的会话，含隐藏会话与内部内容。
+    AssistantDebugRead(crate::AssistantDebugReadRequest),
+    /// v0.37.1 调试页：清空助理名下的会话，语义同 `ClearSession`。
+    ClearAssistantDebugSession(ClearSessionRequest),
     /// 压缩空闲 Session 的较早上下文。
     CompactSession(CompactSessionRequest),
     /// 取消仍在生成候选的手动压缩。
@@ -1668,10 +1654,6 @@ pub enum RuntimeCommand {
     MoveSidebarItem(crate::MoveSidebarItemRequest),
     ResetSidebarOrder(crate::ResetSidebarOrderRequest),
     SetSessionPinned(SetSessionPinnedRequest),
-    /// 设置 Session 主控代理状态。
-    SetSessionProxy(SetSessionProxyRequest),
-    /// 设置或解除当前产品 Controller 的 PC 输出附加托管。
-    SetCurrentControllerOutputHosting(SetCurrentControllerOutputHostingRequest),
     /// 保存 Assistant Message 反馈。
     SetMessageFeedback(SetMessageFeedbackRequest),
     /// 切换 Session 模型。
@@ -1776,8 +1758,6 @@ pub enum RuntimeCommandResult {
     GetMemoryCapabilities(GetMemoryCapabilitiesResult),
     GetPersona(GetPersonaResult),
     SetPersona(SetPersonaResult),
-    GetControllerPrompt(GetControllerPromptResult),
-    SetControllerPrompt(SetControllerPromptResult),
     ListPinnedMemories(ListPinnedMemoriesResult),
     CreatePinnedMemory(PinnedMemoryMutationResult),
     UpdatePinnedMemory(PinnedMemoryMutationResult),
@@ -1789,13 +1769,28 @@ pub enum RuntimeCommandResult {
     ReloadControllerPermissions(ReloadControllerPermissionsResult),
     GetPermissionDocument(GetPermissionDocumentResult),
     ReplacePermissionDocument(ReplacePermissionDocumentResult),
-    ListPermissionGrants(ListPermissionGrantsResult),
-    CreatePermissionGrant(CreatePermissionGrantResult),
-    RevokePermissionGrant(RevokePermissionGrantResult),
     ListPendingApprovals(ListPendingApprovalsResult),
     DecideApproval(DecideApprovalResult),
     /// 模型连接验证已完成。
     ValidateModelConnection(ValidateModelConnectionResult),
+    SendAssistantMessage(crate::AssistantChatMessage),
+    GetAssistantChat(crate::AssistantChatPage),
+    ListAssistantChatFiles(crate::ListAssistantChatFilesResult),
+    SearchAssistantChat(crate::SearchAssistantChatResult),
+    ListAssistants(crate::ListAssistantsResult),
+    ListAssistantGroups(crate::ListAssistantGroupsResult),
+    CreateAssistantGroup(crate::AssistantGroupSnapshot),
+    UpdateAssistantGroup(crate::AssistantGroupSnapshot),
+    DeleteAssistantGroup(crate::AssistantGroupTarget),
+    GetAssistantGroupChat(crate::AssistantGroupChatPage),
+    SendAssistantGroupMessage(crate::AssistantGroupMessage),
+    ListAssistantContacts(crate::ListAssistantContactsResult),
+    ListAssistantConfirmations(crate::ListAssistantConfirmationsResult),
+    ResolveAssistantConfirmation(crate::ResolveAssistantConfirmationResult),
+    CreateAssistant(crate::AssistantSnapshot),
+    PrepareDeleteAssistant(crate::PrepareDeleteAssistantResult),
+    DeleteAssistant(crate::DeleteAssistantResult),
+    UpdateAssistant(crate::AssistantSnapshot),
     ListSchedules(crate::ListSchedulesResult),
     GetSchedule(crate::ScheduleSnapshot),
     CreateSchedule(crate::ScheduleSnapshot),
@@ -1838,6 +1833,10 @@ pub enum RuntimeCommandResult {
     DeleteSession(DeleteSessionResult),
     /// Session 历史已切换到新空 generation。
     ClearSession(ClearSessionResult),
+    GetAssistantDebugGraph(Box<crate::AssistantDebugGraph>),
+    ListAssistantPeerExchanges(crate::AssistantPeerExchangePage),
+    AssistantDebugRead(crate::AssistantDebugReadResult),
+    ClearAssistantDebugSession(ClearSessionResult),
     CompactSession(CompactSessionResult),
     CancelSessionCompaction(CancelSessionCompactionResult),
     /// Session 列表已返回。
@@ -1882,10 +1881,6 @@ pub enum RuntimeCommandResult {
     MoveSidebarItem(crate::SidebarOrderResult),
     ResetSidebarOrder(crate::SidebarOrderResult),
     SetSessionPinned(SetSessionPinnedResult),
-    /// Session 主控代理状态已设置。
-    SetSessionProxy(SetSessionProxyResult),
-    /// 当前 Controller 的 PC 输出托管已完成设置或解除。
-    SetCurrentControllerOutputHosting(SetCurrentControllerOutputHostingResult),
     /// Assistant Message 反馈已保存。
     SetMessageFeedback(SetMessageFeedbackResult),
     /// Session 模型已切换。
@@ -1909,7 +1904,6 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::{PermissionGeneralMatcher, PermissionRuleMatcher};
 
     fn session_summary() -> SessionSummary {
         SessionSummary {
@@ -2263,41 +2257,6 @@ mod tests {
                 "get_config_status",
             ),
             (
-                RuntimeCommand::GetControllerPrompt(GetControllerPromptRequest::default()),
-                "get_controller_prompt",
-            ),
-            (
-                RuntimeCommand::SetControllerPrompt(SetControllerPromptRequest {
-                    expected_revision: 1,
-                    enabled: true,
-                    content: "Keep replies concise.".to_owned(),
-                }),
-                "set_controller_prompt",
-            ),
-            (
-                RuntimeCommand::ListPermissionGrants(ListPermissionGrantsRequest::default()),
-                "list_permission_grants",
-            ),
-            (
-                RuntimeCommand::CreatePermissionGrant(CreatePermissionGrantRequest {
-                    scope: crate::PermissionScope::Controller,
-                    variants: vec![AgentVariant::Build],
-                    matcher: PermissionRuleMatcher::General(PermissionGeneralMatcher {
-                        tool_name: "delegate_task".to_owned(),
-                    }),
-                    max_uses: 1,
-                    ttl_seconds: Some(600),
-                    note: "once".to_owned(),
-                }),
-                "create_permission_grant",
-            ),
-            (
-                RuntimeCommand::RevokePermissionGrant(RevokePermissionGrantRequest {
-                    grant_id: "pg-1".to_owned(),
-                }),
-                "revoke_permission_grant",
-            ),
-            (
                 RuntimeCommand::ReloadConfig(ReloadConfigRequest::default()),
                 "reload_config",
             ),
@@ -2468,14 +2427,6 @@ mod tests {
                     session_id: session_id.clone(),
                 }),
                 "get_session",
-            ),
-            (
-                RuntimeCommand::SetCurrentControllerOutputHosting(
-                    SetCurrentControllerOutputHostingRequest {
-                        device_id: Some(crate::DeviceId::new("device-1").expect("device id")),
-                    },
-                ),
-                "set_current_controller_output_hosting",
             ),
             (
                 RuntimeCommand::SubmitInput(SubmitInputRequest {
@@ -2658,62 +2609,6 @@ mod tests {
                     status: configuration_status(),
                 }),
                 "get_config_status",
-            ),
-            (
-                RuntimeCommandResult::GetControllerPrompt(GetControllerPromptResult {
-                    prompt: ControllerPromptSnapshot {
-                        enabled: true,
-                        content: "Keep replies concise.".to_owned(),
-                        revision: 2,
-                        updated_at_ms: 100,
-                    },
-                    max_bytes: 32_768,
-                }),
-                "get_controller_prompt",
-            ),
-            (
-                RuntimeCommandResult::SetControllerPrompt(SetControllerPromptResult {
-                    applied: true,
-                    prompt: ControllerPromptSnapshot {
-                        enabled: true,
-                        content: "Keep replies concise.".to_owned(),
-                        revision: 2,
-                        updated_at_ms: 100,
-                    },
-                }),
-                "set_controller_prompt",
-            ),
-            (
-                RuntimeCommandResult::ListPermissionGrants(ListPermissionGrantsResult {
-                    grants: Vec::new(),
-                }),
-                "list_permission_grants",
-            ),
-            (
-                RuntimeCommandResult::CreatePermissionGrant(CreatePermissionGrantResult {
-                    grant: crate::PermissionGrantSnapshot {
-                        grant_id: "pg-1".to_owned(),
-                        scope: crate::PermissionScope::Controller,
-                        variants: vec![AgentVariant::Build],
-                        matcher: PermissionRuleMatcher::General(PermissionGeneralMatcher {
-                            tool_name: "delegate_task".to_owned(),
-                        }),
-                        max_uses: 1,
-                        remaining_uses: 1,
-                        expires_at_ms: Some(1000),
-                        note: "once".to_owned(),
-                        created_at_ms: 10,
-                        consumed_at_ms: None,
-                    },
-                }),
-                "create_permission_grant",
-            ),
-            (
-                RuntimeCommandResult::RevokePermissionGrant(RevokePermissionGrantResult {
-                    revoked: true,
-                    grant_id: "pg-1".to_owned(),
-                }),
-                "revoke_permission_grant",
             ),
             (
                 RuntimeCommandResult::ReloadConfig(ReloadConfigResult {
@@ -2921,15 +2816,6 @@ mod tests {
                     session: session_summary(),
                 }),
                 "get_session",
-            ),
-            (
-                RuntimeCommandResult::SetCurrentControllerOutputHosting(
-                    SetCurrentControllerOutputHostingResult {
-                        session: session_summary(),
-                        changed: true,
-                    },
-                ),
-                "set_current_controller_output_hosting",
             ),
             (
                 RuntimeCommandResult::SubmitInput(SubmitInputResult {

@@ -282,9 +282,11 @@ pub struct ChatResponseChoice {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 /// 流式响应的一个 chunk。
 pub struct ChatChunk {
+    #[serde(default)]
     /// chunk 所属响应的 ID。
     pub id: String,
     /// 生成响应的模型名称。
+    #[serde(default)]
     pub model: String,
     /// chunk 选择；本 Codec 只消费第一个。
     pub choices: Vec<ChatChunkChoice>,

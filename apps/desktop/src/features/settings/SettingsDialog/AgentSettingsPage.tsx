@@ -1,6 +1,7 @@
 import { observer } from "mobx-react-lite";
 import { useEffect, useRef, useState } from "react";
 import type { AgentCapabilityReference, CustomAgentConfig, CustomAgentSnapshot } from "@ez-assistant/protocol";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../../../components/DropdownMenu";
 import { Button } from "../../../components/Button";
 import { useAppMessage } from "../../../components/AppMessage";
 import { Icon } from "../../../components/Icon";
@@ -132,10 +133,12 @@ export const AgentSettingsPage = observer(function AgentSettingsPage(props: Read
           {detail.source.type === "personal" ? <div className={styles.actions}><Button onClick={() => startEdit(detail)}>编辑</Button><Button disabled={busy} onClick={() => setDeleting(detail)} variant="danger">删除</Button></div> : <p className={styles.warning}>企业配置只读。请在企业管理后台修改。</p>}
         </div> : <div className={styles.list}>
           {agents.length === 0 && !loading && <p>还没有可用的自定义智能体。</p>}
-          {agents.map((agent) => <button className={styles.item} key={`${agent.source.type}:${agent.source.type === "center" ? agent.source.center_id : ""}:${agent.config.name}`} onClick={() => setDetail(agent)} type="button">
+          {agents.map((agent) => <div className={styles.agent_row} key={`${agent.source.type}:${agent.source.type === "center" ? agent.source.center_id : ""}:${agent.config.name}`}><button className={styles.item} onClick={() => setDetail(agent)} type="button">
             <span><strong>{agent.config.name}</strong><small>{agent.config.description || "暂无说明"}</small></span>
             <em>{agent.source.type === "personal" ? "个人" : "企业"}</em><Icon name="chevron-right" size={16} />
-          </button>)}
+          </button><DropdownMenu><DropdownMenuTrigger inlineIcon="more" aria-label={agent.config.name + "的操作"}/><DropdownMenuContent align="end" aria-label="智能体操作">
+            <DropdownMenuItem onSelect={() => { root.settings.close(); root.assistants.openDialog({kind:"create", agent:{name:agent.config.name,source:agent.source}}); }}>创建助理</DropdownMenuItem>
+          </DropdownMenuContent></DropdownMenu></div>)}
         </div>}
       </div>
     </SettingsPageContainer>

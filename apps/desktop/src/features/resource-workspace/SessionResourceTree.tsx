@@ -1,3 +1,4 @@
+import { Checkbox } from "../../components/Checkbox";
 import { useRootStore as useResourceRoot } from "../../stores/RootStoreContext";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import type {
@@ -9,7 +10,7 @@ import type {
 import { Icon } from "../../components/Icon";
 import { InlineIconButton } from "../../components/InlineIconButton";
 import { ResourceMaterialIcon } from "./ResourceMaterialIcon";
-import type { ResourceMenuLocation } from "./ResourceContextMenu";
+import type { ContextMenuLocation } from "../../components/ContextMenu";
 import type { ResourceViewState } from "./resourceViewState";
 import styles from "./ResourceWorkspace/index.module.scss";
 
@@ -38,7 +39,7 @@ export function SessionResourceTree(props: Readonly<{
   session_id: SessionId | null;
   on_open_host_file?: (path: string) => void;
   on_open_file?: (entry: SessionResourceEntry) => void;
-  on_open_resource_menu?: (entry: SessionResourceEntry, location: ResourceMenuLocation) => void;
+  on_open_resource_menu?: (entry: SessionResourceEntry, location: ContextMenuLocation) => void;
 }>) {
 
   const files = useResourceRoot().reading_files;
@@ -217,8 +218,8 @@ export function SessionResourceTree(props: Readonly<{
   return (
     <div className={styles.tree_view}>
       <div className={styles.tree_toolbar}>
-        <label><input checked={include_hidden} onChange={(event) => setIncludeHidden(event.target.checked)} type="checkbox" />显示隐藏项</label>
-        {props.session_id && <label><input checked={include_generated} onChange={(event) => setIncludeGenerated(event.target.checked)} type="checkbox" />显示生成目录</label>}
+        <label><Checkbox checked={include_hidden} onChange={(event) => setIncludeHidden(event.target.checked)} />显示隐藏项</label>
+        {props.session_id && <label><Checkbox checked={include_generated} onChange={(event) => setIncludeGenerated(event.target.checked)} />显示生成目录</label>}
         <div className={styles.tree_toolbar_actions}>
           <InlineIconButton
             disabled={(!props.session_id && !props.on_open_host_file) || !props.roots.some((root) => root.locator)}
@@ -295,7 +296,7 @@ function DirectoryChildren(props: Readonly<{
   locator: SessionResourceLocator;
   on_refresh: (locator: SessionResourceLocator) => void;
   on_open_file?: (entry: SessionResourceEntry) => void;
-  on_open_resource_menu?: (entry: SessionResourceEntry, location: ResourceMenuLocation) => void;
+  on_open_resource_menu?: (entry: SessionResourceEntry, location: ContextMenuLocation) => void;
   on_toggle: (locator: SessionResourceLocator) => void;
   state: DirectoryState | undefined;
 }>) {
@@ -350,7 +351,7 @@ function ResourceEntryRow(props: Readonly<{
   expanded: ReadonlySet<string>;
   on_refresh: (locator: SessionResourceLocator) => void;
   on_open_file?: (entry: SessionResourceEntry) => void;
-  on_open_resource_menu?: (entry: SessionResourceEntry, location: ResourceMenuLocation) => void;
+  on_open_resource_menu?: (entry: SessionResourceEntry, location: ContextMenuLocation) => void;
   on_toggle: (locator: SessionResourceLocator) => void;
 }>) {
   const directory = props.entry.kind === "directory";

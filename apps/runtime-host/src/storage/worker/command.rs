@@ -4,8 +4,7 @@ use assistant_protocol::{ChildTaskId, InputId, RunId, SessionId};
 use assistant_runtime::{
     AcceptedInput, AcceptedStoredSessionCommand, ApprovalModeChange, ArchiveChange, ChildTaskStart,
     ChildToolExecutionStart, CompletedChildToolExchange, CompletedToolExchange, ContextReplacement,
-    ContextReplacementResult, ControllerPromptMutation, ControllerPromptSnapshot,
-    ConversationMessageLocationRequest, ConversationNavigationRequest,
+    ContextReplacementResult, ConversationMessageLocationRequest, ConversationNavigationRequest,
     ConversationRawWindowRequest, ConversationRewrite, ConversationSearchPage,
     ConversationSearchRequest, ConversationWindowRequest, DeviceNameChange, DeviceRevocation,
     DeviceRevocationResult, GoalClear, GoalHeldInputResume, GoalHeldInputResumeResult, GoalStop,
@@ -22,8 +21,8 @@ use assistant_runtime::{
     SessionTitleGenerationCommitResult, SkillNameState, SkillNameStateChange, StoreError,
     StoredAttachment, StoredChildTask, StoredChildTaskSettlement,
     StoredConversationMessageLocation, StoredConversationNavigation, StoredConversationRawWindow,
-    StoredConversationWindow, StoredMessageFeedback, StoredPermissionGrant, StoredPinnedMemory,
-    StoredRun, StoredRunContinuation, StoredRunContinuationResult, StoredRunSettlement,
+    StoredConversationWindow, StoredMessageFeedback, StoredPermissionGrant, StoredRun,
+    StoredRunContinuation, StoredRunContinuationResult, StoredRunSettlement,
     StoredRunSettlementResult, StoredSession, StoredSessionCommand, StoredSessionFork,
     StoredSessionMaterialization, StoredSessionUsage, StoredTerminalRunInputReconciliation,
     StoredWorkPlan, StoredWorkspace, ToolExecutionStart, UserMessageCommit, VariantChange,
@@ -46,6 +45,18 @@ pub(super) enum Command {
     MarkScheduleDeleting {
         id: assistant_protocol::ScheduleId,
         reply: oneshot::Sender<Result<bool, StoreError>>,
+    },
+    RetireLegacyController {
+        id: assistant_protocol::SessionId,
+        reply: oneshot::Sender<Result<bool, StoreError>>,
+    },
+    DropScheduleReportTarget {
+        id: assistant_protocol::ScheduleExecutionId,
+        reply: oneshot::Sender<Result<(), StoreError>>,
+    },
+    InvalidateScheduleTargets {
+        target: assistant_protocol::ScheduleReportTarget,
+        reply: oneshot::Sender<Result<u32, StoreError>>,
     },
     ArchiveScheduleResult {
         id: assistant_protocol::ScheduleExecutionId,
@@ -95,6 +106,7 @@ pub(super) enum Command {
     ListSchedules {
         offset: u32,
         limit: u32,
+        owner: Option<assistant_protocol::ScheduleOwner>,
         reply: oneshot::Sender<Result<assistant_runtime::StoredSchedulePage, StoreError>>,
     },
     GetSchedule {
@@ -212,10 +224,6 @@ pub(super) enum Command {
         key: String,
         reply: oneshot::Sender<Result<(), StoreError>>,
     },
-    InvalidateControllerServerHistoryBindings {
-        key: String,
-        reply: oneshot::Sender<Result<(), StoreError>>,
-    },
     GetModelFixedConfig {
         selection: assistant_protocol::ModelSelection,
         reply: oneshot::Sender<Result<Option<assistant_protocol::ModelFixedConfig>, StoreError>>,
@@ -300,6 +308,10 @@ pub(super) enum Command {
         change: DeviceRevocation,
         reply: oneshot::Sender<Result<DeviceRevocationResult, StoreError>>,
     },
+    AssignDevice {
+        change: assistant_runtime::DeviceAssignment,
+        reply: oneshot::Sender<Result<PairedDevice, StoreError>>,
+    },
     SetPcOutputHosting {
         change: PcOutputHostingChange,
         reply: oneshot::Sender<Result<bool, StoreError>>,
@@ -333,17 +345,72 @@ pub(super) enum Command {
         mutation: PersonaMutation,
         reply: oneshot::Sender<Result<PersonaSnapshot, StoreError>>,
     },
-    GetControllerPrompt {
-        reply: oneshot::Sender<Result<ControllerPromptSnapshot, StoreError>>,
+    AssistantGroups {
+        lookup: assistant_runtime::GroupLookup,
+        reply: oneshot::Sender<Result<Vec<assistant_runtime::StoredGroup>, StoreError>>,
     },
-    SetControllerPrompt {
-        mutation: ControllerPromptMutation,
-        reply: oneshot::Sender<Result<ControllerPromptSnapshot, StoreError>>,
+    SaveAssistantGroup {
+        change: assistant_runtime::GroupChange,
+        reply: oneshot::Sender<Result<Option<assistant_runtime::StoredGroup>, StoreError>>,
     },
-    ListPinnedMemories {
-        reply: oneshot::Sender<Result<Vec<StoredPinnedMemory>, StoreError>>,
+    GroupMessages {
+        read: assistant_runtime::GroupRead,
+        reply: oneshot::Sender<Result<Vec<assistant_protocol::AssistantGroupMessage>, StoreError>>,
+    },
+    AppendGroupMessage {
+        message: assistant_runtime::NewGroupMessage,
+        reply: oneshot::Sender<Result<assistant_protocol::AssistantGroupMessage, StoreError>>,
+    },
+    SaveGroupFile {
+        file: assistant_runtime::NewGroupFile,
+        reply: oneshot::Sender<Result<assistant_protocol::AssistantChatFile, StoreError>>,
+    },
+    GetGroupFile {
+        group_id: assistant_protocol::AssistantGroupId,
+        file_id: assistant_protocol::AssistantFileId,
+        reply: oneshot::Sender<Result<Option<assistant_runtime::StoredChatFile>, StoreError>>,
+    },
+    LinkGroupFile {
+        link: assistant_runtime::GroupFileLink,
+        reply: oneshot::Sender<Result<assistant_runtime::StoredAttachment, StoreError>>,
+    },
+    PendingGroupHandoffs {
+        assistant_id: assistant_protocol::AssistantId,
+        reply: oneshot::Sender<Result<Vec<assistant_runtime::PendingGroupHandoff>, StoreError>>,
+    },
+    RecordGroupHandoff {
+        handoff: assistant_runtime::GroupHandoff,
+        reply: oneshot::Sender<Result<(), StoreError>>,
+    },
+    AssistantPeerSummaries {
+        assistant_id: assistant_protocol::AssistantId,
+        reply: oneshot::Sender<Result<Vec<assistant_protocol::AssistantDebugPeer>, StoreError>>,
+    },
+    AssistantPeerExchanges {
+        query: assistant_runtime::PeerExchangeQuery,
+        reply: oneshot::Sender<Result<Vec<assistant_protocol::AssistantPeerExchange>, StoreError>>,
+    },
+    AssistantMatters {
+        query: assistant_runtime::MatterQuery,
+        reply: oneshot::Sender<Result<Vec<assistant_runtime::StoredMatter>, StoreError>>,
+    },
+    SaveMatter {
+        change: assistant_runtime::MatterChange,
+        reply: oneshot::Sender<Result<assistant_runtime::StoredMatter, StoreError>>,
+    },
+    MatterDigestStates {
+        reply: oneshot::Sender<Result<Vec<assistant_runtime::MatterDigestState>, StoreError>>,
+    },
+    CommitMatterDigest {
+        commit: assistant_runtime::MatterDigestCommit,
+        reply: oneshot::Sender<Result<Option<assistant_runtime::AcceptedInput>, StoreError>>,
+    },
+    LoadPinnedCollection {
+        scope: assistant_runtime::PinnedMemoryScope,
+        reply: oneshot::Sender<Result<assistant_runtime::PinnedMemoryCollection, StoreError>>,
     },
     MutatePinnedMemory {
+        scope: assistant_runtime::PinnedMemoryScope,
         mutation: PinnedMemoryMutation,
         reply: oneshot::Sender<Result<PinnedMemoryMutationResult, StoreError>>,
     },
@@ -366,6 +433,139 @@ pub(super) enum Command {
     UploadAttachment {
         upload: NewAttachmentUpload,
         reply: oneshot::Sender<Result<StoredAttachment, StoreError>>,
+    },
+    BrowseChat {
+        assistant_id: assistant_protocol::AssistantId,
+        browse: assistant_runtime::ChatBrowse,
+        reply: oneshot::Sender<Result<assistant_runtime::ChatBrowseResult, StoreError>>,
+    },
+    ChatMessages {
+        assistant_id: assistant_protocol::AssistantId,
+        read: assistant_runtime::ChatRead,
+        reply: oneshot::Sender<Result<Vec<assistant_protocol::AssistantChatMessage>, StoreError>>,
+    },
+    AppendChatMessage {
+        message: assistant_runtime::NewChatMessage,
+        reply: oneshot::Sender<Result<assistant_protocol::AssistantChatMessage, StoreError>>,
+    },
+    RecordChatHandoff {
+        handoff: assistant_runtime::ChatHandoff,
+        reply: oneshot::Sender<Result<(), StoreError>>,
+    },
+    PendingChatDeliveries {
+        assistant_id: assistant_protocol::AssistantId,
+        reply: oneshot::Sender<Result<Vec<assistant_runtime::StoredChatDelivery>, StoreError>>,
+    },
+    UpdateChatDelivery {
+        update: assistant_runtime::ChatDeliveryUpdate,
+        reply: oneshot::Sender<Result<(), StoreError>>,
+    },
+    RecoverChatDeliveries {
+        reply: oneshot::Sender<Result<Vec<assistant_protocol::AssistantId>, StoreError>>,
+    },
+    AssistantChannels {
+        reply: oneshot::Sender<Result<Vec<assistant_runtime::StoredAssistantChannel>, StoreError>>,
+    },
+    InsertAssistantChannel {
+        channel: assistant_runtime::NewAssistantChannel,
+        reply: oneshot::Sender<Result<assistant_runtime::StoredAssistantChannel, StoreError>>,
+    },
+    SetChannelOwner {
+        channel_id: assistant_protocol::AssistantChannelId,
+        owner: Option<assistant_runtime::ChannelOwnerBinding>,
+        updated_at_ms: i64,
+        reply:
+            oneshot::Sender<Result<Option<assistant_runtime::StoredAssistantChannel>, StoreError>>,
+    },
+    SetChannelReception {
+        channel_id: assistant_protocol::AssistantChannelId,
+        reception: assistant_protocol::AssistantChannelReception,
+        updated_at_ms: i64,
+        reply:
+            oneshot::Sender<Result<Option<assistant_runtime::StoredAssistantChannel>, StoreError>>,
+    },
+    SetGroupReception {
+        contact_id: assistant_protocol::AssistantContactId,
+        reception: assistant_protocol::AssistantChannelReception,
+        updated_at_ms: i64,
+        reply:
+            oneshot::Sender<Result<Option<assistant_runtime::StoredAssistantContact>, StoreError>>,
+    },
+    UpsertAssistantContact {
+        contact: assistant_runtime::NewAssistantContact,
+        reply: oneshot::Sender<Result<assistant_runtime::StoredAssistantContact, StoreError>>,
+    },
+    AssistantContacts {
+        assistant_id: assistant_protocol::AssistantId,
+        reply: oneshot::Sender<Result<Vec<assistant_runtime::StoredAssistantContact>, StoreError>>,
+    },
+    SetAssistantChannelActivation {
+        activation: assistant_runtime::ChannelActivation,
+        reply:
+            oneshot::Sender<Result<Option<assistant_runtime::StoredAssistantChannel>, StoreError>>,
+    },
+    SaveChatFile {
+        request: assistant_runtime::NewChatFile,
+        reply: oneshot::Sender<Result<assistant_protocol::AssistantChatFile, StoreError>>,
+    },
+    GetChatFile {
+        assistant_id: assistant_protocol::AssistantId,
+        file_id: assistant_protocol::AssistantFileId,
+        reply: oneshot::Sender<Result<Option<assistant_runtime::StoredChatFile>, StoreError>>,
+    },
+    ImportSessionFiles {
+        request: assistant_runtime::ImportSessionFiles,
+        reply: oneshot::Sender<Result<Vec<StoredAttachment>, StoreError>>,
+    },
+    LinkChatFile {
+        link: assistant_runtime::ChatFileLink,
+        reply: oneshot::Sender<Result<assistant_runtime::StoredAttachment, StoreError>>,
+    },
+    AssistantDeletionScope {
+        id: assistant_protocol::AssistantId,
+        reply:
+            oneshot::Sender<Result<Option<assistant_runtime::AssistantDeletionScope>, StoreError>>,
+    },
+    MarkAssistantDeleting {
+        id: assistant_protocol::AssistantId,
+        now: i64,
+        reply: oneshot::Sender<Result<(), StoreError>>,
+    },
+    FinishAssistantDeletion {
+        id: assistant_protocol::AssistantId,
+        reply: oneshot::Sender<Result<Vec<AcceptedInput>, StoreError>>,
+    },
+    SetAssistantAvatar {
+        id: assistant_protocol::AssistantId,
+        upload: assistant_runtime::StagedBlobUpload,
+        now: i64,
+        reply: oneshot::Sender<Result<(), StoreError>>,
+    },
+    AssistantAvatar {
+        id: assistant_protocol::AssistantId,
+        reply:
+            oneshot::Sender<Result<Option<assistant_runtime::StoredAssistantAvatar>, StoreError>>,
+    },
+    CollectUnusedBlobs,
+    ExpireChatFiles {
+        cutoff: i64,
+        reply: oneshot::Sender<Result<(), StoreError>>,
+    },
+    Assistants {
+        lookup: assistant_runtime::AssistantLookup,
+        reply: oneshot::Sender<Result<Vec<assistant_runtime::StoredAssistant>, StoreError>>,
+    },
+    UpdateAssistant {
+        snapshot: assistant_protocol::AssistantSnapshot,
+        reply: oneshot::Sender<Result<(), StoreError>>,
+    },
+    PendingCapabilityBackfills {
+        reply: oneshot::Sender<Result<Vec<assistant_protocol::AssistantId>, StoreError>>,
+    },
+    FinishCapabilityBackfill {
+        id: assistant_protocol::AssistantId,
+        capabilities: Option<assistant_protocol::AssistantCapabilities>,
+        reply: oneshot::Sender<Result<(), StoreError>>,
     },
     CreateSession {
         session: Box<NewStoredSession>,
@@ -462,9 +662,18 @@ pub(super) enum Command {
         reply:
             oneshot::Sender<Result<Option<assistant_runtime::StoredRequestAcceptance>, StoreError>>,
     },
+    AcceptAssistantMessage {
+        send: Box<assistant_runtime::PeerSend>,
+        input: Option<Box<NewStoredInput>>,
+        reply: oneshot::Sender<Result<assistant_runtime::PeerAdmission, StoreError>>,
+    },
     AcceptInput {
         input: Box<NewStoredInput>,
         reply: oneshot::Sender<Result<AcceptedInput, StoreError>>,
+    },
+    AcceptInputBatch {
+        inputs: Vec<NewStoredInput>,
+        reply: oneshot::Sender<Result<Vec<AcceptedInput>, StoreError>>,
     },
     AcceptSessionControl {
         command: Box<NewStoredSessionCommand>,

@@ -154,7 +154,14 @@ impl AssistantRuntime {
                     (session.lock_state()?.body_generation, None)
                 }
                 ConversationOwner::ChildTask { child_task_id, .. } => {
-                    let task = match self.product_child_task(session_id, child_task_id).await {
+                    let task = match self
+                        .product_child_task(
+                            session_id,
+                            child_task_id,
+                            super::super::SessionAccess::Product,
+                        )
+                        .await
+                    {
                         Err(RuntimeError::SnapshotStale) => continue,
                         result => result?,
                     }

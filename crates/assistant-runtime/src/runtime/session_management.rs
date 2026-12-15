@@ -14,18 +14,17 @@ use assistant_protocol::{
     RenameSessionResult, RestoreSessionRequest, RestoreSessionResult, SessionLifecycle,
     SessionTitleOrigin, SetMessageFeedbackRequest, SetMessageFeedbackResult,
     SetSessionApprovalModeRequest, SetSessionApprovalModeResult, SetSessionModelRequest,
-    SetSessionModelResult, SetSessionPinnedRequest, SetSessionPinnedResult, SetSessionProxyRequest,
-    SetSessionProxyResult, SetSessionReasoningEffortRequest, SetSessionReasoningEffortResult,
-    SetSessionVariantRequest, SetSessionVariantResult,
+    SetSessionModelResult, SetSessionPinnedRequest, SetSessionPinnedResult,
+    SetSessionReasoningEffortRequest, SetSessionReasoningEffortResult, SetSessionVariantRequest,
+    SetSessionVariantResult,
 };
 
 use super::{AssistantRuntime, now_ms};
 use crate::{
     ApprovalModeChange, ArchiveChange, ForkSessionEnvironmentFactoryRequest,
     ForkedAttachmentReference, MessageFeedbackChange, ModelChange, NewStoredSession,
-    ReasoningEffortChange, RuntimeError, RuntimeResult, SessionDeletion,
-    SessionEnvironmentFactoryRequest, SessionFork, SessionHistoryClear, SessionPinnedChange,
-    SessionTitleChange, StoreErrorKind, VariantChange, WorkspaceEnvironmentSource,
+    ReasoningEffortChange, RuntimeError, RuntimeResult, SessionDeletion, SessionFork,
+    SessionHistoryClear, SessionPinnedChange, SessionTitleChange, StoreErrorKind, VariantChange,
 };
 
 impl AssistantRuntime {
@@ -392,6 +391,9 @@ impl AssistantRuntime {
                 source_session_id: request.session_id,
                 source_generation,
                 session: NewStoredSession {
+                    assistant: None,
+                    work_owner: None,
+                    contact_id: None,
                     custom_agent: source.custom_agent().cloned(),
                     agent_shell_kind,
                     agent_shell_environment,
@@ -504,26 +506,9 @@ impl AssistantRuntime {
             .inspect_session_deletion(&request.session_id)
             .await
             .map_err(|source| RuntimeError::from_store("inspect session deletion", source))?;
-        let now = now_ms()?;
-        let expires_at_ms = now.checked_add(Self::DELETE_CONFIRMATION_TTL_MS).ok_or(
-            RuntimeError::InternalStateUnavailable {
-                component: "delete confirmation expiry",
-            },
+        let (token, expires_at_ms) = self.issue_delete_confirmation(
+            super::DeleteTarget::Session(request.session_id, impact.clone()),
         )?;
-        let token = self.allocate_delete_confirmation_token(now)?;
-        self.delete_confirmations
-            .lock()
-            .map_err(|_| RuntimeError::InternalStateUnavailable {
-                component: "delete confirmation registry",
-            })?
-            .insert(
-                token.clone(),
-                super::PendingDeleteConfirmation {
-                    session_id: request.session_id,
-                    impact: impact.clone(),
-                    expires_at_ms,
-                },
-            );
         Ok(PrepareDeleteSessionResult {
             session: session.summary()?,
             impact,
@@ -553,20 +538,17 @@ impl AssistantRuntime {
                 session_id: request.session_id,
             });
         }
-        let now = now_ms()?;
-        let confirmation = self
-            .delete_confirmations
-            .lock()
-            .map_err(|_| RuntimeError::InternalStateUnavailable {
-                component: "delete confirmation registry",
-            })?
-            .remove(&request.confirmation_token)
-            .filter(|confirmation| {
-                confirmation.session_id == request.session_id && confirmation.expires_at_ms >= now
-            })
-            .ok_or(RuntimeError::InvalidRequest {
-                reason: "delete confirmation is invalid or expired",
-            })?;
+        let target = self.consume_delete_confirmation(&request.confirmation_token)?;
+        let super::DeleteTarget::Session(id, impact) = target else {
+            return Err(RuntimeError::InvalidRequest {
+                reason: "invalid delete target",
+            });
+        };
+        if id != request.session_id {
+            return Err(RuntimeError::InvalidRequest {
+                reason: "invalid delete target",
+            });
+        }
         let operation_id =
             crate::id::generate("delete").map_err(|_| RuntimeError::InternalStateUnavailable {
                 component: "delete operation id random source",
@@ -576,30 +558,43 @@ impl AssistantRuntime {
             .delete_session(SessionDeletion {
                 session_id: request.session_id.clone(),
                 operation_id,
-                expected_impact: confirmation.impact,
+                expected_impact: impact,
             })
             .await
             .map_err(|source| RuntimeError::from_store("delete session", source))?;
-        self.ui_tools.retire_session(&request.session_id);
+        self.retire_deleted_session(&request.session_id)?;
+        drop(_mutation);
+        self.invalidate_report_targets(assistant_protocol::ScheduleReportTarget::Session {
+            session_id: request.session_id.clone(),
+        })
+        .await;
+        Ok(DeleteSessionResult {
+            session_id: request.session_id,
+        })
+    }
+
+    pub(super) fn retire_deleted_session(
+        &self,
+        session_id: &assistant_protocol::SessionId,
+    ) -> RuntimeResult<()> {
+        self.ui_tools.retire_session(session_id);
         self.sessions
             .write()
             .map_err(|_| RuntimeError::InternalStateUnavailable {
                 component: "session registry",
             })?
-            .remove(&request.session_id);
+            .remove(session_id);
         self.attachments
             .write()
             .map_err(|_| RuntimeError::InternalStateUnavailable {
                 component: "attachment registry",
             })?
-            .retain(|_, attachment| attachment.session_id != request.session_id);
-        self.child_tasks.remove_session(&request.session_id)?;
+            .retain(|_, attachment| &attachment.session_id != session_id);
+        self.child_tasks.remove_session(session_id)?;
         self.publish(assistant_protocol::RuntimeEvent::SessionDeleted {
-            session_id: request.session_id.clone(),
+            session_id: session_id.clone(),
         });
-        Ok(DeleteSessionResult {
-            session_id: request.session_id,
-        })
+        Ok(())
     }
 
     /// 清除产品历史，并以当前 Persona、Pinned Memory 与 Skill 重新冻结 System Context。
@@ -610,9 +605,34 @@ impl AssistantRuntime {
         &self,
         request: ClearSessionRequest,
     ) -> RuntimeResult<ClearSessionResult> {
+        self.clear_session_as(request, super::SessionAccess::Product)
+            .await
+    }
+
+    /// 按访问口径清空。调试口径（v0.37.1）可清空助理名下的主控、分身与工作会话，
+    /// 其余步骤与通用清空完全相同；分身另外要求没有等待主人确认的事项，
+    /// 因为确认只存在内存中，清空后放行会把输入投进已无上下文的会话。
+    pub(super) async fn clear_session_as(
+        &self,
+        request: ClearSessionRequest,
+        access: super::SessionAccess,
+    ) -> RuntimeResult<ClearSessionResult> {
         let _operation = self.operation_gate.write().await;
         self.ensure_running()?;
-        let session = self.prepared_session(&request.session_id).await?;
+        let session = self
+            .prepared_session_for(&request.session_id, access)
+            .await?;
+        if let (Some(assistant_id), Some(contact_id)) = (&session.assistant_id, &session.contact_id)
+            && self
+                .contact_confirmations
+                .list(assistant_id)?
+                .iter()
+                .any(|confirmation| &confirmation.contact_id == contact_id)
+        {
+            return Err(RuntimeError::SessionNotIdle {
+                session_id: request.session_id,
+            });
+        }
         session
             .ensure_conversation_loaded(self.store.as_ref())
             .await?;
@@ -631,60 +651,8 @@ impl AssistantRuntime {
             });
         }
 
-        let current_environment = session.environment().clone();
         let expected_role = session.role()?;
-        let mut workspace = current_environment
-            .workspace_id
-            .as_ref()
-            .map(|workspace_id| self.workspace_for_session_context(workspace_id))
-            .transpose()?;
-        if let Some(workspace) = workspace.as_mut() {
-            // Clear 会重建上下文，但不能把 Workspace 后续编辑的目录热更新进既有 Session。
-            workspace.user_directory = if current_environment.workspace_private_directory.as_deref()
-                == Some(current_environment.working_directory.as_str())
-            {
-                None
-            } else {
-                Some(current_environment.working_directory.clone())
-            };
-            workspace.additional_directories =
-                current_environment.additional_workspace_directories.clone();
-        }
-        let memory_context =
-            self.store.load_memory_context().await.map_err(|source| {
-                RuntimeError::from_store("load memory context for clear", source)
-            })?;
-        let prepared = self
-            .session_environment_factory
-            .create_environment(SessionEnvironmentFactoryRequest {
-                session_id: &request.session_id,
-                workspace: workspace
-                    .as_ref()
-                    .map(|workspace| WorkspaceEnvironmentSource {
-                        workspace_id: &workspace.workspace_id,
-                        label: &workspace.label,
-                        user_directory: workspace.user_directory.as_deref(),
-                        additional_directories: &workspace.additional_directories,
-                        agent_directory: &workspace.agent_directory,
-                    }),
-                memory_context: &memory_context,
-            })
-            .map_err(|source| RuntimeError::SessionEnvironmentBuildFailed { source })?;
-        if prepared.environment != current_environment {
-            return Err(RuntimeError::InternalStateUnavailable {
-                component: "clear session stable environment",
-            });
-        }
-        let skill_catalog = self
-            .prepare_session_skill_catalog(workspace.as_ref().map(|workspace| {
-                std::iter::once(workspace.effective_working_directory().to_owned())
-                    .chain(workspace.additional_directories.iter().cloned())
-                    .collect()
-            }))
-            .await?;
-        let system_prompt = skill_catalog.augment_system_prompt(
-            super::custom_agents::with_agent_prompt(prepared.system_prompt, session.custom_agent()),
-        );
+        let prepared = self.prompt_sources().rebuild(&session).await?;
         session.cancel_title_generation()?;
         let cleared = self
             .store
@@ -692,8 +660,7 @@ impl AssistantRuntime {
                 operation_id: request.operation_id,
                 session_id: request.session_id.clone(),
                 expected_generation: request.expected_generation,
-                system_prompt,
-
+                system_prompt: prepared.system_prompt,
                 environment: prepared.environment,
                 expected_role,
                 changed_at_ms: now_ms()?,
@@ -734,10 +701,16 @@ impl AssistantRuntime {
         })
     }
 
-    fn allocate_delete_confirmation_token(
+    pub(super) fn issue_delete_confirmation(
         &self,
-        now: i64,
-    ) -> RuntimeResult<DeleteConfirmationToken> {
+        target: super::DeleteTarget,
+    ) -> RuntimeResult<(DeleteConfirmationToken, i64)> {
+        let now = now_ms()?;
+        let expires_at_ms = now.checked_add(Self::DELETE_CONFIRMATION_TTL_MS).ok_or(
+            RuntimeError::InternalStateUnavailable {
+                component: "delete confirmation expiry",
+            },
+        )?;
         let mut confirmations = self.delete_confirmations.lock().map_err(|_| {
             RuntimeError::InternalStateUnavailable {
                 component: "delete confirmation registry",
@@ -755,13 +728,37 @@ impl AssistantRuntime {
                     component: "delete confirmation generator",
                 }
             })?;
-            if !confirmations.contains_key(&token) {
-                return Ok(token);
+            if let std::collections::btree_map::Entry::Vacant(entry) =
+                confirmations.entry(token.clone())
+            {
+                entry.insert(super::PendingDeleteConfirmation {
+                    target,
+                    expires_at_ms,
+                });
+                return Ok((token, expires_at_ms));
             }
         }
         Err(RuntimeError::InternalStateUnavailable {
             component: "delete confirmation collision",
         })
+    }
+
+    pub(super) fn consume_delete_confirmation(
+        &self,
+        token: &DeleteConfirmationToken,
+    ) -> RuntimeResult<super::DeleteTarget> {
+        let now = now_ms()?;
+        self.delete_confirmations
+            .lock()
+            .map_err(|_| RuntimeError::InternalStateUnavailable {
+                component: "delete confirmation registry",
+            })?
+            .remove(token)
+            .filter(|entry| entry.expires_at_ms >= now)
+            .map(|entry| entry.target)
+            .ok_or(RuntimeError::InvalidRequest {
+                reason: "delete confirmation is invalid or expired",
+            })
     }
 
     /// 复用可靠 Run 顺序，从最新向前读；介入核实按 InputId 限定归属后再分页。
@@ -802,6 +799,8 @@ impl AssistantRuntime {
         let changed_at_ms = now_ms()?;
         self.store
             .set_session_archive(ArchiveChange {
+                work_owner: None,
+                contact_id: None,
                 session_id: request.session_id.clone(),
                 archived: true,
                 changed_at_ms,
@@ -814,6 +813,11 @@ impl AssistantRuntime {
             state.archived_at_ms = Some(changed_at_ms);
         }
         self.ui_tools.retire_session(&request.session_id);
+        drop(_mutation);
+        self.invalidate_report_targets(assistant_protocol::ScheduleReportTarget::Session {
+            session_id: request.session_id.clone(),
+        })
+        .await;
         self.publish(assistant_protocol::RuntimeEvent::SessionChanged {
             session_id: request.session_id,
         });
@@ -840,6 +844,8 @@ impl AssistantRuntime {
         let changed_at_ms = now_ms()?;
         self.store
             .set_session_archive(ArchiveChange {
+                work_owner: None,
+                contact_id: None,
                 session_id: request.session_id.clone(),
                 archived: false,
                 changed_at_ms,
@@ -933,27 +939,6 @@ impl AssistantRuntime {
         Ok(SetSessionPinnedResult { session: summary })
     }
 
-    /// 设置当前产品主控对一个普通 Session 的代理终态；Queue 不参与状态门禁。
-    pub async fn set_session_proxy(
-        &self,
-        request: SetSessionProxyRequest,
-    ) -> RuntimeResult<SetSessionProxyResult> {
-        let _operation = self.operation_gate.read().await;
-        self.ensure_running()?;
-        let controller = self
-            .controller_sessions()
-            .await?
-            .into_iter()
-            .next()
-            .ok_or(RuntimeError::ControllerUnavailable)?;
-        self.controller_tool_coordinator()
-            .set_proxy(controller.id(), &request.session_id, request.enabled)
-            .await?;
-        let session = self.session(&request.session_id).await?;
-        let summary = session.summary()?;
-        Ok(SetSessionProxyResult { session: summary })
-    }
-
     /// 保存一条可靠 Assistant Message 的本地反馈。
     pub async fn set_message_feedback(
         &self,
@@ -1028,68 +1013,14 @@ impl AssistantRuntime {
         session.ensure_healthy()?;
         session.ensure_active()?;
         session.ensure_idle()?;
-        let current_effort = session.lock_state()?.reasoning_effort;
-        if session.lock_state()?.goal.is_some()
-            && prepared
-                .as_ref()
-                .is_some_and(|model| !model.model.capabilities().tool_calls)
-        {
-            return Err(RuntimeError::GoalUnsupportedByModel {
-                session_id: request.session_id.clone(),
-            });
-        }
-        let reasoning_effort = prepared
-            .as_ref()
-            .and_then(|model| downgrade_effort(current_effort, model.model.capabilities()));
-        let model_selection = request.model_selection;
-        let context_management_mode = prepared
-            .as_ref()
-            .map(|prepared| prepared.model.context_management_mode());
-        if self.model_factory.configuration_source() == crate::ModelSource::External
-            && let Some(mode @ agent_model::ContextManagementMode::LocalSummary) =
-                context_management_mode
-        {
-            session
-                .prepare_journal_for_mode(self.store.as_ref(), mode, true)
-                .await?;
-        }
-        let server_history_key = {
-            let state = session.lock_state()?;
-            if state.model_selection == model_selection
-                && state.context_management_mode == context_management_mode
-            {
-                state.server_history_key.clone()
-            } else {
-                Some(crate::id::generate("history").map_err(|_| {
-                    RuntimeError::InternalStateUnavailable {
-                        component: "session history binding",
-                    }
-                })?)
-            }
-        };
-        let changed_at_ms = now_ms()?;
-        self.store
-            .set_session_model(ModelChange {
-                context_management_mode,
-                server_history_key: server_history_key.clone(),
-                session_id: request.session_id.clone(),
-                model_selection: model_selection.clone(),
-                reasoning_effort,
-                changed_at_ms,
-            })
-            .await
-            .map_err(|source| RuntimeError::from_store("change session model", source))?;
-        {
-            let mut state = session.lock_state()?;
-            state.context_management_mode = context_management_mode;
-            state.server_history_key = server_history_key;
-            state.model_selection = model_selection;
-            state.model_binding = prepared.map(Arc::new);
-            state.reasoning_effort = reasoning_effort;
-            // 显式应用后从完整产品历史重新装载，由当前机制切取有效窗口。
-            state.journal = None;
-            state.persisted_message_count = 0;
-        }
+        apply_model_binding(
+            self.store.as_ref(),
+            &session,
+            request.model_selection,
+            prepared,
+            self.model_factory.configuration_source(),
+        )
+        .await?;
         self.publish(assistant_protocol::RuntimeEvent::SessionChanged {
             session_id: request.session_id,
         });
@@ -1217,6 +1148,13 @@ impl AssistantRuntime {
         session.ensure_healthy()?;
         session.ensure_active()?;
         let changed_at_ms = now_ms()?;
+        if session.assistant_id.is_some()
+            && request.approval_mode != assistant_protocol::ApprovalMode::Auto
+        {
+            return Err(RuntimeError::InvalidRequest {
+                reason: "assistant sessions require automatic approval mode",
+            });
+        }
         self.store
             .set_session_approval_mode(ApprovalModeChange {
                 session_id: request.session_id,
@@ -1272,6 +1210,77 @@ pub(super) fn supports_effort(
             .iter()
             .any(|candidate| protocol_effort(candidate.key) == effort)
     })
+}
+
+/// 配置门禁先于 Session mutation。调用方已确认可切换；当前 Run 的冻结上下文不在此替换。
+/// Store 同时提交模型、模式、续接身份；成功后丢弃旧内存窗口，下一次装载使用持久化历史。
+pub(super) async fn apply_model_binding(
+    store: &dyn crate::RuntimeStore,
+    session: &crate::session::SessionController,
+    model_selection: Option<assistant_protocol::ModelSelection>,
+    prepared: Option<crate::config::PreparedModel>,
+    model_source: crate::ModelSource,
+) -> RuntimeResult<()> {
+    let current_effort = session.lock_state()?.reasoning_effort;
+    if session.lock_state()?.goal.is_some()
+        && prepared
+            .as_ref()
+            .is_some_and(|model| !model.model.capabilities().tool_calls)
+    {
+        return Err(RuntimeError::GoalUnsupportedByModel {
+            session_id: session.id().clone(),
+        });
+    }
+    let reasoning_effort = prepared
+        .as_ref()
+        .and_then(|model| downgrade_effort(current_effort, model.model.capabilities()));
+    let context_management_mode = prepared
+        .as_ref()
+        .map(|prepared| prepared.model.context_management_mode());
+    if model_source == crate::ModelSource::External
+        && let Some(mode @ agent_model::ContextManagementMode::LocalSummary) =
+            context_management_mode
+    {
+        session.prepare_journal_for_mode(store, mode, true).await?;
+    }
+    let server_history_key = {
+        let state = session.lock_state()?;
+        if state.model_selection == model_selection
+            && state.context_management_mode == context_management_mode
+        {
+            state.server_history_key.clone()
+        } else {
+            Some(crate::id::generate("history").map_err(|_| {
+                RuntimeError::InternalStateUnavailable {
+                    component: "session history binding",
+                }
+            })?)
+        }
+    };
+    let changed_at_ms = now_ms()?;
+    store
+        .set_session_model(ModelChange {
+            context_management_mode,
+            server_history_key: server_history_key.clone(),
+            session_id: session.id().clone(),
+            model_selection: model_selection.clone(),
+            reasoning_effort,
+            changed_at_ms,
+        })
+        .await
+        .map_err(|source| RuntimeError::from_store("change session model", source))?;
+    {
+        let mut state = session.lock_state()?;
+        state.context_management_mode = context_management_mode;
+        state.server_history_key = server_history_key;
+        state.model_selection = model_selection;
+        state.model_binding = prepared.map(Arc::new);
+        state.reasoning_effort = reasoning_effort;
+        // 显式应用后从完整产品历史重新装载，由当前机制切取有效窗口。
+        state.journal = None;
+        state.persisted_message_count = 0;
+    }
+    Ok(())
 }
 
 fn downgrade_effort(

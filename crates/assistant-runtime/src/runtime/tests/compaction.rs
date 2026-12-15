@@ -411,7 +411,7 @@ async fn manual_compaction_replaces_history_without_creating_a_run_and_is_idempo
 }
 
 #[tokio::test]
-async fn manual_compaction_persists_recomputed_pinned_memory_delta() {
+async fn manual_compaction_leaves_pinned_memory_to_the_rebuilt_prompt() {
     let mut tools = ToolRegistry::new();
     tools
         .register(ScriptedTool::succeed(
@@ -473,18 +473,7 @@ async fn manual_compaction_persists_recomputed_pinned_memory_delta() {
     let ConversationMessage::ContextSummary(summary) = &effective.messages[0] else {
         panic!("effective context must start with summary")
     };
-    let delta: serde_json::Value = serde_json::from_str(
-        summary
-            .programmatic_context
-            .as_deref()
-            .expect("programmatic pinned memory delta"),
-    )
-    .unwrap();
-    assert_eq!(delta["kind"], "pinned_memory_delta");
-    assert_eq!(delta["version"], 1);
-    assert_eq!(delta["upserts"][0]["id"], "memory-created");
-    assert_eq!(delta["upserts"][0]["origin"], "created_in_session");
-    assert_eq!(delta["deleted_ids"], json!([]));
+    assert!(summary.programmatic_context.is_none());
 }
 
 #[tokio::test]
@@ -1366,6 +1355,7 @@ async fn compaction_commit_core_tracks_child_journal_failure_panic_boundary_and_
                     retained_message_count: 2,
                 },
                 conversation: replacement.clone(),
+                system_prompt: None,
                 changed_at_ms: 2,
             },
             generation + u64::from(failure == "boundary"),

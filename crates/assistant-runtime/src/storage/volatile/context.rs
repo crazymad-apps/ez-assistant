@@ -211,6 +211,12 @@ impl VolatileRuntimeStore {
                 }
             };
             if let Some((session_id, messages)) = committed_main {
+                if let (Some(prompt), Some(session)) = (
+                    replacement.system_prompt,
+                    state.sessions.get_mut(&session_id),
+                ) {
+                    session.system_prompt = prompt;
+                }
                 record_session_usage(&mut state, &session_id, &messages);
             }
             Ok(result)

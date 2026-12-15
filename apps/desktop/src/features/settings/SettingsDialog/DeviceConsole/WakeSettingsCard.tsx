@@ -459,7 +459,7 @@ export const WakeSettingsCard = observer(function WakeSettingsCard(props: WakeSe
               </div>
             </div>
             <p className={styles.empty_note}>
-              识别完成后等待多久注入主控会话：0 ms 为识别完立即入会话，调大可把停顿后的多句合并为一条（范围 0–5000 ms）。
+              识别完成后等待多久交给助理：0 ms 为识别完立即入会话，调大可把停顿后的多句合并为一条（范围 0–5000 ms）。
             </p>
           </div>
         </div>

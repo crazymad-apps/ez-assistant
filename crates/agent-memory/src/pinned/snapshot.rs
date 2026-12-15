@@ -29,8 +29,26 @@ pub struct PinnedMemorySnapshot {
 }
 
 impl PinnedMemorySnapshot {
-    /// 校验结构化输入并生成固定 XML 结构。
+    /// 校验结构化输入并生成以 `pinned_memories` 为外层标签的固定 XML 结构。
+    ///
+    /// # Errors
+    ///
+    /// 输入不满足限制、XML 写入失败或结果超过快照上限时返回错误。
     pub fn render(
+        input: PinnedMemorySnapshotInput,
+        limits: &PinnedMemoryLimits,
+    ) -> Result<Self, PinnedMemorySnapshotError> {
+        Self::render_as("pinned_memories", input, limits)
+    }
+
+    /// 与 [`Self::render`] 相同，但由宿主指定外层标签，用于同一会话中区分多份记忆
+    /// （例如全局记忆与某个助理的私有记忆）。标签由宿主以常量提供，不经转义。
+    ///
+    /// # Errors
+    ///
+    /// 同 [`Self::render`]。
+    pub fn render_as(
+        tag: &'static str,
         input: PinnedMemorySnapshotInput,
         limits: &PinnedMemoryLimits,
     ) -> Result<Self, PinnedMemorySnapshotError> {
@@ -43,14 +61,14 @@ impl PinnedMemorySnapshot {
         });
 
         let mut writer = Writer::new_with_indent(Vec::new(), b' ', 2);
-        writer.write_event(Event::Start(BytesStart::new("pinned_memories")))?;
+        writer.write_event(Event::Start(BytesStart::new(tag)))?;
         write_text_element(&mut writer, "description", &input.description)?;
         writer.write_event(Event::Start(BytesStart::new("entries")))?;
         for entry in entries {
             write_entry(&mut writer, entry)?;
         }
         writer.write_event(Event::End(BytesEnd::new("entries")))?;
-        writer.write_event(Event::End(BytesEnd::new("pinned_memories")))?;
+        writer.write_event(Event::End(BytesEnd::new(tag)))?;
 
         let bytes = writer.into_inner();
         if bytes.len() > limits.max_snapshot_bytes.get() {

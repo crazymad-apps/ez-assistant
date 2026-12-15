@@ -183,6 +183,8 @@ pub struct RunToolBundle {
 /// Host 编译单次 Run 工具所需的 Runtime 绑定能力。
 pub struct RunToolFactoryRequest<'a> {
     pub session_id: &'a assistant_protocol::SessionId,
+    /// 受限文件工具只读取本 Session 登记的附件正文。
+    pub attachment_read_source: Option<Arc<dyn agent_tools::FileReadSource>>,
     pub environment: &'a SessionExecutionEnvironment,
     /// Runtime 在队首准备阶段可靠冻结，后续重建工具不能再次读取全局默认。
     pub shell: Option<&'a crate::FrozenShellEnvironment>,
@@ -285,6 +287,14 @@ impl RunToolFactoryError {
 
 /// 根据 Session 创建时冻结的目录事实编译单次 Run 工具。
 pub trait RunToolFactory: Send + Sync {
+    /// 从已登记的附件事实定位可信正文。无文件能力的宿主默认关闭该读取路径。
+    fn attachment_read_source(
+        &self,
+        _attachment: &crate::StoredAttachment,
+    ) -> Option<agent_tools::AbsolutePath> {
+        None
+    }
+
     /// 为当前用户域及冻结解释器构造后台 Shell 端口。
     fn background_shell(
         &self,

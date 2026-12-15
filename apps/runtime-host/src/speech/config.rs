@@ -254,8 +254,8 @@ fn resolve_speech_state(speech: Option<RawSpeechConfig>) -> ResolvedSpeechState 
             .and_then(|raw| raw.try_into::<RawAsrConfig>().ok())
         {
             Some(legacy) => {
-                let provider = parse_provider_kind(&legacy.provider)
-                    .unwrap_or(SpeechProviderKind::Dashscope);
+                let provider =
+                    parse_provider_kind(&legacy.provider).unwrap_or(SpeechProviderKind::Dashscope);
                 let profile = RawAsrProfile {
                     id: LEGACY_ASR_PROFILE_ID.to_owned(),
                     name: default_asr_profile_name(provider, &legacy.model),
@@ -295,8 +295,8 @@ fn resolve_speech_state(speech: Option<RawSpeechConfig>) -> ResolvedSpeechState 
             .and_then(|raw| raw.try_into::<RawTtsConfig>().ok())
         {
             Some(legacy) => {
-                let provider = parse_provider_kind(&legacy.provider)
-                    .unwrap_or(SpeechProviderKind::Dashscope);
+                let provider =
+                    parse_provider_kind(&legacy.provider).unwrap_or(SpeechProviderKind::Dashscope);
                 let profile = RawTtsProfile {
                     id: LEGACY_TTS_PROFILE_ID.to_owned(),
                     name: default_tts_profile_name(provider, &legacy.voice, &legacy.model),
@@ -563,7 +563,8 @@ pub(super) async fn update_configuration(
 
     match next_asr {
         Some(raw) => {
-            let provider = parse_provider_kind(&raw.provider).unwrap_or(SpeechProviderKind::Dashscope);
+            let provider =
+                parse_provider_kind(&raw.provider).unwrap_or(SpeechProviderKind::Dashscope);
             let default_name = default_asr_profile_name(provider, &raw.model);
             if let Some(active_id) = state.active_asr_id.clone()
                 && let Some(profile) = state.asr_profiles.iter_mut().find(|p| p.id == active_id)
@@ -601,7 +602,8 @@ pub(super) async fn update_configuration(
 
     match next_tts {
         Some(raw) => {
-            let provider = parse_provider_kind(&raw.provider).unwrap_or(SpeechProviderKind::Dashscope);
+            let provider =
+                parse_provider_kind(&raw.provider).unwrap_or(SpeechProviderKind::Dashscope);
             let default_name = default_tts_profile_name(provider, &raw.voice, &raw.model);
             if let Some(active_id) = state.active_tts_id.clone()
                 && let Some(profile) = state.tts_profiles.iter_mut().find(|p| p.id == active_id)
@@ -668,10 +670,9 @@ pub(super) async fn save_asr_profile(
         };
         let existing = state.asr_profiles[pos].to_raw_config();
         let built = validate_and_build_asr(&input, Some(&existing))?;
-        let name = normalize_profile_name(
-            &request.name,
-            || default_asr_profile_name(request.provider, &built.model),
-        )?;
+        let name = normalize_profile_name(&request.name, || {
+            default_asr_profile_name(request.provider, &built.model)
+        })?;
         state.asr_profiles[pos] = RawAsrProfile {
             id: id.clone(),
             name,
@@ -690,10 +691,9 @@ pub(super) async fn save_asr_profile(
         }
         let built = validate_and_build_asr(&input, None)?;
         let id = generate_profile_id("asr", |candidate| state.find_asr(candidate).is_some())?;
-        let name = normalize_profile_name(
-            &request.name,
-            || default_asr_profile_name(request.provider, &built.model),
-        )?;
+        let name = normalize_profile_name(&request.name, || {
+            default_asr_profile_name(request.provider, &built.model)
+        })?;
         state.asr_profiles.push(RawAsrProfile {
             id: id.clone(),
             name,
@@ -758,10 +758,9 @@ pub(super) async fn save_tts_profile(
         };
         let existing = state.tts_profiles[pos].to_raw_config();
         let built = validate_and_build_tts(&input, Some(&existing), reuse_asr_secret.as_deref())?;
-        let name = normalize_profile_name(
-            &request.name,
-            || default_tts_profile_name(request.provider, &built.voice, &built.model),
-        )?;
+        let name = normalize_profile_name(&request.name, || {
+            default_tts_profile_name(request.provider, &built.voice, &built.model)
+        })?;
         state.tts_profiles[pos] = RawTtsProfile {
             id: id.clone(),
             name,
@@ -781,10 +780,9 @@ pub(super) async fn save_tts_profile(
         }
         let built = validate_and_build_tts(&input, None, reuse_asr_secret.as_deref())?;
         let id = generate_profile_id("tts", |candidate| state.find_tts(candidate).is_some())?;
-        let name = normalize_profile_name(
-            &request.name,
-            || default_tts_profile_name(request.provider, &built.voice, &built.model),
-        )?;
+        let name = normalize_profile_name(&request.name, || {
+            default_tts_profile_name(request.provider, &built.voice, &built.model)
+        })?;
         state.tts_profiles.push(RawTtsProfile {
             id: id.clone(),
             name,
@@ -1094,16 +1092,10 @@ fn project_configuration(
     state: &ResolvedSpeechState,
     status: DeviceSpeechServicesSnapshot,
 ) -> SpeechConfigurationSnapshot {
-    let asr_profiles: Vec<AsrProfileSnapshot> = state
-        .asr_profiles
-        .iter()
-        .map(project_asr_profile)
-        .collect();
-    let tts_profiles: Vec<TtsProfileSnapshot> = state
-        .tts_profiles
-        .iter()
-        .map(project_tts_profile)
-        .collect();
+    let asr_profiles: Vec<AsrProfileSnapshot> =
+        state.asr_profiles.iter().map(project_asr_profile).collect();
+    let tts_profiles: Vec<TtsProfileSnapshot> =
+        state.tts_profiles.iter().map(project_tts_profile).collect();
 
     let asr_snapshot = match state.active_asr().map(project_asr_profile) {
         Some(active) => AsrConfigurationSnapshot {
@@ -1909,8 +1901,14 @@ timeout_ms = 30000
             .expect("read legacy");
         assert_eq!(initial.asr_profiles.len(), 1);
         assert_eq!(initial.tts_profiles.len(), 1);
-        assert_eq!(initial.active_asr_id.as_deref(), Some(LEGACY_ASR_PROFILE_ID));
-        assert_eq!(initial.active_tts_id.as_deref(), Some(LEGACY_TTS_PROFILE_ID));
+        assert_eq!(
+            initial.active_asr_id.as_deref(),
+            Some(LEGACY_ASR_PROFILE_ID)
+        );
+        assert_eq!(
+            initial.active_tts_id.as_deref(),
+            Some(LEGACY_TTS_PROFILE_ID)
+        );
         assert_eq!(
             initial.asr_profiles[0].credential_masked.as_deref(),
             Some("sk-****1111")
@@ -1984,7 +1982,10 @@ timeout_ms = 30000
                 .as_deref(),
             Some("sk-****3333")
         );
-        assert_eq!(added_tts.configuration.tts.provider, SpeechProviderKind::Deepseek);
+        assert_eq!(
+            added_tts.configuration.tts.provider,
+            SpeechProviderKind::Deepseek
+        );
 
         // 4. Edit existing ASR profile without re-sending credential -> preserves stored secret
         let edited_asr = save_asr_profile(
@@ -2008,7 +2009,10 @@ timeout_ms = 30000
             edited_asr.configuration.active_asr_id.as_deref(),
             Some(ds_asr_id.as_str())
         );
-        assert_eq!(edited_asr.configuration.asr.provider, SpeechProviderKind::Deepseek);
+        assert_eq!(
+            edited_asr.configuration.asr.provider,
+            SpeechProviderKind::Deepseek
+        );
         assert_eq!(
             edited_asr.configuration.asr.credential_masked.as_deref(),
             Some("sk-****3333")
@@ -2091,6 +2095,9 @@ timeout_ms = 30000
             deleted_tts.compiled.status.tts,
             SpeechServiceStatusSnapshot::Unavailable
         );
-        assert_eq!(deleted_tts.configuration.tts_profiles[0].id, LEGACY_TTS_PROFILE_ID);
+        assert_eq!(
+            deleted_tts.configuration.tts_profiles[0].id,
+            LEGACY_TTS_PROFILE_ID
+        );
     }
 }

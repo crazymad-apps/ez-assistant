@@ -21,6 +21,7 @@ chrono.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
 hmac.workspace = true
+infer.workspace = true
 jsonschema.workspace = true
 sha2 = "0.10.9"
 unicode-normalization = "0.1.24"
@@ -28,7 +29,7 @@ serde.workspace = true
 serde_json.workspace = true
 schemars.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["fs"] }
 tokio-util.workspace = true
 toml.workspace = true
 toml_edit.workspace = true

@@ -699,6 +699,30 @@ async fn submitting_input_uses_the_local_catalog_without_discovery() {
     assert_eq!(factory.fetches.load(Ordering::SeqCst), before);
 }
 
+/// v0.35.0 F01 M4 修复：介入式提交与普通提交使用同一模型来源。会话尚未执行过、模型只有
+/// 目录快照与内置模板（没有固定配置）时，介入也必须可以接纳，且不访问模型目录网络。
+#[tokio::test]
+async fn intervention_into_a_fresh_session_uses_the_template_without_discovery() {
+    let (runtime, factory, selection, session_id) = online_execution_fixture().await;
+    assert!(
+        runtime
+            .store
+            .get_model_fixed_config(selection)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let before = factory.fetches.load(Ordering::SeqCst);
+    let mut request = input_request(&session_id, "intervene before any run");
+    request.delivery = assistant_protocol::InputDelivery::Intervention;
+    request.idempotency_key = Some(
+        assistant_protocol::IdempotencyKey::new("fresh-intervention").expect("idempotency key"),
+    );
+    let submitted = runtime.submit_started_input(request).await.unwrap();
+    wait_for_terminal(&runtime, &session_id, &submitted.run.run_id).await;
+    assert_eq!(factory.fetches.load(Ordering::SeqCst), before);
+}
+
 #[tokio::test]
 async fn changing_default_after_local_preparation_does_not_refresh_the_catalog() {
     let (runtime, factory, selection, session_id) = online_execution_fixture().await;

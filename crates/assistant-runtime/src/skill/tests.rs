@@ -489,3 +489,47 @@ fn skill_name_switch_is_shared_by_plugin_and_independent_consumers() {
         &states
     ));
 }
+
+#[test]
+fn assistant_allowlists_narrow_the_run_catalog_by_standalone_name_and_whole_plugin() {
+    let mut standalone = candidate("review", SkillSource::UserEzAssistant, "/skills/review");
+    standalone.definition_digest = format!("sha256-v1:{}", "1".repeat(64));
+    let mut packaged = candidate("quote", SkillSource::Plugin, "/plugins/sales/quote");
+    packaged.plugin_name = Some("sales".to_owned());
+    packaged.plugin_sha256 = Some("a".repeat(64));
+    packaged.definition_digest = format!("sha256-v1:{}", "2".repeat(64));
+    let catalog = SkillCatalog::from_discovery(SkillDiscovery {
+        status: SkillDiscoveryStatus::Available,
+        candidates: vec![standalone.clone(), packaged.clone()],
+        winners: vec![standalone, packaged],
+        diagnostics: Vec::new(),
+    })
+    .expect("catalog");
+    let names = |capabilities: &assistant_protocol::AssistantCapabilities| {
+        let mut narrowed = catalog.clone();
+        narrowed.retain_definitions(|definition| {
+            capabilities.permits_skill(definition.name.as_str(), definition.plugin_name.as_deref())
+        });
+        (
+            narrowed
+                .definitions
+                .iter()
+                .map(|definition| definition.name.as_str().to_owned())
+                .collect::<Vec<_>>(),
+            narrowed.status,
+        )
+    };
+    let mut capabilities = assistant_protocol::AssistantCapabilities::default();
+    assert_eq!(names(&capabilities), (vec![], SkillCatalogStatus::Empty));
+    // 插件 Skill 不能按名称单独放行，只能放行整个插件。
+    capabilities.skill_allowlist = vec!["review".into(), "quote".into()];
+    assert_eq!(names(&capabilities).0, vec!["review"]);
+    capabilities.plugin_allowlist = vec!["sales".into()];
+    assert_eq!(names(&capabilities).0, vec!["quote", "review"]);
+    // 同名的独立 MCP 与插件 MCP 不能交换资格。
+    assert!(capabilities.permits_mcp("crm", Some("sales")));
+    assert!(!capabilities.permits_mcp("crm", None));
+    capabilities.mcp_allowlist = vec!["crm".into()];
+    assert!(capabilities.permits_mcp("crm", None));
+    assert!(!capabilities.permits_mcp("crm", Some("other")));
+}

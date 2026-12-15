@@ -120,7 +120,7 @@ fn formal_agent_configures_refreshes_searches_and_creates_a_loadable_skill() {
     drop(requests);
     let db = Connection::open_with_flags(&database, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
     for (table, count) in [
-        ("sessions", 2),
+        ("sessions", 1), // v0.34.0 起不再创建旧主控。
         ("inputs", 0),
         ("runs", 0),
         ("plugins", 0),
@@ -128,7 +128,7 @@ fn formal_agent_configures_refreshes_searches_and_creates_a_loadable_skill() {
         ("skill_activations", 0),
         ("mcp_input_selections", 0),
         ("model_request_records", 10),
-        ("session_usage", 2),
+        ("session_usage", 1),
     ] {
         assert_eq!(
             db.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row

@@ -1,5 +1,8 @@
 //! 文件历史与旧 SQL 来源之间的迁出边界；正常历史不回写为 SQL 关联。
 
+pub(super) mod legacy_compaction;
+
+use legacy_compaction::{CompactionReceipt, ReceiptGeneration};
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -22,6 +25,7 @@ use super::{
 #[derive(Default)]
 pub(super) struct HistoryMessageKeys {
     pub(super) messages: HashMap<agent_types::MessageId, usize>,
+    starts_with_summary: bool,
     users: HashSet<agent_types::MessageId>,
     calls: HashSet<String>,
     attachment_paths: HashSet<String>,
@@ -34,6 +38,9 @@ impl HistoryMessageKeys {
 
     pub(super) fn record(&mut self, message: &ConversationMessage) -> StorageResult<()> {
         let ordinal = self.messages.len();
+        if ordinal == 0 {
+            self.starts_with_summary = matches!(message, ConversationMessage::ContextSummary(_));
+        }
         if self
             .messages
             .insert(conversation::message_id(message).clone(), ordinal)
@@ -226,6 +233,7 @@ impl StorageEngine {
         let mut history = StoredHistoryFacts::default();
         let mut queued_inputs = HashSet::new();
         let mut queued_messages = HashSet::new();
+        let mut removed = HashSet::new();
         match owner {
             ConversationOwner::MainSession { .. } => {
                 history.inputs = self.read_input_history(session_id, None)?;
@@ -257,15 +265,22 @@ impl StorageEngine {
                         Ok((input, message))
                     })
                     .collect::<StorageResult<_>>()?;
+                let receipt = CompactionReceipt::read(
+                    &self.connection,
+                    session_id,
+                    keys,
+                    ReceiptGeneration::Body,
+                )?;
                 for run in self.load_legacy_runs_scoped(Some(session_id))? {
                     if run.status == RunStatus::Accepted && run.message_ids.is_empty() {
                         continue;
                     }
-                    if run.message_ids.iter().any(|id| !ids.contains_key(id)) {
-                        return Err(invalid_data(
-                            "legacy run references a missing conversation message",
-                        ));
-                    }
+                    legacy_compaction::collect_removed_prefix(
+                        &run,
+                        keys,
+                        receipt.as_ref(),
+                        &mut removed,
+                    )?;
                     history
                         .message_origins
                         .extend(run.message_ids.iter().map(|id| StoredMessageOrigin {
@@ -276,10 +291,10 @@ impl StorageEngine {
                             step: run.message_steps.get(id).copied(),
                             inherited: false,
                         }));
-                    history.runs.push(StoredRunHistory::from_run(
-                        &run,
-                        inputs.get(&run.input_id).cloned(),
-                    ));
+                    let mut fact =
+                        StoredRunHistory::from_run(&run, inputs.get(&run.input_id).cloned());
+                    fact.last_message_id = fact.last_message_id.filter(|id| ids.contains_key(id));
+                    history.runs.push(fact);
                 }
                 history.commands = self
                     .load_session_commands_scoped(session_id)?
@@ -379,6 +394,23 @@ impl StorageEngine {
             })
             .collect();
         history.attachments = self.history_attachment_paths(owner, &keys.attachment_paths)?;
+        if !removed.is_empty() {
+            // 缺正文的 Input 必须属于记录过该消息的原执行，不能借同会话的压缩回执认领孤儿身份。
+            let compacted_inputs: HashSet<_> = history
+                .message_origins
+                .iter()
+                .filter(|origin| removed.contains(&origin.message_id))
+                .filter_map(|origin| Some((origin.input_id.as_ref()?, &origin.message_id)))
+                .collect();
+            if history.inputs.iter().any(|input| {
+                !ids.contains_key(&input.user_message_id)
+                    && !compacted_inputs.contains(&(&input.input_id, &input.user_message_id))
+            }) {
+                return Err(invalid_data(
+                    "missing legacy Input is not bound to its compacted Run",
+                ));
+            }
+        }
         // 迁出是完整 owner 保存，不是用户裁尾。旧库已知的 child 目录即使缺少父正文
         // 也必须保留；只保留原关系和未知值，不因此补造父 Run、工具消息或开始时间。
         let children = std::mem::take(&mut history.child_tasks);
@@ -392,7 +424,7 @@ impl StorageEngine {
             history.feedback.len(),
             history.questions.len(),
         ];
-        retain_keyed_facts(&mut history, owner, keys);
+        retain_keyed_facts(&mut history, owner, keys, &removed);
         // 普通历史事实需要可证明的正文/Run 绑定；完整迁出不能静默套用裁尾规则丢弃旧行。
         if counts
             != [
@@ -411,6 +443,10 @@ impl StorageEngine {
             ));
         }
         history.child_tasks = children;
+        // SQL 可证明旧 Run 和接纳身份；正文定位只保留实际留在当前文件内的消息。
+        history
+            .message_origins
+            .retain(|origin| !removed.contains(&origin.message_id));
         history.normalize();
         Ok(history)
     }
@@ -590,10 +626,15 @@ impl StorageEngine {
                         })
                         .collect();
                 } else if let AppendPurpose::RunSettlement { status, .. } = purpose {
+                    let owned_work = !questions.is_empty() && self.connection.query_row(
+                        "SELECT role='standard' AND assistant_id IS NOT NULL FROM sessions WHERE session_id=?1",
+                        [session_id.as_str()], |row| row.get::<_, bool>(0)
+                    ).map_err(|e| super::internal_error("read question owner", e))?;
                     history.questions = questions
                         .into_iter()
                         .filter(|question| {
-                            &question.run_id == run_id
+                            !owned_work
+                                && &question.run_id == run_id
                                 && question.status == assistant_protocol::FeedbackStatus::Pending
                                 && (question.mode == assistant_protocol::FeedbackMode::Wait
                                     || *status != RunStatus::Completed)
@@ -840,7 +881,7 @@ fn retain_replacement_facts(
 ) -> StorageResult<()> {
     // 调用方已验证规范消息；此处只提取定位键供原有保留规则使用。
     let keys = HistoryMessageKeys::from_conversation(replacement)?;
-    retain_keyed_facts(history, owner, &keys);
+    retain_keyed_facts(history, owner, &keys, &HashSet::new());
     Ok(())
 }
 
@@ -848,11 +889,13 @@ fn retain_keyed_facts(
     history: &mut StoredHistoryFacts,
     owner: &ConversationOwner,
     keys: &HistoryMessageKeys,
+    compacted: &HashSet<agent_types::MessageId>,
 ) {
     let ids = &keys.messages;
+    let known = |id: &agent_types::MessageId| ids.contains_key(id) || compacted.contains(id);
     let mut retained_runs = HashSet::new();
     for origin in &history.message_origins {
-        if ids.contains_key(&origin.message_id)
+        if known(&origin.message_id)
             && let Some(run_id) = &origin.run_id
         {
             retained_runs.insert(run_id.clone());
@@ -861,22 +904,19 @@ fn retain_keyed_facts(
     let incomplete: HashSet<_> = history
         .message_origins
         .iter()
-        .filter(|origin| !ids.contains_key(&origin.message_id))
+        .filter(|origin| !known(&origin.message_id))
         .filter_map(|origin| origin.run_id.clone())
         .collect();
     history.runs.retain_mut(|run| {
         let lost_end = run
             .finished_after_message_id
             .as_ref()
-            .is_some_and(|id| !ids.contains_key(id));
+            .is_some_and(|id| !known(id));
         if lost_end && !retained_runs.contains(&run.run_id) {
             return false;
         }
-        let retained = retained_runs.contains(&run.run_id)
-            || run
-                .user_message_id
-                .as_ref()
-                .is_some_and(|id| ids.contains_key(id));
+        let retained =
+            retained_runs.contains(&run.run_id) || run.user_message_id.as_ref().is_some_and(&known);
         if retained && (incomplete.contains(&run.run_id) || lost_end) {
             run.partial = true;
             run.status = None;
@@ -888,22 +928,18 @@ fn retain_keyed_facts(
     });
     history
         .message_origins
-        .retain(|origin| ids.contains_key(&origin.message_id));
+        .retain(|origin| known(&origin.message_id));
     retained_runs.extend(history.runs.iter().map(|run| run.run_id.clone()));
     let retained_inputs: HashSet<_> = history
         .runs
         .iter()
         .filter_map(|run| run.input_id.as_ref())
         .collect();
-    history.inputs.retain(|input| {
-        ids.contains_key(&input.user_message_id) || retained_inputs.contains(&input.input_id)
-    });
+    history
+        .inputs
+        .retain(|input| known(&input.user_message_id) || retained_inputs.contains(&input.input_id));
     for run in &mut history.runs {
-        if run
-            .last_message_id
-            .as_ref()
-            .is_some_and(|id| !ids.contains_key(id))
-        {
+        if run.last_message_id.as_ref().is_some_and(|id| !known(id)) {
             run.last_message_id = history
                 .message_origins
                 .iter()
@@ -922,15 +958,16 @@ fn retain_keyed_facts(
     });
     history
         .commands
-        .retain(|command| ids.contains_key(&command.user_message_id));
+        .retain(|command| known(&command.user_message_id));
     history
         .skill_activations
-        .retain(|activation| ids.contains_key(&activation.message_id));
+        .retain(|activation| known(&activation.message_id));
     history
         .mcp_selections
-        .retain(|selection| ids.contains_key(&selection.message_id));
+        .retain(|selection| known(&selection.message_id));
     history.feedback.retain(|feedback| {
         ids.keys()
+            .chain(compacted)
             .any(|id| id.as_str() == feedback.message_id.as_str())
     });
     history

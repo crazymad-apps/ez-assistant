@@ -1,8 +1,9 @@
-import { useEffect, useId, useRef } from 'react';
+import { useEffect, useId, useRef, type ChangeEvent } from 'react';
 import { observer } from 'mobx-react-lite';
 import type { FeedbackRequestSnapshot } from '@ez-assistant/protocol';
 import { Icon } from '../../../components/Icon';
 import { Button } from '../../../components/Button';
+import { Checkbox } from '../../../components/Checkbox';
 import { useInputMethodGuard } from '../../../components/InputMethodGuard';
 import { answerComplete, type FeedbackStore } from '../FeedbackStore';
 import styles from './index.module.scss';
@@ -110,14 +111,17 @@ export const FeedbackPanel = observer(function FeedbackPanel(props: FeedbackPane
               onClick={() => setAnswer({ selected_options: [] })} size="small" variant="text">清除</Button>
           </div>}
           {has_options && <div className={styles.options}>
-            {question.options.map((option, index) => (
-              <label className={styles.option} data-selected={answer.selected_options.includes(index)} key={option.label}>
-                <input type={question.multiple ? 'checkbox' : 'radio'}
-                  name={`feedback-${request.request_id}-${draft.active}`} checked={answer.selected_options.includes(index)}
-                  onChange={(event) => selectOption(index, event.target.checked)} />
+            {question.options.map((option, index) => {
+              const control = {
+                name: `feedback-${request.request_id}-${draft.active}`,
+                checked: answer.selected_options.includes(index),
+                onChange: (event: ChangeEvent<HTMLInputElement>) => selectOption(index, event.target.checked),
+              };
+              return <label className={styles.option} data-selected={control.checked} key={option.label}>
+                {question.multiple ? <Checkbox {...control} /> : <input type="radio" {...control} />}
                 <span><span>{option.label}</span>{option.description && <small>{option.description}</small>}</span>
-              </label>
-            ))}
+              </label>;
+            })}
           </div>}
           <div className={styles.answer}>
             {has_options && <label htmlFor={input_id}>{input_label}</label>}

@@ -15,55 +15,7 @@ struct CapturingDispatcher {
     fail_after: Option<usize>,
 }
 
-struct DeviceSourceGatedModel {
-    capabilities: ModelCapabilities,
-    entered: Arc<Notify>,
-    release: Arc<Notify>,
-    calls: AtomicUsize,
-}
-
-impl ModelService for DeviceSourceGatedModel {
-    fn capabilities(&self) -> &ModelCapabilities {
-        &self.capabilities
-    }
-
-    fn context_window_tokens(&self) -> u64 {
-        8_192
-    }
-
-    fn stream(&self, _request: ModelRequest, _context: ModelCallContext) -> ModelStreamFuture<'_> {
-        let call = self.calls.fetch_add(1, Ordering::SeqCst);
-        let entered = self.entered.clone();
-        let release = self.release.clone();
-        let message = match call {
-            0 => assistant_text("controller-device-final", "controller accepted"),
-            1 => assistant_text("target-device-final", "target completed"),
-            call => assistant_text(
-                &format!("controller-report-device-final-{call}"),
-                "report returned",
-            ),
-        };
-        let events = message_events(&message);
-        Box::pin(async move {
-            if call == 0 {
-                entered.notify_one();
-                release.notified().await;
-            }
-            Ok(Box::pin(futures_util::stream::iter(events)) as agent_model::ModelEventStream)
-        })
-    }
-}
-
 impl CapturingDispatcher {
-    fn failing() -> Self {
-        Self {
-            outputs: Mutex::new(Vec::new()),
-            speeches: Mutex::new(Vec::new()),
-            failure: Some(ChannelOutputDispatchError::Unavailable),
-            fail_after: None,
-        }
-    }
-
     fn cancelling() -> Self {
         Self {
             outputs: Mutex::new(Vec::new()),
@@ -123,6 +75,7 @@ fn paired_device(device_id: &str, display_name: &str) -> NewPairedDevice {
         display_name: display_name.to_owned(),
         public_key: DevicePublicKey::new(public_key),
         paired_at_ms: 1_000,
+        assistant_id: None,
     }
 }
 
@@ -750,18 +703,6 @@ async fn device_input_is_idempotent_and_keeps_its_frozen_output_preference() {
         .register_paired_device(paired_device("device-living-room", "客厅终端"))
         .await
         .expect("paired device");
-    let hosted_device = runtime
-        .register_paired_device(paired_device("device-study", "书房终端"))
-        .await
-        .expect("hosted device");
-    runtime
-        .set_current_controller_output_hosting(
-            assistant_protocol::SetCurrentControllerOutputHostingRequest {
-                device_id: Some(hosted_device.device_id.clone()),
-            },
-        )
-        .await
-        .expect("set a different hosted device");
     let request = device_session_input(
         controller.session.session_id.clone(),
         DeviceInputSource {
@@ -902,329 +843,323 @@ async fn trusted_device_input_can_target_a_standard_session() {
         .expect("standard-session Device input survives Runtime recovery");
 }
 
-#[tokio::test]
-async fn hosting_rename_and_revoke_update_controller_without_duplicate_business_state() {
-    let runtime = runtime(empty_model());
-    let controller = runtime
-        .create_session_inner(
-            assistant_protocol::CreateSessionRequest::default(),
-            crate::SessionRole::Controller,
-            "主控会话",
+async fn create_assistant(
+    runtime: &AssistantRuntime,
+    name: &str,
+) -> assistant_protocol::AssistantId {
+    runtime
+        .create_assistant(
+            serde_json::from_value(json!({
+                "name": name, "idempotency_key": format!("create-{name}"),
+            }))
+            .expect("create request"),
         )
         .await
-        .expect("controller");
-    let device = runtime
-        .register_paired_device(paired_device("device-bedroom", "卧室终端"))
-        .await
-        .expect("paired device");
+        .expect("create assistant")
+        .assistant_id
+}
 
-    let hosted = runtime
-        .set_current_controller_output_hosting(
-            assistant_protocol::SetCurrentControllerOutputHostingRequest {
-                device_id: Some(device.device_id.clone()),
-            },
-        )
+/// v0.37.0：终端只属于一个助理；换助理需先移出，撤销与删除助理都让它回到未归属。
+#[tokio::test]
+async fn terminal_belongs_to_one_assistant_until_removed() {
+    let runtime = Arc::new(runtime(empty_model()));
+    let first = create_assistant(&runtime, "家务").await;
+    let second = create_assistant(&runtime, "写作").await;
+    let mut paired = paired_device("device-room", "客厅");
+    paired.assistant_id = Some(first.clone());
+    let device = runtime
+        .register_paired_device(paired)
         .await
-        .expect("set hosting");
-    assert!(hosted.changed);
+        .expect("pair into assistant");
+    assert_eq!(device.assistant_id.as_ref(), Some(&first));
+
+    let error = runtime
+        .assign_paired_device(device.device_id.clone(), Some(second.clone()))
+        .await
+        .expect_err("already assigned elsewhere");
+    assert!(matches!(error, RuntimeError::DeviceAssignedElsewhere));
+    let same = runtime
+        .assign_paired_device(device.device_id.clone(), Some(first.clone()))
+        .await
+        .expect("same owner is a no-op");
+    assert_eq!(same.updated_at_ms, device.updated_at_ms);
+
+    runtime
+        .assign_paired_device(device.device_id.clone(), None)
+        .await
+        .expect("remove");
+    let moved = runtime
+        .assign_paired_device(device.device_id.clone(), Some(second.clone()))
+        .await
+        .expect("join another assistant");
+    assert_eq!(moved.assistant_id.as_ref(), Some(&second));
+
+    let prepared = runtime
+        .prepare_delete_assistant(assistant_protocol::PrepareDeleteAssistantRequest {
+            assistant_id: second.clone(),
+        })
+        .await
+        .expect("prepare delete");
+    runtime
+        .delete_assistant(assistant_protocol::DeleteAssistantRequest {
+            assistant_id: second.clone(),
+            confirmation_token: prepared.confirmation_token,
+        })
+        .await
+        .expect("delete assistant");
+    let device_id = device.device_id.clone();
     assert_eq!(
-        hosted
-            .session
-            .pc_output_hosting
-            .as_ref()
-            .map(|value| value.device_name.as_str()),
-        Some("卧室终端")
+        runtime
+            .paired_device(&device_id)
+            .expect("registry")
+            .expect("still paired")
+            .assistant_id,
+        None
     );
-    assert!(
-        !runtime
-            .set_current_controller_output_hosting(
-                assistant_protocol::SetCurrentControllerOutputHostingRequest {
-                    device_id: Some(device.device_id.clone()),
+
+    runtime
+        .assign_paired_device(device_id.clone(), Some(first.clone()))
+        .await
+        .expect("join again");
+    runtime
+        .revoke_paired_device(device_id.clone())
+        .await
+        .expect("revoke");
+    assert_eq!(
+        runtime
+            .registered_device(&device_id)
+            .expect("registry")
+            .expect("kept")
+            .assistant_id,
+        None
+    );
+    let missing = assistant_protocol::AssistantId::new("missing").expect("id");
+    let mut other = paired_device("device-study", "书房");
+    other.assistant_id = Some(missing);
+    assert!(matches!(
+        runtime.register_paired_device(other).await,
+        Err(RuntimeError::AssistantNotFound)
+    ));
+}
+
+/// 只做分段规划的端口：终端文字合为一段，文件单独成段；发送不在此测试。
+struct PlanOnlyPort;
+
+impl crate::ChatChannelPort for PlanOnlyPort {
+    fn plan(
+        &self,
+        _platform: assistant_protocol::AssistantChannelPlatform,
+        parts: &[crate::ChatPartKind],
+    ) -> Vec<crate::PlannedFragment> {
+        parts
+            .iter()
+            .enumerate()
+            .map(|(index, kind)| crate::PlannedFragment {
+                part_start: index,
+                part_end: index + 1,
+                kind: match kind {
+                    crate::ChatPartKind::File => crate::ChatFragmentKind::File,
+                    _ => crate::ChatFragmentKind::Text,
+                },
+            })
+            .collect()
+    }
+
+    fn send(&self, _request: crate::ChannelSendRequest) -> crate::ChannelSendFuture {
+        Box::pin(std::future::ready(crate::ChannelSendOutcome::Unknown))
+    }
+}
+
+/// v0.37.0：终端来信并入所属助理的主人私聊并标明终端；重发同一输入不重复；
+/// 未归属的终端得到明确拒绝；助理的回复回到这台终端，移出后退回内置私聊。
+#[tokio::test]
+async fn terminal_speech_joins_the_owner_chat_and_replies_go_back_to_it() {
+    let runtime = Arc::new(runtime(empty_model()));
+    let assistant = create_assistant(&runtime, "家务").await;
+    let device = runtime
+        .register_paired_device(paired_device("device-hall", "门厅"))
+        .await
+        .expect("pair");
+    let inbound = |client_input_id: &str| crate::DeviceInbound {
+        device_id: device.device_id.clone(),
+        client_input_id: client_input_id.to_owned(),
+        text: "明天几点开会".to_owned(),
+    };
+    let error = runtime
+        .accept_device_message(inbound("input-0"))
+        .await
+        .expect_err("unassigned terminal");
+    assert!(matches!(error, RuntimeError::DeviceUnassigned));
+
+    runtime
+        .assign_paired_device(device.device_id.clone(), Some(assistant.clone()))
+        .await
+        .expect("join");
+    let message = runtime
+        .accept_device_message(inbound("input-1"))
+        .await
+        .expect("accepted");
+    assert_eq!(
+        message.sender,
+        assistant_protocol::AssistantChatSender::Owner
+    );
+    assert_eq!(
+        message.channel,
+        Some(assistant_protocol::AssistantChannelPlatform::Device)
+    );
+    assert_eq!(message.channel_device_id.as_ref(), Some(&device.device_id));
+    let again = runtime
+        .accept_device_message(inbound("input-1"))
+        .await
+        .expect("retry");
+    assert_eq!(again.message_id, message.message_id);
+
+    let port: Arc<dyn crate::ChatChannelPort> = Arc::new(PlanOnlyPort);
+    let kinds = [crate::ChatPartKind::Text, crate::ChatPartKind::File];
+    let destination = |devices: Vec<assistant_protocol::DeviceId>| {
+        let runtime = runtime.clone();
+        let port = port.clone();
+        let assistant = assistant.clone();
+        async move {
+            super::assistant_chat::outbound::resolve_destination(
+                runtime.store.as_ref(),
+                Some(&port),
+                super::assistant_chat::outbound::DestinationRequest {
+                    assistant: &assistant,
+                    devices: &devices,
+                    target: None,
+                    source: None,
+                    reply_to: None,
+                    run_source: Some(message.sequence),
+                    parts: &kinds,
                 },
             )
             .await
-            .expect("idempotent hosting")
-            .changed
-    );
-
-    runtime
-        .rename_paired_device(device.device_id.clone(), "书房终端".to_owned())
-        .await
-        .expect("rename device");
-    assert_eq!(
-        runtime
-            .session(&controller.session.session_id)
-            .await
-            .expect("controller state")
-            .summary()
-            .expect("controller summary")
-            .pc_output_hosting
-            .as_ref()
-            .map(|value| value.device_name.as_str()),
-        Some("书房终端")
-    );
-
-    let revoked = runtime
-        .revoke_paired_device(device.device_id.clone())
-        .await
-        .expect("revoke device");
-    assert!(revoked.changed);
-    assert_eq!(
-        revoked.cleared_session_ids,
-        vec![controller.session.session_id.clone()]
-    );
-    assert!(
-        runtime
-            .paired_device(&device.device_id)
-            .expect("device registry")
-            .is_none()
-    );
-    assert_eq!(
-        runtime
-            .registered_device(&device.device_id)
-            .expect("durable device registry")
-            .map(|registered| registered.lifecycle),
-        Some(crate::DeviceLifecycle::Revoked)
-    );
-    assert!(
-        runtime
-            .session(&controller.session.session_id)
-            .await
-            .expect("controller state")
-            .summary()
-            .expect("controller summary")
-            .pc_output_hosting
-            .is_none()
-    );
-}
-
-#[tokio::test]
-async fn channel_dispatch_failure_does_not_rewrite_the_completed_conversation() {
-    let dispatcher = Arc::new(CapturingDispatcher::failing());
-    let runtime = runtime(Arc::new(ScriptedModelService::new(
-        model_capabilities(false),
-        8_192,
-        [ModelScript::Events(message_events(&assistant_text(
-            "desktop-answer",
-            "durable answer",
-        )))],
-    )))
-    .with_channel_output_dispatcher(dispatcher.clone());
-    let controller = runtime
-        .create_session_inner(
-            assistant_protocol::CreateSessionRequest::default(),
-            crate::SessionRole::Controller,
-            "主控会话",
-        )
-        .await
-        .expect("controller");
-    let device = runtime
-        .register_paired_device(paired_device("device-failing-output", "输出终端"))
-        .await
-        .expect("paired device");
-    runtime
-        .set_current_controller_output_hosting(
-            assistant_protocol::SetCurrentControllerOutputHostingRequest {
-                device_id: Some(device.device_id),
-            },
-        )
-        .await
-        .expect("set hosting");
-
-    let submitted = runtime
-        .submit_started_input(SubmitInputRequest {
-            delivery: Default::default(),
-            session_id: controller.session.session_id.clone(),
-            message: "desktop input".to_owned(),
-            variant: assistant_protocol::AgentVariant::Build,
-            mode: assistant_protocol::SubmitInputMode::Normal,
-            attachment_ids: Vec::new(),
-            quotes: Vec::new(),
-            skill_name: None,
-            mcp_server_key: None,
-            idempotency_key: None,
-        })
-        .await
-        .expect("desktop input");
-    assert_eq!(
-        wait_for_terminal(
-            &runtime,
-            &controller.session.session_id,
-            &submitted.run.run_id,
-        )
-        .await
-        .status,
-        assistant_protocol::RunStatus::Completed
-    );
-    let output = dispatcher.wait_for_output().await;
-    assert_eq!(output.assistant_text.as_deref(), Some("durable answer"));
-    assert_eq!(
-        runtime
-            .get_run(assistant_protocol::GetRunRequest {
-                session_id: controller.session.session_id,
-                run_id: submitted.run.run_id,
-            })
-            .await
-            .expect("completed run")
-            .run
-            .status,
-        assistant_protocol::RunStatus::Completed
-    );
-}
-
-#[tokio::test]
-async fn device_controller_delivery_report_returns_to_the_source_instead_of_pc_hosting() {
-    let dispatcher = Arc::new(CapturingDispatcher::default());
-    let entered = Arc::new(Notify::new());
-    let release = Arc::new(Notify::new());
-    let runtime = runtime(Arc::new(DeviceSourceGatedModel {
-        capabilities: model_capabilities(true),
-        entered: entered.clone(),
-        release: release.clone(),
-        calls: AtomicUsize::new(0),
-    }))
-    .with_channel_output_dispatcher(dispatcher.clone());
-    let controller = runtime
-        .create_session_inner(
-            assistant_protocol::CreateSessionRequest::default(),
-            crate::SessionRole::Controller,
-            "主控会话",
-        )
-        .await
-        .expect("controller");
-    let target = runtime
-        .create_session(assistant_protocol::CreateSessionRequest::default())
-        .await
-        .expect("target");
-    let source_device = runtime
-        .register_paired_device(paired_device("device-source", "来源终端"))
-        .await
-        .expect("source device");
-    let hosted_device = runtime
-        .register_paired_device(paired_device("device-hosted", "托管终端"))
-        .await
-        .expect("hosted device");
-    runtime
-        .set_current_controller_output_hosting(
-            assistant_protocol::SetCurrentControllerOutputHostingRequest {
-                device_id: Some(hosted_device.device_id),
-            },
-        )
-        .await
-        .expect("set PC hosting");
-
-    let source = runtime
-        .submit_started_session_input(device_session_input(
-            controller.session.session_id.clone(),
-            DeviceInputSource {
-                device_id: source_device.device_id.clone(),
-                client_input_id: "device-proxy-source".to_owned(),
-                modality: InputModality::Text,
-                requested_output: OutputPreference::Text,
-            },
-            "send work to the target",
-        ))
-        .await
-        .expect("device controller input");
-    tokio::time::timeout(Duration::from_secs(1), entered.notified())
-        .await
-        .expect("device source run started");
-
-    let target_controller = runtime.session_for_test(&target.session.session_id).await;
-    target_controller
-        .lock_state()
-        .expect("target state")
-        .queue_paused_by_user = true;
-    runtime
-        .set_session_proxy(assistant_protocol::SetSessionProxyRequest {
-            session_id: target.session.session_id.clone(),
-            enabled: true,
-        })
-        .await
-        .expect("enable target proxy");
-    let receipt = runtime
-        .controller_tool_coordinator()
-        .deliver(
-            &controller.session.session_id,
-            &source.run.run_id,
-            &assistant_protocol::ToolCallId::new("device-proxy-call").expect("call id"),
-            &target.session.session_id,
-            "delegated work".to_owned(),
-            false,
-        )
-        .await
-        .expect("controller delivery");
-    release.notify_one();
-    assert_eq!(
-        wait_for_terminal(&runtime, &controller.session.session_id, &source.run.run_id,)
-            .await
-            .status,
-        assistant_protocol::RunStatus::Completed
-    );
-    target_controller
-        .lock_state()
-        .expect("target state")
-        .queue_paused_by_user = false;
-    runtime
-        .wake_queue(target_controller)
-        .expect("wake target queue");
-    let target_run_id = runtime
-        .wait_for_input_claim(
-            &target.session.session_id,
-            &assistant_protocol::InputId::new(receipt.input_id).unwrap(),
-        )
-        .await
-        .unwrap()
-        .run_id;
-    assert_eq!(
-        wait_for_terminal(&runtime, &target.session.session_id, &target_run_id)
-            .await
-            .status,
-        assistant_protocol::RunStatus::Completed
-    );
-
-    let controller_session = runtime
-        .session_for_test(&controller.session.session_id)
-        .await;
-    let report_run_id = tokio::time::timeout(Duration::from_secs(1), async {
-        loop {
-            if let Some(run_id) = controller_session
-                .lock_state()
-                .expect("controller state")
-                .inputs
-                .values()
-                .find_map(|input| {
-                    let envelope = input.stored.cross_session.as_ref()?;
-                    match (&envelope.binding, &envelope.reply_route) {
-                        (
-                            crate::CrossSessionInputBinding::ProxyReport { .. },
-                            crate::ReplyRoute::Device { device_id, .. },
-                        ) if device_id == &source_device.device_id => input.latest_run_id.clone(),
-                        _ => None,
-                    }
-                })
-            {
-                break run_id;
-            }
-            tokio::task::yield_now().await;
         }
-    })
-    .await
-    .expect("source-routed proxy report");
+    };
+    match destination(runtime.assistant_devices(&assistant)).await {
+        Ok(super::assistant_chat::outbound::Destination::External {
+            platform,
+            device_id,
+            fragments,
+        }) => {
+            assert_eq!(
+                platform,
+                assistant_protocol::AssistantChannelPlatform::Device
+            );
+            assert_eq!(device_id.as_ref(), Some(&device.device_id));
+            assert_eq!(fragments.len(), 2);
+        }
+        _ => panic!("reply should go back to the terminal"),
+    }
+    runtime
+        .assign_paired_device(device.device_id.clone(), None)
+        .await
+        .expect("remove");
+    assert!(matches!(
+        destination(runtime.assistant_devices(&assistant)).await,
+        Ok(super::assistant_chat::outbound::Destination::Builtin)
+    ));
+}
+
+/// v0.37.0 M3：去向为显式目标 → 本轮主人来信的渠道 → 托管渠道；托管渠道指向的终端被移出后
+/// 退回内置私聊；显式 `device` 在只有一台终端时直接用它。
+#[tokio::test]
+async fn unaddressed_messages_follow_the_run_source_then_the_default_channel() {
+    use super::assistant_chat::outbound::{Destination, DestinationRequest, resolve_destination};
+    use assistant_protocol::{AssistantChannelPlatform, AssistantDefaultChannel};
+    let runtime = Arc::new(runtime(empty_model()));
+    let assistant = create_assistant(&runtime, "家务").await;
+    let mut paired = paired_device("device-hall", "门厅");
+    paired.assistant_id = Some(assistant.clone());
+    let device = runtime.register_paired_device(paired).await.expect("pair");
+    let other = create_assistant(&runtime, "写作").await;
+    let update = |id: &assistant_protocol::AssistantId, channel| {
+        serde_json::from_value::<assistant_protocol::UpdateAssistantRequest>(json!({
+            "assistant_id": id, "default_channel": channel,
+        }))
+        .expect("update request")
+    };
+    let error = runtime
+        .update_assistant(update(&other, json!({"kind": "device", "device_id": "device-hall"})))
+        .await
+        .expect_err("another assistant's terminal");
+    assert!(matches!(error, RuntimeError::InvalidRequest { .. }));
+    let error = runtime
+        .update_assistant(update(&assistant, json!({"kind": "platform", "platform": "dingtalk"})))
+        .await
+        .expect_err("not connected");
+    assert!(matches!(error, RuntimeError::InvalidRequest { .. }));
+    let snapshot = runtime
+        .update_assistant(update(&assistant, json!({"kind": "device", "device_id": "device-hall"})))
+        .await
+        .expect("terminal as default channel");
     assert_eq!(
-        wait_for_terminal(&runtime, &controller.session.session_id, &report_run_id,)
-            .await
-            .status,
-        assistant_protocol::RunStatus::Completed
+        snapshot.default_channel,
+        AssistantDefaultChannel::Device {
+            device_id: device.device_id.clone()
+        }
     );
 
-    for _ in 0..2 {
-        assert_eq!(
-            dispatcher.wait_for_output().await.deliveries,
-            vec![ResolvedChannelDelivery::Device {
-                device_id: source_device.device_id.clone(),
-                preference: DeviceDeliveryPreference::Frozen(OutputPreference::Text),
-            }]
-        );
-    }
+    let owner = runtime
+        .send_assistant_message(assistant_protocol::SendAssistantMessageRequest {
+            assistant_id: assistant.clone(),
+            idempotency_key: assistant_protocol::IdempotencyKey::new("desk-1").unwrap(),
+            parts: vec![assistant_protocol::AssistantChatInputPart::Text {
+                text: "帮我查一下".to_owned(),
+            }],
+            reply_to_message_id: None,
+        })
+        .await
+        .expect("desktop message");
+    let port: Arc<dyn crate::ChatChannelPort> = Arc::new(PlanOnlyPort);
+    let kinds = [crate::ChatPartKind::Text];
+    let resolve = |target: Option<&'static str>, run_source: Option<i64>| {
+        let runtime = runtime.clone();
+        let port = port.clone();
+        let assistant = assistant.clone();
+        async move {
+            let devices = runtime.assistant_devices(&assistant);
+            resolve_destination(
+                runtime.store.as_ref(),
+                Some(&port),
+                DestinationRequest {
+                    assistant: &assistant,
+                    devices: &devices,
+                    target,
+                    source: None,
+                    reply_to: None,
+                    run_source,
+                    parts: &kinds,
+                },
+            )
+            .await
+        }
+    };
+    let is_terminal = |destination: &Result<Destination, _>| {
+        matches!(destination, Ok(Destination::External { platform: AssistantChannelPlatform::Device, device_id: Some(id), .. }) if id == &device.device_id)
+    };
+    // 本轮由桌面来信触发：回到内置私聊，不去托管渠道。
+    assert!(matches!(
+        resolve(None, Some(owner.sequence)).await,
+        Ok(Destination::Builtin)
+    ));
+    // 没有本轮来源（定时任务等）：去托管渠道。
+    assert!(is_terminal(&resolve(None, None).await));
+    // 显式指定只对这一条有效。
+    assert!(is_terminal(&resolve(Some("device"), Some(owner.sequence)).await));
+    assert!(matches!(
+        resolve(Some("builtin"), None).await,
+        Ok(Destination::Builtin)
+    ));
+    assert!(matches!(
+        resolve(Some("device:device-none"), None).await,
+        Err(super::assistant_chat::outbound::DestinationError::TargetUnavailable)
+    ));
+
+    runtime
+        .assign_paired_device(device.device_id.clone(), None)
+        .await
+        .expect("remove");
+    assert!(matches!(resolve(None, None).await, Ok(Destination::Builtin)));
 }

@@ -78,7 +78,7 @@ test("text fields use border focus and editable selects highlight only the outer
   await page.goto("/tests/support/control-sizing/index.html");
   const primary_hex = await page.locator("html").evaluate((element) => getComputedStyle(element).getPropertyValue("--ez-primary").trim());
   const primary = `rgb(${primary_hex.slice(1).match(/../g)!.map((channel) => parseInt(channel, 16)).join(", ")})`;
-  for (const name of ["default输入", "多行说明", "模型显示名称", "模型密钥", "权限路径", "设备配对码", "工作区名称", "Persona 内容", "记忆分类", "记忆正文"]) {
+  for (const name of ["default输入", "多行说明", "模型显示名称", "模型密钥", "权限路径", "设备配对码", "工作区名称", "全局身份内容", "记忆分类", "记忆正文"]) {
     const input = page.getByLabel(name, { exact: true });
     const before = await input.boundingBox();
     const border_before = await input.evaluate((element) => getComputedStyle(element).borderTopWidth);

@@ -1,6 +1,7 @@
 import { copyText } from "../../../platform/clipboard";
 import { observer } from "mobx-react-lite";
-import { useEffect } from "react";
+import { useEffect, useId } from "react";
+import { Checkbox } from "../../../components/Checkbox";
 import { shellLabels } from "../../../runtime-client/shellPresentation";
 import { useRootStore } from "../../../stores/RootStoreContext";
 import { SettingsPageContainer } from "./SettingsPageContainer";
@@ -18,6 +19,8 @@ export const RuntimeDiagnosticsPage = observer(function RuntimeDiagnosticsPage({
   const address = connection.address;
   const connection_state = connection.state;
   const windows = capabilities?.platform === "windows";
+  const debug_switch = store.assistants.debug_switch;
+  const debug_field = useId();
   useEffect(() => {
     if (windows) void settings.loadAgentShellSettings();
   }, [settings, windows, address, connection_state]);
@@ -104,6 +107,23 @@ export const RuntimeDiagnosticsPage = observer(function RuntimeDiagnosticsPage({
         </div>
         <button onClick={() => void copyDiagnostics()} type="button">复制诊断</button>
       </article>
+      <label className={styles.diagnostic_card} htmlFor={debug_field}>
+        <div className={styles.diagnostic_heading}>
+          <h4>助理调试</h4>
+          <p>开启后，助理信息栏底部出现「调试」入口。</p>
+        </div>
+        <Checkbox
+          id={debug_field}
+          variant="switch"
+          role="switch"
+          checked={debug_switch.enabled}
+          onChange={(event) => {
+            debug_switch.setEnabled(event.target.checked);
+            if (!event.target.checked) store.assistants.closeDebug();
+          }}
+        />
+      </label>
+      {debug_switch.error_message ? <p role="alert">{debug_switch.error_message}</p> : null}
       {status?.issues.length ? (
         <div className={styles.issue_list}>
           {status.issues.map((issue, index) => <p key={`${issue.code}-${index}`}>{issue.message}</p>)}

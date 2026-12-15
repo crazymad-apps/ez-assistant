@@ -161,7 +161,11 @@ pub(in crate::http) async fn download_session_file(
         Err(e) => resource_error(e),
     }
 }
-fn download(file: File, path: &Path, permit: tokio::sync::OwnedSemaphorePermit) -> Response {
+pub(super) fn download(
+    file: File,
+    path: &Path,
+    permit: tokio::sync::OwnedSemaphorePermit,
+) -> Response {
     let size = match file.metadata() {
         Ok(m) => m.len(),
         Err(e) => return resource_error(files::error(e)),

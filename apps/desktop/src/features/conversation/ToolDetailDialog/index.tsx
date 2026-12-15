@@ -23,9 +23,9 @@ import {
 import styles from "./index.module.scss";
 import { isPreviewableResource } from "../../resource-workspace/ResourceWorkspaceStore";
 import {
-  ResourceContextMenu,
-  type ResourceMenuLocation,
-} from "../../resource-workspace/ResourceContextMenu";
+  ContextMenu,
+  type ContextMenuLocation,
+} from "../../../components/ContextMenu";
 
 type ToolDetailDialogProps = Readonly<{
   detail: ToolDetailView | null;
@@ -74,7 +74,7 @@ export function ToolDetailDialog({
   const [unavailable_file_refs, setUnavailableFileRefs] = useState<ReadonlySet<string>>(new Set());
   const [file_menu, setFileMenu] = useState<Readonly<{
     file: ToolFileReference;
-    location: ResourceMenuLocation;
+    location: ContextMenuLocation;
   }> | null>(null);
   const owner = detail?.owner;
   const is_read_image = detail?.tool_name === "read_image";
@@ -331,7 +331,7 @@ export function ToolDetailDialog({
           )}
         </div>
         {file_menu && owner && detail?.message_id && (
-          <ResourceContextMenu
+          <ContextMenu
             items={[
               {
                 disabled: !on_file_open || !isPreviewableResource(

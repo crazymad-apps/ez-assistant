@@ -76,7 +76,7 @@ pub use chat::{
     ChatToolChoice, ChatToolChoiceMode, ChatToolKind, ChatToolMessage, ChatUsage, ChatUserContent,
     ChatUserMessage, ChunkAssembler, OpenAiChatCompletionsService,
     OpenAiChatCompletionsServiceError, ReasoningReplayPolicy, decode_assistant_message,
-    decode_error_body, decode_response, encode_request,
+    decode_error_body, decode_response, encode_request, retain_chat_arguments,
 };
 pub use responses::{
     FunctionOutputShape, OpenAiResponsesService, OpenAiResponsesServiceError,

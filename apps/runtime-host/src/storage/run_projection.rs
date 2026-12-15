@@ -330,6 +330,14 @@ fn parse_run_status(value: &str) -> StorageResult<RunStatus> {
 pub(super) fn parse_error_code(value: &str) -> StorageResult<RuntimeErrorCode> {
     match value {
         "invalid_request" => Ok(RuntimeErrorCode::InvalidRequest),
+        "assistant_chat_reference_invalid" => Ok(RuntimeErrorCode::AssistantChatReferenceInvalid),
+        "assistant_not_found" => Ok(RuntimeErrorCode::AssistantNotFound),
+        "assistant_avatar_invalid" => Ok(RuntimeErrorCode::AssistantAvatarInvalid),
+        "assistant_deleting" => Ok(RuntimeErrorCode::AssistantDeleting),
+        "assistant_channel_credentials_invalid" => {
+            Ok(RuntimeErrorCode::AssistantChannelCredentialsInvalid)
+        }
+        "assistant_channel_unreachable" => Ok(RuntimeErrorCode::AssistantChannelUnreachable),
         "schedule_not_found" => Ok(RuntimeErrorCode::ScheduleNotFound),
         "schedule_execution_not_found" => Ok(RuntimeErrorCode::ScheduleExecutionNotFound),
         "schedule_busy" => Ok(RuntimeErrorCode::ScheduleBusy),
@@ -417,6 +425,14 @@ pub(super) fn run_status_value(status: RunStatus) -> &'static str {
 pub(super) fn error_code_value(code: RuntimeErrorCode) -> &'static str {
     match code {
         RuntimeErrorCode::InvalidRequest => "invalid_request",
+        RuntimeErrorCode::AssistantChatReferenceInvalid => "assistant_chat_reference_invalid",
+        RuntimeErrorCode::AssistantNotFound => "assistant_not_found",
+        RuntimeErrorCode::AssistantAvatarInvalid => "assistant_avatar_invalid",
+        RuntimeErrorCode::AssistantDeleting => "assistant_deleting",
+        RuntimeErrorCode::AssistantChannelCredentialsInvalid => {
+            "assistant_channel_credentials_invalid"
+        }
+        RuntimeErrorCode::AssistantChannelUnreachable => "assistant_channel_unreachable",
         RuntimeErrorCode::ScheduleNotFound => "schedule_not_found",
         RuntimeErrorCode::ScheduleExecutionNotFound => "schedule_execution_not_found",
         RuntimeErrorCode::ScheduleBusy => "schedule_busy",

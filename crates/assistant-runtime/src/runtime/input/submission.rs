@@ -139,6 +139,28 @@ impl AssistantRuntime {
         .await
     }
 
+    /// 群来信排队进入接待会话，不打断正在回答的上一位。
+    pub(in crate::runtime) async fn submit_chat_queued(
+        &self,
+        request: SubmitInputRequest,
+        source: InputChannelSource,
+    ) -> RuntimeResult<SubmitInputResult> {
+        let _operation = self.operation_gate.read().await;
+        let _binding = self.model_binding_gate.read().await;
+        self.ensure_running()?;
+        validate_input_body(&request)?;
+        let session = self
+            .session_loader
+            .prepare_scoped(&request.session_id, true)
+            .await?;
+        let _mutation = session.mutation().await;
+        // 接待会话没有可供用户恢复队列的界面，新来信到达即继续处理此前留下的队列。
+        session.lock_state()?.resume_required = false;
+        self.accept_input_locked(&session, request, source, None, None)
+            .await
+            .map(|(result, _)| result)
+    }
+
     /// 接纳及投影共用路径。调用方持有操作、模型绑定与 Session mutation gate。
     /// 介入会在释放 mutation 前继续调整同一 Input 的持久顺序；重复接纳只读取原结果。
     pub(super) async fn accept_input_locked(

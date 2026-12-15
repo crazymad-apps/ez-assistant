@@ -2,7 +2,8 @@
 
 use std::fmt;
 
-#[derive(Clone)]
+#[derive(Clone, Default, serde::Deserialize)]
+#[serde(transparent)]
 /// OpenAI-compatible Bearer credential。
 ///
 /// 只允许由协议服务写入 `Authorization` header；`Debug` 输出脱敏，
@@ -16,8 +17,11 @@ impl BearerCredential {
     }
 
     /// 写入 `Authorization` header 的值。
-    pub(crate) fn authorization_header(&self) -> String {
-        format!("Bearer {}", self.0)
+    pub(crate) fn headers(&self, mut headers: Vec<(String, String)>) -> Vec<(String, String)> {
+        if !self.0.is_empty() {
+            headers.push(("authorization".into(), format!("Bearer {}", self.0)));
+        }
+        headers
     }
 }
 

@@ -2,9 +2,15 @@ import type { ReactNode, SVGProps } from "react";
 
 export type IconName =
   | "archive"
+  | "at"
   | "sort"
   | "arrow-down"
+  | "download"
   | "bell"
+  | "bell-off"
+  | "locate"
+  | "pause"
+  | "play"
   | "bot"
   | "calendar"
   | "channel"
@@ -33,9 +39,11 @@ export type IconName =
   | "fork"
   | "globe"
   | "image"
+  | "info"
   | "logout"
   | "menu"
   | "message"
+  | "messages"
   | "model"
   | "moon"
   | "more"
@@ -54,11 +62,13 @@ export type IconName =
   | "sidebar-left"
   | "sidebar-right"
   | "shield"
+  | "sparkles"
   | "stop"
   | "sun"
   | "terminal"
   | "trash"
   | "user"
+  | "users"
   | "thumb-down"
   | "thumb-up"
   | "x"
@@ -79,7 +89,12 @@ const paths: Record<IconName, ReactNode> = {
   archive: <><rect x="4" y="5" width="16" height="15" rx="2" /><path d="M3 5h18V3H3zM9 10h6" /></>,
   sort: <><path d="M8 20V4M4 8l4-4 4 4M16 4v16m-4-4 4 4 4-4" /></>,
   "arrow-down": <><path d="M12 4v15M6 13l6 6 6-6" /></>,
+  download: <><path d="M12 3v12M7 10l5 5 5-5M5 20h14" /></>,
   bell: <><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" /></>,
+  "bell-off": <><path d="M8.7 3.6A6 6 0 0 1 18 8c0 3.2.6 5 1.4 6.2M6.2 6.2A6 6 0 0 0 6 8c0 7-3 7-3 9h14M10 21h4M3 3l18 18" /></>,
+  locate: <><circle cx="12" cy="12" r="7" /><circle cx="12" cy="12" r="2.5" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3" /></>,
+  pause: <><rect x="6.5" y="5" width="4" height="14" rx="1" /><rect x="13.5" y="5" width="4" height="14" rx="1" /></>,
+  play: <path d="M8 5.5v13l10-6.5-10-6.5Z" />,
   bot: <><rect x="4" y="6.5" width="16" height="14" rx="4" /><path d="M12 3v3.5M2 11.5v4M22 11.5v4M9 12v3M15 12v3" /></>,
   calendar: <><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M7 3v4M17 3v4M3 10h18M8 14h1m3 0h1m3 0h1m-9 3h1m3 0h1" /></>,
   channel: <><circle cx="12" cy="12" r="2.5" /><circle cx="5" cy="5" r="2" /><circle cx="19" cy="5" r="2" /><circle cx="12" cy="21" r="2" /><path d="m10.2 10.2-3.8-3.8M13.8 10.2l3.8-3.8M12 14.5V19" /></>,
@@ -113,9 +128,11 @@ const paths: Record<IconName, ReactNode> = {
   fork: <><circle cx="6" cy="5" r="2" /><circle cx="18" cy="5" r="2" /><circle cx="12" cy="19" r="2" /><path d="M6 7v2c0 3 2 4 6 4s6-1 6-4V7M12 13v4" /></>,
   globe: <><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" /></>,
   image: <><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="8.5" cy="9" r="1.5" /><path d="m4 17 5-5 3 3 2-2 6 6" /></>,
+  info: <><circle cx="12" cy="12" r="9" /><path d="M12 16v-4.5" /><circle cx="12" cy="8.25" r="0.6" fill="currentColor" stroke="none" /></>,
   logout: <><path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M14 7l5 5-5 5M19 12H9" /></>,
   menu: <><path d="M4 7h16M4 12h16M4 17h16" /></>,
   message: <><path d="M21 15a3 3 0 0 1-3 3H8l-5 4V6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3Z" /><path d="M7 8h10M7 12h7" /></>,
+  messages: <><path d="M14 3H5a2 2 0 0 0-2 2v11l4-3h7a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2Z" /><path d="M19 8a2 2 0 0 1 2 2v11l-4-3h-7a2 2 0 0 1-2-2" /></>,
   model: <><path d="m12 3 9 4.5-9 4.5-9-4.5L12 3Z" /><path d="m3 12 9 4.5 9-4.5M3 16.5 12 21l9-4.5" /></>,
   moon: <path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z" />,
   more: <><circle cx="5" cy="12" r="1" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none" /><circle cx="19" cy="12" r="1" fill="currentColor" stroke="none" /></>,
@@ -155,11 +172,14 @@ const paths: Record<IconName, ReactNode> = {
   "sidebar-left": <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" /></>,
   "sidebar-right": <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M15 4v16" /></>,
   shield: <path d="M12 3 5 6v5c0 4.6 2.8 8 7 10 4.2-2 7-5.4 7-10V6z" />,
+  sparkles: <><path d="M12 3l1.7 4.8L18.5 9.5l-4.8 1.7L12 16l-1.7-4.8L5.5 9.5l4.8-1.7L12 3Z" /><path d="M19 15l.7 1.8L21.5 17.5l-1.8.7L19 20l-.7-1.8-1.8-.7 1.8-.7L19 15Z" /><path d="M5.5 16l.5 1.3 1.3.5-1.3.5-.5 1.3-.5-1.3-1.3-.5 1.3-.5.5-1.3Z" /></>,
   stop: <rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" stroke="none" />,
   sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" /></>,
   terminal: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="m7 9 3 3-3 3M13 15h4" /></>,
   trash: <><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v5M14 11v5" /></>,
   user: <><circle cx="12" cy="8" r="3.5" /><path d="M5 20a7 7 0 0 1 14 0" /></>,
+  users: <><circle cx="9" cy="8" r="3.5" /><path d="M2 20a7 7 0 0 1 14 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a7 7 0 0 1 4 6" /></>,
+  at: <><circle cx="12" cy="12" r="4" /><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8" /></>,
   "thumb-down": <path d="M7 4v10H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h3Zm0 9 4 7a2 2 0 0 0 3-2v-4h4.4a2 2 0 0 0 2-2.4L19 6a2 2 0 0 0-2-2H7" />,
   "thumb-up": <path d="M7 20V10H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h3Zm0-9 4-7a2 2 0 0 1 3 2v4h4.4a2 2 0 0 1 2 2.4L19 18a2 2 0 0 1-2 2H7" />,
   x: <path d="m7 7 10 10M17 7 7 17" />,

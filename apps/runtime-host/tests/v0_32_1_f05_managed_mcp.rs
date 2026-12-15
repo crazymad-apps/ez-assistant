@@ -315,7 +315,7 @@ fn audit(database: &Path, plugins: i64, operations: i64) {
     for (table, expected) in [
         ("plugins", plugins),
         ("plugin_operations", operations),
-        ("sessions", 1),
+        ("sessions", 0), // v0.34.0 起不再创建旧主控。
         ("inputs", 0),
         ("runs", 0),
     ] {

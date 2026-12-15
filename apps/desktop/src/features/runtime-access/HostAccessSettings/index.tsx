@@ -1,3 +1,4 @@
+import { Checkbox } from "../../../components/Checkbox";
 import { manageLocalHost } from "../../../native-bridge/runtimeConnection";
 import { isTauri } from "@tauri-apps/api/core";
 import { observer } from "mobx-react-lite";
@@ -78,7 +79,7 @@ export const HostAccessSettings = observer(function HostAccessSettings({ onDirty
         <h4>本机 Host 身份配置</h4>
         <SelectionPopover aria_label="Host 模式" disabled={pending} open={mode_open} on_open_change={setModeOpen} on_select={(value) => { setMode(value); setPassword(""); onDirtyChange(true); }} options={[{ value: "personal", label: "个人模式" }, { value: "enterprise", label: "企业模式" }]} selected={mode} trigger_variant="field" />
         {mode === "enterprise" && <><label htmlFor="center-url">企业中心地址</label><TextInput id="center-url" value={center_url} placeholder="https://center.example.com" onChange={(event) => { setCenterUrl(event.target.value); onDirtyChange(true); }} /><p>中心 ID：{status.center_id ?? "首次成功登录后绑定"}</p>
-          {status.center_id && <label><input type="checkbox" checked={clear_binding} onChange={(event) => { setClearBinding(event.target.checked); onDirtyChange(true); }} />清除旧中心绑定，下次登录重新绑定（原用户数据保留）</label>}
+          {status.center_id && <label className={styles.toggle}><Checkbox checked={clear_binding} onChange={(event) => { setClearBinding(event.target.checked); onDirtyChange(true); }} />清除旧中心绑定，下次登录重新绑定（原用户数据保留）</label>}
         </>}
         <p>保存后须重启。重启会中断本机 Host 所有用户的任务，并使所有客户端断开。</p>
       </section>}
@@ -93,7 +94,7 @@ export const HostAccessSettings = observer(function HostAccessSettings({ onDirty
       </section>}
       <section className={styles.card}>
         <div className={styles.heading}><h4>非本地访问</h4><span>{locked ? "已开启" : "已关闭"}</span></div>
-        <label className={styles.toggle}><input checked={draft.remote_enabled} disabled={pending || (!status.password_configured && status.mode !== "enterprise") || status.restart_required} onChange={(event) => update({ remote_enabled: event.target.checked })} type="checkbox" />允许其他设备连接</label>
+        <label className={styles.toggle}><Checkbox checked={draft.remote_enabled} disabled={pending || (!status.password_configured && status.mode !== "enterprise") || status.restart_required} onChange={(event) => update({ remote_enabled: event.target.checked })} />允许其他设备连接</label>
         <p>本机与其他设备共用同一个端口，使用这台电脑的 IP 直接访问。</p>
         <label htmlFor="host-server-names">允许的 IP 或域名（可选，每行一个）</label>
         <textarea disabled={pending} id="host-server-names" onChange={(event) => update({ server_names: event.target.value.split("\n") })} placeholder={"127.0.0.1\n::1\nassistant.example.com"} rows={3} value={draft.server_names.join("\n")} />

@@ -121,7 +121,7 @@ export function WorkspacePreview({ scenarios }: { readonly scenarios: SiteScenar
               <span>{scenario.title}</span>
               <span className={styles.agentBadge}>工程师助理 · 企业</span>
               <span className={styles.proxy}>
-                主控代理 <i />
+                助理代理 <i />
               </span>
               <span className={styles.headerActions} aria-hidden="true">
                 <MoreOutlined />

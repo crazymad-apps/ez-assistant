@@ -355,5 +355,41 @@
       "min_compatible_version": "0.33.1"
     },
     "error": "host_too_old"
+  },
+  {
+    "name": "v0.34.0-assistant-pair",
+    "client": {
+      "version": "0.34.0",
+      "min_compatible_version": "0.34.0"
+    },
+    "host": {
+      "version": "0.34.0",
+      "min_compatible_version": "0.34.0"
+    },
+    "error": null
+  },
+  {
+    "name": "v0.33.2-client-rejected-by-v0.34.0-host",
+    "client": {
+      "version": "0.33.2",
+      "min_compatible_version": "0.33.2"
+    },
+    "host": {
+      "version": "0.34.0",
+      "min_compatible_version": "0.34.0"
+    },
+    "error": "client_too_old"
+  },
+  {
+    "name": "v0.34.0-client-rejects-v0.33.2-host",
+    "client": {
+      "version": "0.34.0",
+      "min_compatible_version": "0.34.0"
+    },
+    "host": {
+      "version": "0.33.2",
+      "min_compatible_version": "0.33.2"
+    },
+    "error": "host_too_old"
   }
 ]

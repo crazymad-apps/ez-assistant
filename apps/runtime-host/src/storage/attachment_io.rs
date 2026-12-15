@@ -57,6 +57,18 @@ fn blob_file_name(blob_hash: &str, original_name: &str) -> String {
     )
 }
 
+/// 按已登记的内容摘要定位正文，避免结构化读取跟随可变的 Session 视图。
+pub(crate) fn attachment_blob_path(
+    attachment: &assistant_runtime::StoredAttachment,
+) -> Option<std::path::PathBuf> {
+    validate_blob_hash(&attachment.blob_hash).ok()?;
+    validate_original_name(&attachment.original_name).ok()?;
+    Some(blob_relative_path(
+        &attachment.blob_hash,
+        &attachment.original_name,
+    ))
+}
+
 pub(super) fn blob_relative_path(blob_hash: &str, original_name: &str) -> PathBuf {
     PathBuf::from("blobs")
         .join("sha256")

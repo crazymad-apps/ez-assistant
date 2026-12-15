@@ -1,6 +1,24 @@
 import type {
-  ScheduleExecutionReason, ScheduleExecutionStatus, ScheduleRule, ScheduleSnapshot, ScheduleWeekday,
+  ScheduleExecutionReason, ScheduleExecutionStatus, ScheduleReportTarget, ScheduleRule, ScheduleSnapshot,
+  ScheduleWeekday,
 } from "@ez-assistant/protocol";
+
+const known_report_targets: ReadonlySet<string> = new Set(["none", "session", "assistant"]);
+
+/** 更新版本可能增加新的目标类型；本客户端不认识时只读展示，且不得改写。 */
+export function isKnownReportTarget(target: ScheduleReportTarget | undefined): boolean {
+  return known_report_targets.has((target as { kind?: unknown } | undefined)?.kind as string);
+}
+
+/** 只依赖目标本身；会话标题和助理名称由调用方在需要时补充。 */
+export function reportTargetLabel(target: ScheduleReportTarget | undefined): string {
+  if (!isKnownReportTarget(target)) return "此汇报目标需要更新客户端";
+  switch (target!.kind) {
+    case "none": return "仅保存在执行记录";
+    case "session": return "汇报给协作会话";
+    case "assistant": return "汇报给助理";
+  }
+}
 
 export const weekdays: readonly [ScheduleWeekday, string][] = [
   ["monday", "周一"], ["tuesday", "周二"], ["wednesday", "周三"], ["thursday", "周四"],
@@ -50,6 +68,7 @@ export const executionReason: Record<ScheduleExecutionReason, string> = {
   agent_run_failed: "智能体执行失败。",
   agent_approval_required: "所需工具授权无法在无人值守执行中获得。",
   background_failed: "关联后台进程执行失败。",
+  shell_denied: "所属助理已禁止 Shell，脚本型计划不会执行。",
 };
 
 export function errorText(error: unknown): string {

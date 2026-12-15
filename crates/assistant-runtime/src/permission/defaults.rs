@@ -50,7 +50,17 @@ fn resolve_ancestor(path: &Path) -> io::Result<PathBuf> {
 pub(crate) struct PermissionPaths(BTreeMap<PathBuf, AbsolutePath>);
 
 impl PermissionPaths {
-    pub(crate) async fn load(invocation: &ResolvedToolInvocation) -> io::Result<Self> {
+    pub(crate) async fn load(
+        invocation: &ResolvedToolInvocation,
+        source: Option<&dyn agent_tools::FileReadSource>,
+    ) -> Result<Self, &'static str> {
+        // 受限工具按逻辑视图和实际打开的附件正文匹配规则。其他工具（含私聊发布）沿用原路径。
+        let source = source.filter(|_| {
+            matches!(
+                invocation.tool_name().as_str(),
+                "read_file" | "read_image" | "inspect_images"
+            )
+        });
         let paths = if let Some(facts) = invocation.facts::<FileAuthorizationFacts>() {
             vec![facts.path.clone()]
         } else if let Some(facts) = invocation.facts::<FileBatchAuthorizationFacts>() {
@@ -58,14 +68,28 @@ impl PermissionPaths {
         } else {
             Vec::new()
         };
+        const OUTSIDE: &str = "assistant can only read this session's attachments";
+        if source.is_some() && paths.is_empty() {
+            return Err(OUTSIDE);
+        }
         if paths.is_empty() {
             return Ok(Self(BTreeMap::new()));
         }
+        let targets = paths
+            .into_iter()
+            .map(|path| {
+                let target = match source {
+                    Some(source) => source.source(&path).ok_or(OUTSIDE)?,
+                    None => path.clone(),
+                };
+                Ok((path, target))
+            })
+            .collect::<Result<Vec<_>, &str>>()?;
         tokio::task::spawn_blocking(move || {
-            paths
+            targets
                 .into_iter()
-                .map(|path| {
-                    let actual = resolve_permission_path(path.as_path())?;
+                .map(|(path, target)| {
+                    let actual = resolve_permission_path(target.as_path())?;
                     let actual = AbsolutePath::new(actual)
                         .map_err(|_| io::Error::other("invalid physical path"))?;
                     Ok((path.as_path().to_owned(), actual))
@@ -74,7 +98,8 @@ impl PermissionPaths {
                 .map(Self)
         })
         .await
-        .map_err(|_| io::Error::other("permission path task failed"))?
+        .map_err(|_| "permission paths are unavailable")?
+        .map_err(|_| "permission paths are unavailable")
     }
 
     pub(crate) fn actual<'a>(&'a self, path: &'a AbsolutePath) -> &'a AbsolutePath {

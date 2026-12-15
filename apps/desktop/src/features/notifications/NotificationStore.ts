@@ -185,7 +185,17 @@ export class NotificationStore {
 
   async publish(notification: SystemNotification): Promise<void> {
     const key = notificationKey(notification.target);
-    if (this.#seen.has(key) || !this.#acceptsScope(notification.target.scope) || this.#disposed) return;
+    return this.publishScoped(key, notification.target.scope, async () => {
+      const content = await this.dependencies.resolveContent(notification);
+      return content && notificationKey(content.target) === key ? content : null;
+    }, () => this.activate(notification.target, true));
+  }
+
+  async publishScoped(key: string, scope: string,
+    resolve: () => Promise<{ title: string; body: string } | null>,
+    activate: () => Promise<unknown>,
+  ): Promise<void> {
+    if (this.#seen.has(key) || !this.#acceptsScope(scope) || this.#disposed) return;
     this.#seen.add(key);
     trimSet(this.#seen);
     if (!this.enabled) return;
@@ -195,7 +205,7 @@ export class NotificationStore {
       !this.#disposed &&
       this.enabled &&
       generation === this.#generation &&
-      this.#acceptsScope(notification.target.scope);
+      this.#acceptsScope(scope);
     try {
       const permission = await this.platform.permission(false);
       if (!active()) return;
@@ -205,8 +215,8 @@ export class NotificationStore {
       if (permission !== 'granted') return;
       if (await this.platform.isFocused() || !active()) return;
       // 只读取有机会投递的内容；查询不能阻塞事件消费，也不能在切换身份后继续投递。
-      const content = await this.dependencies.resolveContent(notification);
-      if (!active() || !content || notificationKey(content.target) !== key) return;
+      const content = await resolve();
+      if (!active() || !content) return;
       const send = async () => {
         // 发送前读取真实窗口焦点；前台收到的事项已消费，失焦后不补发。
         if (!active() || await this.platform.isFocused() || !active()) return;
@@ -215,7 +225,7 @@ export class NotificationStore {
           content.title,
           content.body,
           () => {
-            void this.activate(notification.target, true);
+            if (active()) void activate().catch(() => this.#failure("无法打开通知对应事项。"));
           },
           () => this.#failure('系统未能显示通知，请检查通知权限。'),
         );

@@ -1,0 +1,133 @@
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.switch_row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+
+  &[data-disabled='true'] {
+    opacity: 0.65;
+    cursor: not-allowed;
+  }
+}
+
+.copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+
+  > span {
+    font-weight: 500;
+  }
+
+  small {
+    color: var(--ez-text-muted);
+    font-size: var(--ez-font-small);
+  }
+}
+
+.modes {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+
+  legend {
+    margin-bottom: 6px;
+    padding: 0;
+    font-weight: 500;
+  }
+
+  &:disabled {
+    opacity: 0.55;
+  }
+}
+
+.mode {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  padding: 8px;
+  border-radius: var(--ez-radius-medium);
+  cursor: pointer;
+
+  &:hover {
+    background: var(--ez-surface-muted);
+  }
+
+  input {
+    margin-top: 3px;
+  }
+}
+
+.gates {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--ez-border);
+  border-radius: var(--ez-radius-medium);
+  background: var(--ez-surface-subtle, var(--ez-surface-muted));
+
+  legend {
+    padding: 0 4px;
+    font-weight: 500;
+  }
+}
+
+.risk_warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 2px 0 0;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--ez-danger) 35%, transparent);
+  border-radius: var(--ez-radius-small);
+  background: color-mix(in srgb, var(--ez-danger) 8%, var(--ez-surface));
+  color: var(--ez-danger);
+  font-size: var(--ez-font-small);
+
+  svg {
+    flex: none;
+    margin-top: 1px;
+  }
+}
+
+.form_error {
+  margin: 0;
+  color: var(--ez-danger);
+}
+
+.permissions_note {
+  margin: 0;
+  color: var(--ez-text-muted);
+  font-size: var(--ez-font-small);
+  line-height: 1.45;
+}
+
+.allowlist_stack {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.catalog_error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  color: var(--ez-danger);
+  font-size: var(--ez-font-small);
+}

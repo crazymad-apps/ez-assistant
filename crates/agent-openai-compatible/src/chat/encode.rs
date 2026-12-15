@@ -450,6 +450,22 @@ fn encode_assistant_message(
                 });
             }
             AssistantPart::ProviderState(state)
+                if state.state_type() == super::RAW_ARGUMENTS_STATE =>
+            {
+                if adapter.compatible_stream
+                    && state.provider() == &adapter.provider
+                    && state.protocol() == &adapter.protocol
+                {
+                    let call = tool_calls.last_mut().ok_or_else(|| {
+                        ModelError::Protocol("orphaned Chat tool arguments".into())
+                    })?;
+                    call.function.arguments =
+                        String::from_utf8(state.payload().to_vec()).map_err(|_| {
+                            ModelError::Protocol("invalid Chat argument encoding".into())
+                        })?;
+                }
+            }
+            AssistantPart::ProviderState(state)
                 if state.state_type() == "responses.continuation" =>
             {
                 // 仅为请求优化保存的 Responses 链头，不是 Chat 需要回放的内容。

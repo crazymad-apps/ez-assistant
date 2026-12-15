@@ -459,13 +459,13 @@ fn audit(path: &Path, skill_states: i64, inputs: i64) {
         );
     }
     for (table, expected) in [
-        ("sessions", 1 + i64::from(inputs > 0)),
+        ("sessions", i64::from(inputs > 0)), // v0.34.0 起不再创建旧主控。
         ("inputs", 0),
         ("runs", 0),
         ("plugins", 0),
         ("plugin_operations", 0),
         ("skill_name_states", skill_states),
-        ("session_usage", 1 + i64::from(inputs > 0)),
+        ("session_usage", i64::from(inputs > 0)),
         ("model_request_records", inputs),
         ("skill_activations", 0),
         ("mcp_input_selections", 0),

@@ -6,6 +6,7 @@ export type DesktopWorkspaceSnapshot = Readonly<{
   version: 1;
   owner: string;
   pins: DesktopPins;
+  assistant_view?: unknown;
   devices: readonly Readonly<{ device: string | null; expanded: readonly string[]; defaults?: Readonly<{ approval: ApprovalMode; model: ModelSelection | null }>; resources: ResourceWorkspaceSnapshot | null }>[];
 }>;
 
@@ -35,7 +36,7 @@ export function parseDesktopWorkspace(value: unknown, owner: string): DesktopWor
   // 旧固定选择不再恢复；仅保留各设备有效会话／草稿的标签描述。
   const snapshot = value as DesktopWorkspaceSnapshot;
   return {
-    version: 1, owner: snapshot.owner, pins: snapshot.pins,
+    version: 1, owner: snapshot.owner, assistant_view: snapshot.assistant_view, pins: snapshot.pins,
     devices: snapshot.devices.map((item) => ({ ...item, resources: parseResourceSnapshot(item.resources) })),
   };
 }

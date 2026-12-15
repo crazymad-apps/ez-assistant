@@ -49,6 +49,9 @@ pub struct SkillCatalog {
     pub diagnostics: Vec<SkillDiagnostic>,
 }
 
+/// 系统提示中 Skill 目录部分的开头，用于识别目录条目。
+const PROMPT_MARKER: &str = "SKILL_CATALOG_V1";
+
 impl SkillCatalog {
     pub const SCHEMA_VERSION: u32 = 1;
 
@@ -104,6 +107,14 @@ impl SkillCatalog {
         Ok(catalog)
     }
 
+    /// 按调用方的能力边界收窄本次 Run 的目录；扫描修订号保持不变，只影响可加载范围。
+    pub(crate) fn retain_definitions(&mut self, keep: impl Fn(&SkillDefinition) -> bool) {
+        self.definitions.retain(|definition| keep(definition));
+        if self.status == SkillCatalogStatus::Ready && self.definitions.is_empty() {
+            self.status = SkillCatalogStatus::Empty;
+        }
+    }
+
     /// 只从本次扫描目录 解析一项用户可调用定义。
     pub fn user_definition(
         &self,
@@ -150,7 +161,7 @@ impl SkillCatalog {
     /// 渲染模型可见的稳定目录 Part；不泄露路径、开关或本机诊断。
     pub fn render_system_prompt_part(&self) -> String {
         let mut output = format!(
-            "SKILL_CATALOG_V1\n<available-skills revision=\"{}\">",
+            "{PROMPT_MARKER}\n<available-skills revision=\"{}\">",
             escape_xml(&self.revision)
         );
         for definition in self
@@ -179,6 +190,25 @@ impl SkillCatalog {
             parts.push(directory);
         }
         SystemPromptSnapshot::new(parts)
+    }
+
+    /// 只保留助理名单内的独立 Skill 与已放行插件的 Skill。
+    pub(crate) fn retain_allowed(
+        &mut self,
+        capabilities: &assistant_protocol::AssistantCapabilities,
+    ) {
+        self.retain_definitions(|definition| {
+            capabilities.permits_skill(definition.name.as_str(), definition.plugin_name.as_deref())
+        });
+    }
+
+    /// 系统提示目录中的条目，不含版本号；只改 Skill 正文时保持不变。
+    pub(crate) fn listing_in(part: &str) -> Option<&str> {
+        part.strip_prefix(PROMPT_MARKER)?
+            .split_once('>')?
+            .1
+            .split("\n</available-skills>")
+            .next()
     }
 
     /// 校验反序列化或跨层传入的 Catalog 是否仍满足冻结结构与 revision 不变量。

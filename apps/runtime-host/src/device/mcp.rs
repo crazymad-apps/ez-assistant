@@ -117,7 +117,9 @@ pub(super) fn build_native_device_mcp_definition(
     let url = format!("http://127.0.0.1:{mcp_port}/mcp/{}", device_id.as_str());
     let display_name = sanitize_display_name("", device_display_name);
     let description = sanitize_description(
-        &format!("直连控制 {device_display_name} 的屏幕表情、音量、传感器与端侧声纹（经 WSS + ACL 校验）"),
+        &format!(
+            "直连控制 {device_display_name} 的屏幕表情、音量、传感器与端侧声纹（经 WSS + ACL 校验）"
+        ),
         device_display_name,
     );
     let auth_value = format!("Bearer {mcp_token}");
@@ -127,7 +129,10 @@ pub(super) fn build_native_device_mcp_definition(
 
     let mut raw = Map::new();
     raw.insert("enabled".to_owned(), Value::Bool(true));
-    raw.insert("displayName".to_owned(), Value::String(display_name.clone()));
+    raw.insert(
+        "displayName".to_owned(),
+        Value::String(display_name.clone()),
+    );
     raw.insert("description".to_owned(), Value::String(description.clone()));
     raw.insert("url".to_owned(), Value::String(url.clone()));
     raw.insert("headers".to_owned(), Value::Object(headers_map));

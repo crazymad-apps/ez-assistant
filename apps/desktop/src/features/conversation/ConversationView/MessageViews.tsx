@@ -25,14 +25,14 @@ import { DeviceMessageSourceDialog } from "./DeviceMessageSourceDialog";
 import { QuoteDetailDialog } from "../QuoteDetailDialog";
 import { MessageActions } from "./MessageActions";
 import styles from "./index.module.scss";
-import type { ResourceMenuLocation } from "../../resource-workspace/ResourceContextMenu";
+import type { ContextMenuLocation } from "../../../components/ContextMenu";
 
 export function UserMessage(props: Readonly<{
   message: UserMessageSnapshot;
   navigation_highlight?: boolean;
   attachments: readonly AttachmentSummary[];
   on_attachment_click: (attachment: AttachmentSummary) => void;
-  on_attachment_menu?: (attachment: AttachmentSummary, location: ResourceMenuLocation) => void;
+  on_attachment_menu?: (attachment: AttachmentSummary, location: ContextMenuLocation) => void;
   source_session?: SessionSummary;
   on_source_open: (session: SessionSummary) => void;
   on_quote_locate?: (quote: QuotedTextSnapshot) => Promise<boolean>;
@@ -59,9 +59,9 @@ export function UserMessage(props: Readonly<{
     >
       {source.type === "controller_delivery" && (
         <div className={styles.message_source_header}>
-          <strong>主控转达</strong>
+          <strong>助理转达</strong>
           <button disabled={!props.source_session} onClick={() => props.source_session && props.on_source_open(props.source_session)} type="button">
-            {props.source_session?.title ?? "主控会话不可用"}
+            {props.source_session?.title ?? "助理会话不可用"}
           </button>
         </div>
       )}
@@ -236,7 +236,7 @@ function ReportDisclosure({ title, text, quoteable }: Readonly<{
 function MessageImage(props: Readonly<{
   attachment: AttachmentSummary;
   on_click: () => void;
-  on_menu: (location: ResourceMenuLocation) => void;
+  on_menu: (location: ContextMenuLocation) => void;
 }>) {
 
   const files = useResourceRoot().files;
@@ -273,7 +273,7 @@ function MessageImage(props: Readonly<{
 function openAttachmentMenuFromPointer(
   event: MouseEvent<HTMLElement>,
   attachment: AttachmentSummary,
-  open: ((attachment: AttachmentSummary, location: ResourceMenuLocation) => void) | undefined,
+  open: ((attachment: AttachmentSummary, location: ContextMenuLocation) => void) | undefined,
 ) {
   if (!open) return;
   event.preventDefault();
@@ -285,7 +285,7 @@ function openAttachmentMenuFromPointer(
 function openAttachmentMenuFromKeyboard(
   event: KeyboardEvent<HTMLElement>,
   attachment: AttachmentSummary,
-  open: ((attachment: AttachmentSummary, location: ResourceMenuLocation) => void) | undefined,
+  open: ((attachment: AttachmentSummary, location: ContextMenuLocation) => void) | undefined,
 ) {
   if (!open || (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10"))) return;
   event.preventDefault();

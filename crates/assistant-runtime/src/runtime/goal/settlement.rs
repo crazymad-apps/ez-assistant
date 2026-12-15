@@ -184,6 +184,27 @@ pub(crate) fn prepare_goal_run_decision(facts: GoalRunFacts<'_>) -> RuntimeResul
         )
         .map(GoalRunDecision::Settle);
     }
+    // 主控在 Goal 续跑期间送来新任务时先让出：本轮结束、Goal 暂停，由该任务在认领时恢复同一 Goal。
+    if state.inputs.values().any(|input| {
+        input.stored.state == crate::StoredInputState::Queued
+            && input.stored.origin == crate::InputOrigin::Runtime
+            && input.stored.cross_session.as_ref().is_some_and(|envelope| {
+                matches!(
+                    envelope.binding,
+                    crate::CrossSessionInputBinding::ControllerDelivery { .. }
+                )
+            })
+    }) {
+        return transition(
+            current,
+            goal,
+            GoalState::Paused(GoalPauseReason::UserStopped),
+            state,
+            session_id,
+            finished_at_ms,
+        )
+        .map(GoalRunDecision::Settle);
+    }
 
     goal.turn = goal
         .turn

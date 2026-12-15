@@ -1,3 +1,4 @@
+import { Checkbox } from "../../../components/Checkbox";
 import { observer } from "mobx-react-lite";
 import { Dialog } from "../../../components/Dialog";
 import { useRootStore } from "../../../stores/RootStoreContext";
@@ -39,11 +40,10 @@ export const DesktopLifecycleDialog = observer(function DesktopLifecycleDialog()
               <p>停止后台服务会中断本机所有运行中的会话。取消勾选可让会话继续运行。</p>
               {lifecycle.terminal_count > 0 && <p>将关闭 {lifecycle.terminal_count} 个终端，终端内运行的进程将结束。</p>}
               <label className={styles.checkbox}>
-                <input
+                <Checkbox
                   checked={lifecycle.stop_runtime_on_quit}
                   disabled={lifecycle.pending}
                   onChange={(event) => lifecycle.setStopRuntimeOnQuit(event.currentTarget.checked)}
-                  type="checkbox"
                 />
                 同时停止后台服务
               </label>

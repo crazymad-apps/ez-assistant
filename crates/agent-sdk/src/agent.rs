@@ -34,6 +34,12 @@ impl Agent {
         crate::AgentBuilder::from_spec(spec).build()
     }
 
+    /// 宿主在两次执行之间重建系统提示词后，换上新内容继续使用其余规格。
+    pub fn with_system_prompt(mut self, system_prompt: SystemPromptSnapshot) -> Self {
+        self.spec.system_prompt = system_prompt;
+        self
+    }
+
     pub(crate) fn from_spec(spec: ExecutionSpec) -> Self {
         Self { spec }
     }

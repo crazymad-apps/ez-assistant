@@ -321,7 +321,12 @@
 }
 
 .weekdays { display: flex; flex-wrap: wrap; gap: 10px; }
-.weekdays label, .checkbox { display: inline-flex; gap: 5px; align-items: center; cursor: pointer; }
+.weekdays label { display: inline-flex; gap: 5px; align-items: center; cursor: pointer; }
+.report_field { display: grid; gap: 6px; }
+.report_label { color: var(--ez-text-secondary); font-size: var(--ez-font-small); }
+.report_field[data-invalidated] button { border-color: var(--ez-warning); }
+.report_warning, .target_invalid { margin: 0; color: var(--ez-warning-text); font-size: var(--ez-font-small); }
+.report_unknown { margin: 0; color: var(--ez-text-muted); font-size: var(--ez-font-small); }
 .preview { font-size: var(--ez-font-small); color: var(--ez-text-secondary); }
 
 .backdrop {

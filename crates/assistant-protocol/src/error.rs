@@ -10,6 +10,14 @@ use ts_rs::TS;
 pub enum RuntimeErrorCode {
     /// 命令字段缺失、格式错误或业务输入无效。
     InvalidRequest,
+    AssistantChatReferenceInvalid,
+    AssistantNotFound,
+    AssistantAvatarInvalid,
+    AssistantDeleting,
+    /// 外部渠道平台拒绝了应用凭据。
+    AssistantChannelCredentialsInvalid,
+    /// 外部渠道平台暂时无法连接。
+    AssistantChannelUnreachable,
     ScheduleNotFound,
     ScheduleExecutionNotFound,
     ScheduleBusy,

@@ -2,7 +2,7 @@ import { createRef } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ReactZoomPanPinchRef } from "react-zoom-pan-pinch";
-import { ResourceImageViewer } from "../../src/features/resource-workspace/ResourceImageViewer";
+import { ImageViewer, type ImageTransform } from "../../src/components/ImageViewer";
 import type { ResourceViewState } from "../../src/features/resource-workspace/resourceViewState";
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -30,8 +30,9 @@ it("uses the library's held-button drag and keeps its transform when the cached 
     image: { scale: 1, position_x: -200, position_y: -100 },
   };
   const ref = createRef<ReactZoomPanPinchRef>();
-  const props = { alt: "test.png", data_url: "data:image/png;base64,fixture", media_type: "image/png", view_state, ref };
-  const { rerender } = render(<ResourceImageViewer {...props} active />);
+  const props = { alt: "test.png", data_url: "data:image/png;base64,fixture", media_type: "image/png", initial_transform: view_state.image,
+    on_transform: (transform: ImageTransform) => { view_state.image = transform; }, ref };
+  const { rerender } = render(<ImageViewer {...props} active />);
   const image = await screen.findByRole("img", { name: "test.png" });
   const drag = () => {
     fireEvent.mouseDown(image, { button: 0, buttons: 1, clientX: 300, clientY: 200 });
@@ -41,20 +42,17 @@ it("uses the library's held-button drag and keeps its transform when the cached 
   drag();
   expect(view_state.image).toEqual({ scale: 1, position_x: -300, position_y: -150 });
   expect(image.parentElement?.style.transform).toBe("translate(-300px, -150px) scale(1)");
-  rerender(<ResourceImageViewer {...props} active={false} />);
+  rerender(<ImageViewer {...props} active={false} />);
   drag();
   expect(view_state.image).toEqual({ scale: 1, position_x: -300, position_y: -150 });
-  rerender(<ResourceImageViewer {...props} active />);
+  rerender(<ImageViewer {...props} active />);
   expect(image.parentElement?.style.transform).toBe("translate(-300px, -150px) scale(1)");
 });
 
 it("keeps smaller images centered while zooming and dragging after fitting to the viewport", async () => {
-  const view_state: NonNullable<ResourceViewState["preview"]> = {
-    scroll_top: 0, scroll_left: 0, word_wrap: false, editor: null,
-  };
   const ref = createRef<ReactZoomPanPinchRef>();
-  render(<ResourceImageViewer active alt="test.png" data_url="data:image/png;base64,fixture"
-    media_type="image/png" view_state={view_state} ref={ref} />);
+  render(<ImageViewer active alt="test.png" data_url="data:image/png;base64,fixture"
+    media_type="image/png" ref={ref} />);
   const image = await screen.findByRole("img", { name: "test.png" });
   const expectCentered = () => {
     const state = ref.current!.state;

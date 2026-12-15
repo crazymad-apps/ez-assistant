@@ -27,6 +27,11 @@ struct WatchedScope {
     durable_sequence: u64,
 }
 
+enum EventAudience {
+    Product,
+    Suppressed,
+}
+
 struct ObservationState {
     sequence: u64,
     application: u64,
@@ -148,8 +153,9 @@ impl ObservationCoordinator {
         state: &mut ObservationState,
         event: RuntimeEvent,
     ) -> Result<usize, ()> {
-        if !state.observe(&event) {
-            return Ok(0);
+        match state.observe(&event) {
+            EventAudience::Suppressed => return Ok(0),
+            EventAudience::Product => {}
         }
         let legacy_event = event.clone();
         let envelope = RuntimeEventEnvelope {
@@ -324,7 +330,7 @@ impl ObservationState {
         }
     }
 
-    fn observe(&mut self, event: &RuntimeEvent) -> bool {
+    fn observe(&mut self, event: &RuntimeEvent) -> EventAudience {
         use RuntimeEvent::*;
         let sequence = self.sequence.saturating_add(1);
         let (session_id, application) = match event {
@@ -338,6 +344,15 @@ impl ObservationState {
                 self.mcp = sequence;
                 (None, true)
             }
+            AssistantChatChanged { .. }
+            | AssistantTyping { .. }
+            | AssistantDeleted { .. }
+            | AssistantChanged { .. }
+            | AssistantChannelsChanged { .. }
+            | AssistantContactsChanged { .. }
+            | AssistantConfirmationsChanged { .. }
+            | AssistantGroupsChanged
+            | AssistantGroupChatChanged { .. } => (None, false),
             SidebarOrderChanged => (None, true),
             WorkspaceChanged { workspace_id } => {
                 if let Some(scope) = self.workspaces.get_mut(workspace_id) {
@@ -409,8 +424,11 @@ impl ObservationState {
             | CustomAgentCatalogChanged => (None, false),
         };
         if session_id.is_some_and(crate::runtime::schedule::is_scheduled_session) {
-            return false;
+            return EventAudience::Suppressed;
         }
+        // v0.37.1 起工作会话事件进入产品流，供助理调试页实时刷新；工作会话不在应用快照中，
+        // 因此不使应用快照读取失效。
+        let application = application && !session_id.is_some_and(crate::runtime::is_work_session);
         self.sequence = sequence;
         if application {
             self.application = sequence;
@@ -426,7 +444,7 @@ impl ObservationState {
                 scope.durable_sequence = sequence;
             }
         }
-        true
+        EventAudience::Product
     }
 }
 
@@ -534,6 +552,25 @@ mod tests {
             read.capture(|| Ok(())).unwrap().is_none(),
             "reliable commits still invalidate the view"
         );
+    }
+
+    #[test]
+    fn work_session_events_reach_product_without_invalidating_application() {
+        let events = ObservationCoordinator::new(8);
+        let mut product = events.subscribe();
+        let app = events.read_application();
+        let session_id = SessionId::new("work_cd_receipt").unwrap();
+        events
+            .send(RuntimeEvent::SessionChanged {
+                session_id: session_id.clone(),
+            })
+            .unwrap();
+        assert!(matches!(
+            product.try_recv(),
+            Ok(envelope) if matches!(&envelope.event, RuntimeEvent::SessionChanged { session_id: id } if *id == session_id)
+        ));
+        assert_eq!(events.sequence(), 1);
+        assert!(app.capture(|| Ok(())).unwrap().is_some());
     }
 
     #[test]

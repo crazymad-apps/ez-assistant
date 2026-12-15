@@ -434,11 +434,16 @@ impl ConversationIndexCache {
         }
         let total = offsets.display.len();
         let std::ops::Range { start, end } = offsets.turns.window(total, end, turn_limit)?;
-        let raw_start = offsets
-            .display
-            .get(start)
-            .copied()
-            .unwrap_or(offsets.message.len());
+        // 首页从会话开头读起，让第一条可展示消息之前的隐藏消息也随首页返回；通用投影会跳过它们。
+        let raw_start = if start == 0 {
+            0
+        } else {
+            offsets
+                .display
+                .get(start)
+                .copied()
+                .unwrap_or(offsets.message.len())
+        };
         let raw_end = offsets
             .display
             .get(end)
@@ -552,12 +557,13 @@ impl ConversationIndexCache {
         &mut self,
         path: &Path,
         target: &MessageId,
-    ) -> StorageResult<Option<(usize, Option<usize>)>> {
+    ) -> StorageResult<Option<(usize, Option<usize>, usize)>> {
         let offsets = self.offsets(path)?;
-        Ok(offsets
-            .locations
-            .get(target)
-            .map(|ordinal| (*ordinal, offsets.display.binary_search(ordinal).ok())))
+        Ok(offsets.locations.get(target).map(|ordinal| {
+            let position = offsets.display.binary_search(ordinal);
+            let visible_before = position.unwrap_or_else(|insert| insert);
+            (*ordinal, position.ok(), visible_before)
+        }))
     }
 
     fn offsets(&mut self, path: &Path) -> StorageResult<ConversationOffsets> {

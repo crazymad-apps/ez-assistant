@@ -67,23 +67,7 @@ impl ConfigIssue {
     }
 }
 
-/// 当前 schema 支持的模型协议。
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub enum ModelProtocol {
-    /// OpenAI Chat Completions 协议。
-    OpenAiChatCompletions,
-    /// OpenAI Responses 协议。
-    OpenAiResponses,
-}
-
-impl ModelProtocol {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::OpenAiChatCompletions => "openai_chat_completions",
-            Self::OpenAiResponses => "openai_responses",
-        }
-    }
-}
+pub use agent_model::ModelProtocol;
 
 /// 已校验的模型传输超时配置。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -306,6 +290,7 @@ impl ResolvedModelConfig {
 ///
 /// 文件缺失使用明确的全局缺省值；无效文件不回退旧快照。模型是否可用由数据库模型准备判断。
 pub struct ResolvedConfig {
+    pub(super) collaboration: super::CollaborationConfig,
     pub(super) schema_version: u32,
     pub(super) transport: RuntimeModelTransportConfig,
     pub(super) generation: GenerationConfig,
@@ -324,6 +309,11 @@ pub struct VisionConfig {
 }
 
 impl ResolvedConfig {
+    /// 下一次协作发送按当前配置快照判定。
+    pub fn collaboration(&self) -> super::CollaborationConfig {
+        self.collaboration
+    }
+
     /// 当前配置 schema version。
     pub fn schema_version(&self) -> u32 {
         self.schema_version

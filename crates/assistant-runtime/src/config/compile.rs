@@ -53,6 +53,15 @@ pub fn compile_runtime_config(document: &str) -> ConfigCompilation {
         );
     }
 
+    let collaboration = raw.assistant.collaboration;
+    if !collaboration.valid_limits() {
+        return invalid_compilation(
+            Some(raw.schema_version),
+            ConfigIssueCode::InvalidLimit,
+            "assistant collaboration limits must be between 0 and 1000",
+        );
+    }
+
     // 全局策略会影响每一个新 Run，因此任何一个全局错误都必须让整份配置不可用。
     let global = match compile_global(
         &raw.runtime,
@@ -80,6 +89,7 @@ pub fn compile_runtime_config(document: &str) -> ConfigCompilation {
 
     let state = ConfigState::Ready;
     let resolved = ResolvedConfig {
+        collaboration,
         schema_version: raw.schema_version,
         transport: global.transport,
         generation: global.generation,

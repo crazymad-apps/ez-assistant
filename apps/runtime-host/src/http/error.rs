@@ -94,9 +94,13 @@ impl IntoResponse for HttpError {
 pub(super) fn runtime_status(code: RuntimeErrorCode) -> StatusCode {
     match code {
         RuntimeErrorCode::InvalidRequest
+        | RuntimeErrorCode::AssistantAvatarInvalid
+        | RuntimeErrorCode::AssistantChatReferenceInvalid
+        | RuntimeErrorCode::AssistantChannelCredentialsInvalid
         | RuntimeErrorCode::SkillNameInvalid
         | RuntimeErrorCode::McpConfigInvalid => StatusCode::BAD_REQUEST,
         RuntimeErrorCode::ScheduleExecutionNotFound
+        | RuntimeErrorCode::AssistantNotFound
         | RuntimeErrorCode::ScheduleNotFound
         | RuntimeErrorCode::SessionNotFound
         | RuntimeErrorCode::RunNotFound
@@ -110,7 +114,8 @@ pub(super) fn runtime_status(code: RuntimeErrorCode) -> StatusCode {
         RuntimeErrorCode::PluginOperationNotFound => StatusCode::NOT_FOUND,
         RuntimeErrorCode::GoalNotFound => StatusCode::NOT_FOUND,
         RuntimeErrorCode::ApprovalNotFound => StatusCode::NOT_FOUND,
-        RuntimeErrorCode::ScheduleBusy
+        RuntimeErrorCode::AssistantDeleting
+        | RuntimeErrorCode::ScheduleBusy
         | RuntimeErrorCode::SessionBusy
         | RuntimeErrorCode::SessionArchived
         | RuntimeErrorCode::UserMessageNotEditable
@@ -160,6 +165,7 @@ pub(super) fn runtime_status(code: RuntimeErrorCode) -> StatusCode {
         RuntimeErrorCode::BackgroundOutputUnavailable
         | RuntimeErrorCode::BackgroundCleanupUnconfirmed => StatusCode::SERVICE_UNAVAILABLE,
         RuntimeErrorCode::PluginPackageUnavailable => StatusCode::SERVICE_UNAVAILABLE,
+        RuntimeErrorCode::AssistantChannelUnreachable => StatusCode::BAD_GATEWAY,
         RuntimeErrorCode::PermissionFileInvalid | RuntimeErrorCode::ResourceNotPreviewable => {
             StatusCode::UNPROCESSABLE_ENTITY
         }

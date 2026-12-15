@@ -9,13 +9,10 @@ use std::{
 };
 
 use assistant_protocol::{
-    CancelRunRequest, DeviceCapabilitiesSnapshot, DeviceId, DevicePairingModeSnapshot,
-    OutputPreferenceSnapshot, SpeechServiceStatusSnapshot, SubmitInputMode, SubmitInputRequest,
+    DeviceCapabilitiesSnapshot, DeviceId, DevicePairingModeSnapshot, InputId,
+    OutputPreferenceSnapshot, RunId, SpeechServiceStatusSnapshot,
 };
-use assistant_runtime::{
-    DeviceInputSource, DeviceLifecycle, DevicePublicKey, InputChannelSource, InputModality,
-    NewPairedDevice, OutputPreference, SubmitSessionInputRequest,
-};
+use assistant_runtime::{DeviceLifecycle, DevicePublicKey, NewPairedDevice};
 use axum::{
     extract::{
         ConnectInfo, State, WebSocketUpgrade,
@@ -39,7 +36,7 @@ use super::{
     },
     gateway::{
         ConnectionCommand, DeviceGatewayError, GatewayShared, MAX_PAIRING_ATTEMPTS,
-        PairingDecision, PendingPairingRegistration, PlaybackPreparationResult,
+        PairingApproval, PairingDecision, PendingPairingRegistration, PlaybackPreparationResult,
     },
     protocol::{
         ApplicationPing, AuthChallenge, DeviceCommandResult, DeviceHello, DownlinkPcmFrame,
@@ -278,25 +275,16 @@ async fn run_pairing_wait_and_complete(
             ParsedPairingCredential::Spake2 { device_share },
             PairingDecision::ApproveSpake2 {
                 pairing_code,
-                display_name,
+                approval,
             },
         ) => {
-            complete_spake2_pairing(
-                socket,
-                shared,
-                hello,
-                device_share,
-                pairing_code,
-                display_name,
-            )
-            .await
+            complete_spake2_pairing(socket, shared, hello, device_share, pairing_code, approval)
+                .await
         }
         (
             ParsedPairingCredential::DirectConfirm { public_key },
-            PairingDecision::ApproveDirect { display_name },
-        ) => {
-            complete_direct_pairing(socket, shared, hello, &public_key, display_name, replay).await
-        }
+            PairingDecision::ApproveDirect { approval },
+        ) => complete_direct_pairing(socket, shared, hello, &public_key, approval, replay).await,
         _ => Err(ConnectionError::InvalidMessage),
     }
 }
@@ -356,7 +344,7 @@ async fn complete_spake2_pairing(
     hello: &PairingHello,
     device_share: Vec<u8>,
     pairing_code: String,
-    decision_display_name: Option<String>,
+    approval: PairingApproval,
 ) -> Result<(), ConnectionError> {
     let identity = shared.installation_identity().await?;
     let host_nonce = random_token(32)?;
@@ -438,15 +426,7 @@ async fn complete_spake2_pairing(
     let binding_mac = decode_base64(&commit.binding_mac, HMAC_SHA256_BYTES)?;
     keys.verify_binding_mac(b"device-commit", &commit_transcript, &binding_mac)?;
     verify_ed25519(&public_key, &commit_transcript, &signature)?;
-    finalize_paired_device(
-        socket,
-        shared,
-        hello,
-        device_id,
-        &public_key,
-        decision_display_name,
-    )
-    .await
+    finalize_paired_device(socket, shared, hello, device_id, &public_key, approval).await
 }
 
 async fn complete_direct_pairing(
@@ -454,7 +434,7 @@ async fn complete_direct_pairing(
     shared: &GatewayShared,
     hello: &PairingHello,
     public_key: &[u8],
-    decision_display_name: Option<String>,
+    approval: PairingApproval,
     replay: &mut MessageReplayWindow,
 ) -> Result<(), ConnectionError> {
     let identity = shared.installation_identity().await?;
@@ -499,15 +479,7 @@ async fn complete_direct_pairing(
         return close(socket, 1008, "pairing failed").await;
     }
 
-    finalize_paired_device(
-        socket,
-        shared,
-        hello,
-        device_id,
-        public_key,
-        decision_display_name,
-    )
-    .await
+    finalize_paired_device(socket, shared, hello, device_id, public_key, approval).await
 }
 
 fn resolve_pairing_device_id(
@@ -531,12 +503,14 @@ async fn finalize_paired_device(
     hello: &PairingHello,
     device_id: DeviceId,
     public_key: &[u8],
-    decision_display_name: Option<String>,
+    approval: PairingApproval,
 ) -> Result<(), ConnectionError> {
     let fingerprint = public_key_fingerprint(public_key);
     let public_key =
         DevicePublicKey::from_slice(public_key).ok_or(ConnectionError::InvalidMessage)?;
-    let display_name = decision_display_name.unwrap_or_else(|| hello.display_name.clone());
+    let display_name = approval
+        .display_name
+        .unwrap_or_else(|| hello.display_name.clone());
     let stored = match shared
         .runtime
         .register_paired_device(NewPairedDevice {
@@ -544,6 +518,7 @@ async fn finalize_paired_device(
             display_name,
             public_key,
             paired_at_ms: now_ms()?,
+            assistant_id: approval.assistant_id,
         })
         .await
     {
@@ -628,8 +603,7 @@ async fn authenticate_device(
             connection_id: connection_id.clone(),
             capabilities,
             output_preference: hello.output_preference,
-            speech_services: (speech_relay || hardware_enabled)
-                .then(|| shared.speech.status()),
+            speech_services: (speech_relay || hardware_enabled).then(|| shared.speech.status()),
         },
     )
     .await?;
@@ -1007,7 +981,7 @@ async fn authenticated_loop(
                                     send_wire_error(socket, "client_input_reused", Some(envelope.message_id), false).await?;
                                     continue;
                                 }
-                                match submit_text_input(shared, device_id, request).await {
+                                match submit_device_input(shared, device_id, &request.client_input_id, request.text).await {
                                     Ok(accepted) => {
                                         send_payload(socket, "input_accepted", &accepted).await?;
                                     }
@@ -1051,12 +1025,8 @@ async fn authenticated_loop(
                                 shared
                                     .interrupt_playbacks(Some(device_id), "interrupted_by_input")
                                     .await;
+                                // v0.37.0：开口说话只停播报；新的一句作为新消息，由 Runtime 打断当前执行。
                                 if voice_turn.lock().await.is_none() {
-                                    if let Err(error) = cancel_active_controller_run(shared.runtime.as_ref()).await {
-                                        let (code, recoverable) = input_error(&error);
-                                        send_wire_error(socket, code, Some(envelope.message_id.clone()), recoverable).await?;
-                                        continue;
-                                    }
                                     *voice_turn.lock().await = Some(VoiceTurnAggregation::new(
                                         request.client_input_id.clone(),
                                         request.output_preference,
@@ -1225,10 +1195,8 @@ async fn authenticated_loop(
                                         && active.stream_id() == Some(request.stream_id)
                                 });
                                 if matches || wildcard {
+                                    // v0.37.0：取消只停该连接的播报，不停助理的执行。
                                     cancel_playback(socket, &mut playback, "cancelled").await?;
-                                    // Stop the active controller run too so long-text `speak` stops
-                                    // generating and queueing subsequent TTS segments.
-                                    let _ = cancel_active_controller_run(shared.runtime.as_ref()).await;
                                 } else {
                                     send_wire_error(socket, "playback_not_active", Some(envelope.message_id), true).await?;
                                 }
@@ -1873,8 +1841,8 @@ async fn cancel_playback(
 }
 
 fn playback_due_sequence_target(elapsed: Duration) -> u32 {
-    let elapsed_frames =
-        u32::try_from(elapsed.as_millis() / PLAYBACK_FRAME_INTERVAL.as_millis()).unwrap_or(u32::MAX);
+    let elapsed_frames = u32::try_from(elapsed.as_millis() / PLAYBACK_FRAME_INTERVAL.as_millis())
+        .unwrap_or(u32::MAX);
     PLAYBACK_INITIAL_BURST_FRAMES.saturating_add(elapsed_frames)
 }
 
@@ -2260,10 +2228,7 @@ impl VoiceTurnAggregation {
 ///
 /// 空聚合没有任何可提交事实，直接清除；已有分段则重新启动 commit deadline。该转换只修改
 /// Gateway 的易失聚合状态，不提交 Runtime Input，也不取消已经运行的 ASR。
-fn resume_or_clear_voice_turn(
-    aggregation: &mut Option<VoiceTurnAggregation>,
-    delay: Duration,
-) {
+fn resume_or_clear_voice_turn(aggregation: &mut Option<VoiceTurnAggregation>, delay: Duration) {
     if aggregation
         .as_ref()
         .is_some_and(VoiceTurnAggregation::is_empty)
@@ -2372,12 +2337,11 @@ async fn process_voice_turn(
         }
     };
     let submission_started = Instant::now();
-    match submit_speech_input(
-        shared.runtime.as_ref(),
+    match submit_device_input(
+        shared,
         device_id,
         &completed.logical_client_input_id,
         transcript,
-        completed.output_preference,
     )
     .await
     {
@@ -2467,6 +2431,7 @@ async fn recognize_segment(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_segment_recognition(
     shared: &GatewayShared,
     device_id: DeviceId,
@@ -2545,56 +2510,34 @@ async fn settle_recognition_outcome(
     }
 }
 
-async fn cancel_active_controller_run(
-    runtime: &assistant_runtime::AssistantRuntime,
-) -> Result<bool, assistant_runtime::RuntimeError> {
-    let session = route_device_channel(runtime).await?;
-    let session_id = session.session_id;
-    let Some(run_id) = session.active_run_id else {
-        return Ok(false);
-    };
-    runtime
-        .cancel_run(CancelRunRequest { session_id, run_id })
-        .await?;
-    Ok(true)
-}
-
-async fn submit_speech_input(
-    runtime: &assistant_runtime::AssistantRuntime,
+/// v0.37.0：终端一句话（文字或语音转写）并入所属助理的主人私聊。
+///
+/// 受理回执的输入 ID 与关联 ID 取私聊消息 ID；网关记下关联 ID，助理随后的回复以它推给终端。
+async fn submit_device_input(
+    shared: &GatewayShared,
     device_id: &DeviceId,
     client_input_id: &str,
-    transcript: String,
-    output_preference: OutputPreferenceSnapshot,
+    text: String,
 ) -> Result<InputAccepted, assistant_runtime::RuntimeError> {
-    let target = route_device_channel(runtime).await?;
-    let session_id = target.session_id;
-    let variant = target.current_variant;
-    let result = runtime
-        .submit_session_input(SubmitSessionInputRequest {
-            input: SubmitInputRequest {
-                delivery: Default::default(),
-                session_id,
-                message: transcript,
-                variant,
-                mode: SubmitInputMode::Normal,
-                attachment_ids: Vec::new(),
-                quotes: Vec::new(),
-                skill_name: None,
-                mcp_server_key: None,
-                idempotency_key: None,
-            },
-            source: InputChannelSource::Device(DeviceInputSource {
-                device_id: device_id.clone(),
-                client_input_id: client_input_id.to_owned(),
-                modality: InputModality::SpeechTranscript,
-                requested_output: output_preference_from_snapshot(output_preference),
-            }),
+    let message = shared
+        .runtime
+        .accept_device_message(assistant_runtime::DeviceInbound {
+            device_id: device_id.clone(),
+            client_input_id: client_input_id.to_owned(),
+            text,
         })
         .await?;
-    Ok(InputAccepted::from_submission(
-        client_input_id.to_owned(),
-        result,
-    ))
+    let invalid = |_| assistant_runtime::RuntimeError::InternalStateUnavailable {
+        component: "device input receipt",
+    };
+    let run_id = RunId::new(message.message_id.as_str()).map_err(invalid)?;
+    shared.set_interaction(device_id, run_id.clone()).await;
+    Ok(InputAccepted {
+        client_input_id: client_input_id.to_owned(),
+        input_id: InputId::new(message.message_id.as_str()).map_err(invalid)?,
+        run_id: Some(run_id),
+        queue_state: "accepted".to_owned(),
+    })
 }
 
 fn validate_listen_start(request: &ListenStart) -> Result<(), ConnectionError> {
@@ -2669,52 +2612,6 @@ fn speech_error(error: SpeechServiceError) -> (&'static str, bool) {
     }
 }
 
-async fn submit_text_input(
-    shared: &GatewayShared,
-    device_id: &DeviceId,
-    request: TextInput,
-) -> Result<InputAccepted, assistant_runtime::RuntimeError> {
-    let target = route_device_channel(shared.runtime.as_ref()).await?;
-    let session_id = target.session_id;
-    let variant = target.current_variant;
-    let result = shared
-        .runtime
-        .submit_session_input(SubmitSessionInputRequest {
-            input: SubmitInputRequest {
-                delivery: Default::default(),
-                session_id,
-                message: request.text,
-                variant,
-                mode: SubmitInputMode::Normal,
-                attachment_ids: Vec::new(),
-                quotes: Vec::new(),
-                skill_name: None,
-                mcp_server_key: None,
-                idempotency_key: None,
-            },
-            source: InputChannelSource::Device(DeviceInputSource {
-                device_id: device_id.clone(),
-                client_input_id: request.client_input_id.clone(),
-                modality: InputModality::Text,
-                requested_output: output_preference_from_snapshot(request.output_preference),
-            }),
-        })
-        .await?;
-    Ok(InputAccepted::from_submission(
-        request.client_input_id,
-        result,
-    ))
-}
-
-/// 本版本 Device Channel 的 Host 路由策略：选择当前活动 Controller Session。
-///
-/// Router 每次读取 Runtime 权威 Session 投影，不在 Gateway 内缓存 Session ID 或角色状态。
-async fn route_device_channel(
-    runtime: &assistant_runtime::AssistantRuntime,
-) -> Result<assistant_protocol::SessionSummary, assistant_runtime::RuntimeError> {
-    runtime.controller_summary().await
-}
-
 fn validate_text_input(request: &TextInput) -> Result<(), ConnectionError> {
     if request.client_input_id.trim().is_empty()
         || request.client_input_id.len() > MAX_CLIENT_INPUT_ID_BYTES
@@ -2726,17 +2623,10 @@ fn validate_text_input(request: &TextInput) -> Result<(), ConnectionError> {
     Ok(())
 }
 
-fn output_preference_from_snapshot(preference: OutputPreferenceSnapshot) -> OutputPreference {
-    match preference {
-        OutputPreferenceSnapshot::Text => OutputPreference::Text,
-        OutputPreferenceSnapshot::Audio => OutputPreference::Audio,
-        OutputPreferenceSnapshot::TextAndAudio => OutputPreference::TextAndAudio,
-    }
-}
-
 fn input_error(error: &assistant_runtime::RuntimeError) -> (&'static str, bool) {
     match error {
-        assistant_runtime::RuntimeError::ControllerUnavailable => ("controller_unavailable", true),
+        // 终端未加入助理不是暂时故障，设备不应自动重试。
+        assistant_runtime::RuntimeError::DeviceUnassigned => ("device_unassigned", false),
         assistant_runtime::RuntimeError::RuntimeNotRunning { .. } => ("runtime_unavailable", true),
         _ => ("input_rejected", true),
     }
@@ -2952,9 +2842,21 @@ mod tests {
         let token1 = CancellationToken::new();
         let token2 = CancellationToken::new();
         let token3 = CancellationToken::new();
-        assert!(reserve_playback(&mut queue, "run-1-s1".to_owned(), token1.clone()));
-        assert!(reserve_playback(&mut queue, "run-1-s2".to_owned(), token2.clone()));
-        assert!(reserve_playback(&mut queue, "run-1-s3".to_owned(), token3.clone()));
+        assert!(reserve_playback(
+            &mut queue,
+            "run-1-s1".to_owned(),
+            token1.clone()
+        ));
+        assert!(reserve_playback(
+            &mut queue,
+            "run-1-s2".to_owned(),
+            token2.clone()
+        ));
+        assert!(reserve_playback(
+            &mut queue,
+            "run-1-s3".to_owned(),
+            token3.clone()
+        ));
         queue
             .front_mut()
             .expect("front")
@@ -3516,7 +3418,9 @@ mod tests {
                 let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind WSS");
                 listener.set_nonblocking(true).expect("nonblocking WSS");
                 let addr = listener.local_addr().expect("WSS addr");
-                handle.seed_test_identity(identity.clone(), addr.port()).await;
+                handle
+                    .seed_test_identity(identity.clone(), addr.port())
+                    .await;
                 let tls = RustlsConfig::from_pem(
                     identity.certificate_pem.clone(),
                     identity.private_key_pem.clone(),
@@ -3732,6 +3636,7 @@ mod tests {
                     pairing_request_id: request_id.to_owned(),
                     pairing_code: None,
                     display_name: None,
+                    assistant_id: None,
                 })
                 .await
                 .expect("confirm direct pairing");
@@ -3998,6 +3903,7 @@ mod tests {
                     pairing_request_id: req_id.to_owned(),
                     pairing_code: Some(SecretValue::new(pairing_code.to_owned())),
                     display_name: Some("Legacy Renamed".to_owned()),
+                    assistant_id: None,
                 })
                 .await
                 .expect("confirm spake2");
@@ -4675,6 +4581,7 @@ mod tests {
                 .connect_discovered_device(ConnectDiscoveredDeviceRequest {
                     discovery_id: discovery_id.to_owned(),
                     display_name: Some("书房 Mosaico".to_owned()),
+                    assistant_id: None,
                 })
                 .await
                 .expect("connect discovered device");
@@ -4714,7 +4621,10 @@ mod tests {
             )
             .await;
             assert_eq!(
-                recv_envelope(&mut rogue_ws).await.expect("pending").message_type,
+                recv_envelope(&mut rogue_ws)
+                    .await
+                    .expect("pending")
+                    .message_type,
                 "pairing_pending"
             );
             let rogue_snapshot = harness.handle.snapshot().await.expect("rogue snapshot");
@@ -4790,7 +4700,8 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn wss_connect_discovered_device_approves_existing_pending_and_allows_repair_after_revoke() {
+        async fn wss_connect_discovered_device_approves_existing_pending_and_allows_repair_after_revoke()
+         {
             let harness = TestGatewayHarness::start().await;
             let device_key = SigningKey::from_bytes(&[73_u8; 32]);
             let device_pub = device_key.verifying_key().to_bytes();
@@ -4806,6 +4717,7 @@ mod tests {
                     display_name: "Mosaico-5BF0".to_owned(),
                     public_key: DevicePublicKey::new(device_pub),
                     paired_at_ms: 1_000,
+                    assistant_id: None,
                 })
                 .await
                 .expect("seed initial paired device");
@@ -4864,6 +4776,7 @@ mod tests {
                 .connect_discovered_device(ConnectDiscoveredDeviceRequest {
                     discovery_id: discovery_id.to_owned(),
                     display_name: None,
+                    assistant_id: None,
                 })
                 .await
                 .expect("connect discovered approves existing pending");
@@ -4990,6 +4903,7 @@ mod tests {
                     display_name: "Mosaico-5BF0".to_owned(),
                     public_key: DevicePublicKey::new(public_key),
                     paired_at_ms: 1000,
+                    assistant_id: None,
                 })
                 .await
                 .expect("register paired device");
@@ -5047,7 +4961,10 @@ mod tests {
             let conn = snap.devices[0].connection.as_ref().expect("online");
             let console = conn.console.as_ref().expect("native console snapshot");
             assert_eq!(console.api_prefix, "/api/v1");
-            assert_eq!(console.mode, assistant_protocol::DeviceConsoleModeSnapshot::Native);
+            assert_eq!(
+                console.mode,
+                assistant_protocol::DeviceConsoleModeSnapshot::Native
+            );
             assert!(console.direct_url.is_none());
             assert!(harness.handle.has_native_console(&device_id).await);
             assert_eq!(conn.mcp_server_keys.len(), 1);
@@ -5109,7 +5026,9 @@ mod tests {
                         "wake_config_sync" => {
                             let sync: crate::device::protocol::WakeConfigSyncRequest =
                                 decode_payload(env);
-                            if sync.config.mode == crate::device::protocol::WakeMode::VoiceprintDirect {
+                            if sync.config.mode
+                                == crate::device::protocol::WakeMode::VoiceprintDirect
+                            {
                                 saw_wake_sync = true;
                             }
                             send_json(
@@ -5195,8 +5114,7 @@ mod tests {
             let cmd_bytes = axum::body::to_bytes(cmd_res.into_body(), 1024 * 1024)
                 .await
                 .expect("cmd bytes");
-            let cmd_json: serde_json::Value =
-                serde_json::from_slice(&cmd_bytes).expect("cmd json");
+            let cmd_json: serde_json::Value = serde_json::from_slice(&cmd_bytes).expect("cmd json");
             assert_eq!(cmd_json["ok"], true);
 
             // 2b. Loopback MCP endpoint enforces Bearer auth, dispatches tools/call over WSS, and enforces ACL
@@ -5374,6 +5292,7 @@ mod tests {
                     display_name: "Mosaico-CAM".to_owned(),
                     public_key: DevicePublicKey::new(public_key),
                     paired_at_ms: 1000,
+                    assistant_id: None,
                 })
                 .await
                 .expect("register paired device");
@@ -5436,8 +5355,8 @@ mod tests {
                 .expect("https client");
             let media_endpoint = format!("https://127.0.0.1:{}/device/media", harness.addr.port());
             let jpeg_bytes: Vec<u8> = vec![
-                0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F', 0x00, 0x01, 0x01,
-                0xFF, 0xD9,
+                0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F', 0x00, 0x01, 0x01, 0xFF,
+                0xD9,
             ];
             let body_sha: [u8; 32] = Sha256::digest(&jpeg_bytes).into();
 
@@ -5517,10 +5436,8 @@ mod tests {
                             .expect("media upload");
                         assert_eq!(up_resp.status(), reqwest::StatusCode::CREATED);
                         let up_json: Value = up_resp.json().await.expect("upload json");
-                        let media_url = up_json["media_url"]
-                            .as_str()
-                            .expect("media_url")
-                            .to_owned();
+                        let media_url =
+                            up_json["media_url"].as_str().expect("media_url").to_owned();
 
                         // Replay with the exact same nonce must be rejected with 409 Conflict
                         let replay_resp = https_client_bg
@@ -5544,8 +5461,9 @@ mod tests {
                             &DeviceCommandResult {
                                 command_id: req.command_id,
                                 ok: true,
-                                result_json: r#"{"width":480,"height":480,"bytes":15,"sensor":"SC101IOT"}"#
-                                    .to_owned(),
+                                result_json:
+                                    r#"{"width":480,"height":480,"bytes":15,"sensor":"SC101IOT"}"#
+                                        .to_owned(),
                                 media_url,
                                 error_code: String::new(),
                                 error_message: String::new(),
@@ -5574,7 +5492,9 @@ mod tests {
                 .json()
                 .await
                 .expect("tools/list json");
-            let tools = list_resp["result"]["tools"].as_array().expect("tools array");
+            let tools = list_resp["result"]["tools"]
+                .as_array()
+                .expect("tools array");
             assert!(tools.iter().any(|t| t["name"] == "device.camera_capture"));
 
             let call_resp: Value = http_client
@@ -5601,9 +5521,8 @@ mod tests {
                 .expect("content blocks");
             assert_eq!(content.len(), 2);
             assert_eq!(content[0]["type"], "text");
-            let meta: Value =
-                serde_json::from_str(content[0]["text"].as_str().expect("meta text"))
-                    .expect("meta json");
+            let meta: Value = serde_json::from_str(content[0]["text"].as_str().expect("meta text"))
+                .expect("meta json");
             assert_eq!(meta["sensor"], "SC101IOT");
             let media_url = meta["media_url"].as_str().expect("media_url");
             assert!(media_url.starts_with("/device/media/dev-mosaico-cam/"));

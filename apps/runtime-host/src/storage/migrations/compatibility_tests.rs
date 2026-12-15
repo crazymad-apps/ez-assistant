@@ -287,7 +287,7 @@ fn compatible_later_release_preserves_floor_and_declining_manifest_is_rejected()
 }
 
 #[test]
-fn nonempty_journal_and_changed_file_identity_are_rejected_without_recovery() {
+fn changed_file_identity_is_rejected_and_stale_journal_is_recovered() {
     let home = tempfile::tempdir().unwrap();
     migrate(home.path(), "0.25.2", &manifest()).unwrap();
     preserve_before_fault(home.path());
@@ -309,15 +309,19 @@ fn nonempty_journal_and_changed_file_identity_are_rejected_without_recovery() {
         ));
     }
 
-    fs::write(
-        path.with_file_name(format!("{DATABASE_FILE}-journal")),
-        [0; 512],
-    )
-    .unwrap();
-    let before = snapshot(home.path());
-    assert!(matches!(
-        migrate(home.path(), "0.25.2", &manifest()),
-        Err(MigrationError::UnsafeJournal)
-    ));
-    assert_eq!(snapshot(home.path()), before);
+    // 进程中断残留、头部未同步的 rollback journal 不是 hot：主库未被改动。准入前交给 SQLite
+    // 清理后照常通过准入，库内容与升级账本不变（2026-11-30 用户确认取代原「一律拒绝」）。
+    let journal = path.with_file_name(format!("{DATABASE_FILE}-journal"));
+    fs::write(&journal, [0; 512]).unwrap();
+    let ledger = |home: &Path| {
+        open(home)
+            .query_row("SELECT COUNT(*) FROM database_compatibility", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap()
+    };
+    let before = ledger(home.path());
+    migrate(home.path(), "0.25.2", &manifest()).unwrap();
+    assert!(!journal.exists());
+    assert_eq!(ledger(home.path()), before);
 }

@@ -63,6 +63,7 @@ impl ReadFileToolConfig {
 
 /// `read_file` 标准工具壳。
 pub struct FsReadTool {
+    read_source: Option<std::sync::Arc<dyn crate::FileReadSource>>,
     fs: Arc<dyn FileSystemTool>,
     resolver: SessionPathResolver,
     config: ReadFileToolConfig,
@@ -81,6 +82,15 @@ pub struct ReadFileInput {
 }
 
 impl FsReadTool {
+    /// 绑定宿主提供的受限读取来源，继续按模型给出的逻辑路径授权。
+    pub fn with_read_source(
+        mut self,
+        source: Option<std::sync::Arc<dyn crate::FileReadSource>>,
+    ) -> Self {
+        self.read_source = source;
+        self
+    }
+
     /// 用文件能力、Session 路径解析器和分页配置装配工具壳。
     pub fn new(
         fs: Arc<dyn FileSystemTool>,
@@ -88,6 +98,7 @@ impl FsReadTool {
         config: ReadFileToolConfig,
     ) -> Self {
         Self {
+            read_source: None,
             fs,
             resolver,
             config,
@@ -152,14 +163,27 @@ impl Tool for FsReadTool {
 
     fn execute<'a>(
         &'a self,
-        input: Self::ResolvedInput,
+        mut input: Self::ResolvedInput,
         context: ToolContext,
     ) -> ToolExecuteFuture<'a, Self::Output> {
         Box::pin(async move {
-            self.fs
+            let logical = if let Some(source) = &self.read_source {
+                let physical = source
+                    .source(&input.path)
+                    .ok_or_else(|| ToolError::invalid_input("file read outside allowed sources"))?;
+                Some(std::mem::replace(&mut input.path, physical))
+            } else {
+                None
+            };
+            let mut result = self
+                .fs
                 .read(input, file_context(context))
                 .await
-                .map_err(map_fs_error)
+                .map_err(map_fs_error)?;
+            if let Some(logical) = logical {
+                result.path = logical;
+            }
+            Ok(result)
         })
     }
 }

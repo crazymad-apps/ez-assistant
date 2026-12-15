@@ -1,4 +1,4 @@
-use assistant_protocol::{ContextPage, ScheduleId, ScheduleSettings};
+use assistant_protocol::{ContextPage, ScheduleId, ScheduleOwner, ScheduleSettings};
 
 /// 用户 Store 的计划定义。配置沿用版本化的计划契约，下一次时间由 Runtime 按设备日历派生。
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -6,6 +6,8 @@ pub struct StoredSchedule {
     pub deleting: bool,
     pub once_triggered: bool,
     pub schedule_id: ScheduleId,
+    /// 创建时确定的归属；替换定义时 Store 不改写此字段。
+    pub owner: ScheduleOwner,
     pub settings: ScheduleSettings,
     pub next_due_at_ms: Option<i64>,
 }

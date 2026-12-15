@@ -1,20 +1,16 @@
 //! 冷扫描与 Journal 共用的执行窗口归并；只保留最近有效压缩点之后的正文。
 
-use std::collections::BTreeMap;
-
 use agent_types::{
     AssistantPart, ConversationMessage, ConversationSnapshot, ProviderContextEffect,
 };
 
-use crate::{StoreError, StoreErrorKind, context_compaction::memory::PinnedMemoryContext};
+use crate::{StoreError, StoreErrorKind};
 
 /// 从可靠历史顺序恢复、随后由 Journal 独占维护的当前执行上下文。
-/// 不持久化第二份正文；旧正文在有效压缩点立即释放，必要的净记忆与能力状态单独归并。
+/// 不持久化第二份正文；旧正文在有效压缩点立即释放。
 #[derive(Clone, Debug, Default)]
 pub struct ExecutionWindow {
     pub(crate) conversation: ConversationSnapshot,
-    memory: PinnedMemoryContext,
-    capabilities: BTreeMap<String, String>,
     pub(crate) artifacts: crate::artifact::ArtifactProjection,
     pub(crate) file_references: Vec<assistant_protocol::ConversationFileReference>,
     pending_files: Option<agent_types::AssistantMessage>,
@@ -40,7 +36,6 @@ impl ExecutionWindow {
         if message.is_host_notice() {
             return Ok(());
         }
-        self.memory.push(&message).map_err(context_error)?;
         self.artifacts.push(&message);
         match &message {
             ConversationMessage::Assistant(assistant) => {
@@ -62,19 +57,6 @@ impl ExecutionWindow {
             _ => self.pending_files = None,
         }
 
-        if let ConversationMessage::User(user) = &message {
-            for part in &user.parts {
-                if let agent_types::UserPart::InternalContext(part) = part
-                    && matches!(
-                        part.kind.as_str(),
-                        "mcp_server_directory" | "mcp_server_selection" | "shell_environment"
-                    )
-                {
-                    self.capabilities
-                        .insert(part.kind.clone(), part.text.clone());
-                }
-            }
-        }
         if trim {
             let prefix = self
                 .conversation
@@ -130,7 +112,6 @@ impl ExecutionWindow {
             .conversation
             .project_provider_context()
             .map_err(context_error)?;
-        self.instructions()?;
         Ok(())
     }
 
@@ -141,17 +122,6 @@ impl ExecutionWindow {
         }
         window.finish()?;
         Ok(window)
-    }
-
-    pub(crate) fn instructions(&self) -> Result<Vec<String>, StoreError> {
-        let mut instructions: Vec<_> = self
-            .memory
-            .render()
-            .map_err(context_error)?
-            .into_iter()
-            .collect();
-        instructions.extend(self.capabilities.values().cloned());
-        Ok(instructions)
     }
 }
 
