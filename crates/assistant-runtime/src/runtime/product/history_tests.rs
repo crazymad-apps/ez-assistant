@@ -119,6 +119,7 @@ fn file_input_source_projects_device_and_proxy_labels_without_runtime_input_reco
             source_run_id: RunId::new("actual-run").unwrap(),
             source_goal_id: None,
             source_run_status: assistant_protocol::RunStatus::Failed,
+            has_delivery: false,
         },
         reply_route: crate::ReplyRoute::SessionDefault,
     });

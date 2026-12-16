@@ -1357,7 +1357,13 @@ async fn run_queue(context: QueueDriverContext, session: Arc<SessionController>)
                         }
                         // Store 已成功时不能把旧投影走进普通终态落盘；保留控制供进程级恢复。
                         Err(error) if error.is_committed() => {
-                            fault_driver(&session);
+                            fault_driver_with_error(
+                                &context,
+                                &session,
+                                "committed_execution_error",
+                                Some(&next.2),
+                                &error,
+                            );
                             return;
                         }
                         Err(error) => break (None, Some(error.to_protocol_info())),
@@ -1411,17 +1417,28 @@ async fn run_queue(context: QueueDriverContext, session: Arc<SessionController>)
                     Ok(settlement) => {
                         publish_settlement_events(&context, &session, settlement);
                     }
-                    Err(_) => fault_driver(&session),
+                    Err(error) => {
+                        fault_driver_with_error(
+                            &context,
+                            &session,
+                            "settle_run",
+                            Some(&next.2),
+                            &error,
+                        );
+                    }
                 }
                 continue;
             }
             Err(error) => Some(error.to_protocol_info()),
         };
-        if claim_first_input(&context, &session, &next.1, &next.2, None)
-            .await
-            .is_err()
-        {
-            fault_driver(&session);
+        if let Err(error) = claim_first_input(&context, &session, &next.1, &next.2, None).await {
+            fault_driver_with_error(
+                &context,
+                &session,
+                "claim_first_input",
+                Some(&next.2),
+                &error,
+            );
             return;
         }
         fail_before_start(
@@ -1817,9 +1834,18 @@ async fn fail_before_start(
     } else {
         Ok(None)
     };
-    let Ok(proxy_report) = proxy_report else {
-        fault_driver(session);
-        return;
+    let proxy_report = match proxy_report {
+        Ok(report) => report,
+        Err(error) => {
+            fault_driver_with_error(
+                context,
+                session,
+                "fail_before_start.prepare_proxy_report",
+                Some(run_id),
+                &error,
+            );
+            return;
+        }
     };
     let Some((queued_user_message, target)) = session.lock_state().ok().and_then(|state| {
         let run = state.runs.get(run_id)?;
@@ -1880,9 +1906,18 @@ async fn fail_before_start(
             finished_at_ms: finished_at,
         })
         .await;
-    let Ok(stored_result) = stored_result else {
-        fault_driver(session);
-        return;
+    let stored_result = match stored_result {
+        Ok(result) => result,
+        Err(error) => {
+            fault_driver_with_error(
+                context,
+                session,
+                "fail_before_start.settle_run",
+                Some(run_id),
+                &error,
+            );
+            return;
+        }
     };
     let committed_messages = queued_user_message
         .into_iter()
@@ -1978,9 +2013,15 @@ async fn fail_before_start(
         });
     // 源 Run 的 Store 和内存终态均已完成，且未持有源状态锁；此后才进入主控 Session 投影。
     if let Some(report) = stored_result.accepted_proxy_report
-        && controller.project_controller_report(report).await.is_err()
+        && let Err(error) = controller.project_controller_report(report).await
     {
-        fault_driver(session);
+        fault_driver_with_error(
+            context,
+            session,
+            "fail_before_start.project_controller_report",
+            Some(run_id),
+            &error,
+        );
     }
 }
 
@@ -1988,6 +2029,32 @@ fn finish_driver(session: &SessionController) {
     if let Ok(mut state) = session.lock_state() {
         state.is_queue_driver_running = false;
     }
+}
+
+fn fault_driver_with_error(
+    context: &QueueDriverContext,
+    session: &SessionController,
+    stage: &str,
+    run_id: Option<&assistant_protocol::RunId>,
+    error: &dyn std::fmt::Display,
+) {
+    match run_id {
+        Some(run_id) => eprintln!(
+            "[assistant-runtime] session faulted: session={} run={} stage={} error={error}",
+            session.id().as_str(),
+            run_id.as_str(),
+            stage,
+        ),
+        None => eprintln!(
+            "[assistant-runtime] session faulted: session={} stage={} error={error}",
+            session.id().as_str(),
+            stage,
+        ),
+    }
+    fault_driver(session);
+    let _ = context.events.send(RuntimeEvent::SessionChanged {
+        session_id: session.id().clone(),
+    });
 }
 
 fn fault_driver(session: &SessionController) {

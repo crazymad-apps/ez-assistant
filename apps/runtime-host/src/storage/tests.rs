@@ -1097,6 +1097,7 @@ fn proxy_report_is_accepted_atomically_with_source_run_settlement() {
                 source_run_id: source_run_id.clone(),
                 source_goal_id: None,
                 source_run_status: RunStatus::Completed,
+                has_delivery: false,
             },
             reply_route: assistant_runtime::ReplyRoute::SessionDefault,
         }),
@@ -1156,6 +1157,214 @@ fn proxy_report_is_accepted_atomically_with_source_run_settlement() {
         assistant_runtime::StoredInputState::Queued
     );
     assert_eq!(recovered_report.cross_session, report_input.cross_session);
+}
+
+#[test]
+fn assistant_work_proxy_report_with_delivery_succeeds_when_queue_is_non_empty() {
+    let temporary = TempDir::new().expect("tempdir");
+    let mut engine = StorageEngine::open(temporary.path()).expect("open engine");
+    let assistant_id = assistant_protocol::AssistantId::new("a-delivery-queue").expect("assistant");
+    let controller_session_id = session_id("s-delivery-controller");
+    let source_session_id = session_id("s-delivery-work");
+    engine
+        .connection
+        .execute(
+            "INSERT INTO assistants(assistant_id,name,specialist_agents_json,capabilities_json,created_at_ms,updated_at_ms)
+             VALUES (?1,'Alex','[]','{}',1,1)",
+            [assistant_id.as_str()],
+        )
+        .expect("insert assistant");
+    let mut controller = new_session(controller_session_id.as_str(), &engine.sessions_directory);
+    controller.role = SessionRole::Controller;
+    engine
+        .create_session(controller)
+        .expect("create controller");
+    engine
+        .create_session(new_session(
+            source_session_id.as_str(),
+            &engine.sessions_directory,
+        ))
+        .expect("create work session");
+    engine
+        .connection
+        .execute(
+            "UPDATE sessions SET assistant_id=?1 WHERE session_id IN (?2, ?3)",
+            params![
+                assistant_id.as_str(),
+                controller_session_id.as_str(),
+                source_session_id.as_str()
+            ],
+        )
+        .expect("bind sessions to assistant");
+
+    let source_input_id = InputId::new("i-work-active").expect("input id");
+    let source_run_id = run_id("r-work-active");
+    let source_message = raw_user_message("m-work-active", "find reference images");
+    engine
+        .accept_and_claim_input(
+            NewStoredInput {
+                feedback_answer: None,
+                agent_shell_target: None,
+                input_id: source_input_id.clone(),
+                session_id: source_session_id.clone(),
+                idempotency_key: None,
+                agent_variant: assistant_protocol::AgentVariant::Build,
+                origin: InputOrigin::User,
+                goal_binding: None,
+                cross_session: None,
+                channel_source: Some(desktop_channel_source()),
+                skill_activation: None,
+                mcp_selection: None,
+                message: source_message.clone(),
+                new_goal: None,
+                resumed_goal: None,
+                generated_title: None,
+                accepted_at_ms: 10,
+            },
+            source_run_id.clone(),
+            assistant_protocol::ApprovalMode::Auto,
+        )
+        .expect("accept active work input");
+    engine
+        .commit_user_message(UserMessageCommit {
+            context_management_mode: agent_model::ContextManagementMode::LocalSummary,
+            shell: None,
+            operation_id: "commit-work-active".to_owned(),
+            input_id: source_input_id,
+            run_id: source_run_id.clone(),
+            session_id: source_session_id.clone(),
+            message: Some(source_message),
+            reasoning_effort: None,
+            created_at_ms: 11,
+        })
+        .expect("start work run");
+
+    // 模拟用户在工作会话执行期间发来催促，形成排在当前 Run 之后的 queued Input。
+    let queued_input_id = InputId::new("i-work-queued-nudge").expect("queued input id");
+    engine
+        .accept_input(NewStoredInput {
+            feedback_answer: None,
+            agent_shell_target: None,
+            input_id: queued_input_id.clone(),
+            session_id: source_session_id.clone(),
+            idempotency_key: None,
+            agent_variant: assistant_protocol::AgentVariant::Build,
+            origin: InputOrigin::User,
+            goal_binding: None,
+            cross_session: None,
+            channel_source: Some(desktop_channel_source()),
+            skill_activation: None,
+            mcp_selection: None,
+            message: raw_user_message("m-work-queued-nudge", "找到了吗，快点"),
+            new_goal: None,
+            resumed_goal: None,
+            generated_title: None,
+            accepted_at_ms: 12,
+        })
+        .expect("queue follow-up nudge");
+
+    let build_report = |has_delivery: bool| {
+        let mut report_message = raw_user_message("m-delivery-report", "Work session delivery");
+        report_message.origin = UserMessageOrigin::Runtime;
+        report_message.parts.push(UserPart::InternalContext(
+            InternalContextPart::new(
+                PartId::new("p-delivery-report").expect("part id"),
+                "b-delivery-report",
+                "proxy_report",
+                "stable delivery report",
+            )
+            .expect("report source"),
+        ));
+        NewStoredInput {
+            feedback_answer: None,
+            agent_shell_target: None,
+            input_id: InputId::new("i-delivery-report").expect("input id"),
+            session_id: controller_session_id.clone(),
+            idempotency_key: Some(IdempotencyKey::new("delivery-report-key").expect("key")),
+            agent_variant: assistant_protocol::AgentVariant::Build,
+            origin: InputOrigin::Runtime,
+            goal_binding: None,
+            cross_session: Some(CrossSessionInputEnvelope {
+                chain_id: None,
+                binding: CrossSessionInputBinding::ProxyReport {
+                    source_session_id: source_session_id.clone(),
+                    source_run_id: source_run_id.clone(),
+                    source_goal_id: None,
+                    source_run_status: RunStatus::Completed,
+                    has_delivery,
+                },
+                reply_route: assistant_runtime::ReplyRoute::SessionDefault,
+            }),
+            channel_source: None,
+            skill_activation: None,
+            mcp_selection: None,
+            message: report_message,
+            new_goal: None,
+            resumed_goal: None,
+            generated_title: None,
+            accepted_at_ms: 13,
+        }
+    };
+
+    // 无交付且队列非空、无待答问题时仍应被拒绝，保持原有约束。
+    let rejected = engine
+        .settle_run(StoredRunSettlement {
+            operation_id: "settle-work-notice-rejected".to_owned(),
+            run_id: source_run_id.clone(),
+            session_id: source_session_id.clone(),
+            status: RunStatus::Completed,
+            cancel_requested: false,
+            error: None,
+            queued_user_message: None,
+            messages: vec![assistant_message("m-work-done", "done")],
+            message_step: Some(1),
+            goal_effect: None,
+            proxy_report: Some(Box::new(build_report(false))),
+            finished_at_ms: 13,
+        })
+        .expect_err(
+            "notice proxy report without delivery must still be rejected when queue is non-empty",
+        );
+    assert_eq!(rejected.kind(), assistant_runtime::StoreErrorKind::Conflict);
+
+    // 携带 report_to_controller 交付正文时，即使队列中存在后续排队输入也必须成功结算并送达主控。
+    let report_input = build_report(true);
+    let settled = engine
+        .settle_run(StoredRunSettlement {
+            operation_id: "settle-work-delivery-accepted".to_owned(),
+            run_id: source_run_id,
+            session_id: source_session_id.clone(),
+            status: RunStatus::Completed,
+            cancel_requested: false,
+            error: None,
+            queued_user_message: None,
+            messages: vec![assistant_message("m-work-done", "done")],
+            message_step: Some(1),
+            goal_effect: None,
+            proxy_report: Some(Box::new(report_input.clone())),
+            finished_at_ms: 13,
+        })
+        .expect("proxy report carrying delivery must succeed even with queued inputs");
+    let accepted_report = settled
+        .accepted_proxy_report
+        .expect("accepted delivery report");
+    assert_eq!(
+        accepted_input(&accepted_report).input_id,
+        report_input.input_id
+    );
+    let remaining_queued = engine
+        .load_inputs()
+        .expect("load inputs")
+        .into_iter()
+        .any(|input| {
+            input.session_id == source_session_id
+                && input.input_id == queued_input_id
+                && input.state == assistant_runtime::StoredInputState::Queued
+        });
+    assert!(
+        remaining_queued,
+        "queued follow-up input should remain intact"
+    );
 }
 
 #[tokio::test]
@@ -11060,6 +11269,7 @@ fn clear_session_atomically_replaces_history_and_preserves_stable_resources() {
             source_run_id: source_run_id.clone(),
             source_goal_id: None,
             source_run_status: RunStatus::Completed,
+            has_delivery: false,
         },
         reply_route: assistant_runtime::ReplyRoute::SessionDefault,
     };

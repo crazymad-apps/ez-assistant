@@ -422,6 +422,7 @@ fn proxy_report_rechecks_target_file_identity_before_finalization_and_recovery()
             source_run_id: fixture_run_id(&worker).clone(),
             source_goal_id: None,
             source_run_status: RunStatus::Completed,
+            has_delivery: false,
         },
         reply_route: assistant_runtime::ReplyRoute::SessionDefault,
     });

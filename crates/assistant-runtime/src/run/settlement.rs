@@ -609,7 +609,15 @@ async fn settle_run_inner(
         )
     };
     let proxy_report = if let Some(draft) = proxy_report_draft {
-        controller.prepare_proxy_report(draft).await?.map(Box::new)
+        match controller.prepare_proxy_report(draft).await {
+            Ok(report) => report.map(Box::new),
+            Err(error) => {
+                let mut state = session.lock_state()?;
+                state.is_faulted = true;
+                state.active_run = None;
+                return Err(error);
+            }
+        }
     } else {
         None
     };
