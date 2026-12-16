@@ -973,3 +973,167 @@ async fn hitl_card_suspends_run_and_resumes_same_loop_after_completion() {
         .unwrap();
     assert!(!after.cards[0].awaiting_interaction);
 }
+
+#[tokio::test]
+async fn allow_session_approves_sibling_and_subsequent_app_tool_calls_without_reprompt() {
+    let (runtime, connection) = draft_tool_runtime(None).await;
+
+    // Start two concurrent calls that both require approval
+    for req_id in ["call-1", "call-2"] {
+        assert!(matches!(
+            request_fixture_tool(
+                &runtime,
+                UiToolAction::Start {
+                    request_id: req_id.into(),
+                    name: "list_issues".into(),
+                    arguments: Default::default(),
+                    user_gesture: None,
+                },
+            )
+            .await,
+            UiToolState::Pending
+        ));
+    }
+
+    let mut approval_1 = None;
+    let mut approval_2 = None;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            if approval_1.is_none()
+                && let UiToolState::Approval { approval } = request_fixture_tool(
+                    &runtime,
+                    UiToolAction::Poll {
+                        request_id: "call-1".into(),
+                    },
+                )
+                .await
+            {
+                approval_1 = Some(approval);
+            }
+            if approval_2.is_none()
+                && let UiToolState::Approval { approval } = request_fixture_tool(
+                    &runtime,
+                    UiToolAction::Poll {
+                        request_id: "call-2".into(),
+                    },
+                )
+                .await
+            {
+                approval_2 = Some(approval);
+            }
+            if approval_1.is_some() && approval_2.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("both approvals registered");
+
+    // Deciding call-1 with AllowSession must approve both call-1 and queued sibling call-2
+    request_fixture_tool(
+        &runtime,
+        UiToolAction::Decide {
+            request_id: "call-1".into(),
+            approval_id: approval_1.unwrap().approval_id,
+            decision: ApprovalDecision::AllowSession,
+        },
+    )
+    .await;
+
+    for req_id in ["call-1", "call-2"] {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                match request_fixture_tool(
+                    &runtime,
+                    UiToolAction::Poll {
+                        request_id: req_id.into(),
+                    },
+                )
+                .await
+                {
+                    UiToolState::Complete { .. } => return,
+                    UiToolState::Failed { reason, .. } => panic!("{req_id} failed: {reason}"),
+                    _ => tokio::time::sleep(Duration::from_millis(5)).await,
+                }
+            }
+        })
+        .await
+        .expect("call completed");
+    }
+
+    // Subsequent call without user_gesture must execute directly without prompting
+    assert!(matches!(
+        request_fixture_tool(
+            &runtime,
+            UiToolAction::Start {
+                request_id: "call-3".into(),
+                name: "list_issues".into(),
+                arguments: Default::default(),
+                user_gesture: None,
+            },
+        )
+        .await,
+        UiToolState::Pending
+    ));
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            match request_fixture_tool(
+                &runtime,
+                UiToolAction::Poll {
+                    request_id: "call-3".into(),
+                },
+            )
+            .await
+            {
+                UiToolState::Complete { .. } => return,
+                UiToolState::Approval { .. } => {
+                    panic!("call-3 should not reprompt after AllowSession")
+                }
+                UiToolState::Failed { reason, .. } => panic!("call-3 failed: {reason}"),
+                _ => tokio::time::sleep(Duration::from_millis(5)).await,
+            }
+        }
+    })
+    .await
+    .expect("call-3 completed without reprompt");
+
+    assert_eq!(connection.0.calls.load(Ordering::Acquire), 3);
+
+    // Unmounting the last Draft page must reclaim temporary Draft grants so a future draft prompts again.
+    request_fixture_tool(&runtime, UiToolAction::Release).await;
+    let key = McpServerKey::new("github").unwrap();
+    let projection = runtime
+        .mcp_service
+        .registry
+        .projections()
+        .unwrap()
+        .remove(&key)
+        .unwrap();
+    let fingerprint = projection
+        .fingerprint
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    let source = runtime
+        .mcp_ui_tool_source(
+            &McpServerTarget {
+                source: projection.source,
+                server_key: key,
+            },
+            &fingerprint,
+        )
+        .unwrap();
+    assert!(
+        runtime
+            .mount_ui_tools(
+                "page".into(),
+                source,
+                UiAppScope::Draft,
+                "Fixture app".into()
+            )
+            .unwrap()
+    );
+    let reprompt = wait_for_app_approval(&runtime).await;
+    assert_eq!(reprompt.scope, UiAppScope::Draft);
+}

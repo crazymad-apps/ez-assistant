@@ -2,39 +2,48 @@ import { useState } from 'react';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { ApprovalInput } from '../composer/ComposerDock/ApprovalWorkspace';
-import type { AppToolPrompt } from './appTools';
+import type { AppToolDecision, AppToolPrompt } from './appTools';
 import styles from './appDialogs.module.scss';
 
 export function AppToolApprovalDialog({ prompt }: { prompt: AppToolPrompt }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(false);
-  async function decide(allow: boolean) {
+  const is_session = prompt.approval.scope.type === 'session';
+  const allow_all_label = is_session ? '本会话允许全部' : '当前草稿允许全部';
+
+  async function decide(decision: AppToolDecision) {
     if (pending) return;
     setPending(true);
     setError(false);
     try {
-      await prompt.decide(allow);
+      await prompt.decide(decision);
     } catch {
       setPending(false);
       setError(true);
     }
   }
+
   return (
     <Dialog
       aria_label="应用工具授权"
       backdrop_class_name={styles.backdrop}
       dialog_class_name={styles.dialog}
       dismissible={!pending}
-      on_close={() => void decide(false)}
+      on_close={() => void decide('deny')}
     >
       <h2>允许应用调用工具？</h2>
       <p>来自应用：{prompt.approval.app_title}</p>
-      <p>{prompt.approval.scope.type === 'session' ? '当前会话' : '当前草稿'} · 仅本次</p>
+      <p>
+        {is_session ? '当前会话' : '当前草稿'} · 可仅本次允许，或{is_session ? '本会话' : '当前草稿'}内允许该应用全部工具
+      </p>
       <ApprovalInput input={prompt.approval.input} />
       {error && <p role="alert">授权请求已失效或暂不可用。</p>}
       <div className={styles.actions}>
-        <Button variant="text" disabled={pending} onClick={() => void decide(false)}>拒绝</Button>
-        <Button disabled={pending} onClick={() => void decide(true)}>允许本次</Button>
+        <Button variant="text" disabled={pending} onClick={() => void decide('deny')}>拒绝</Button>
+        <Button variant="outlined" disabled={pending} onClick={() => void decide('allow_once')}>允许本次</Button>
+        <Button variant="primary" disabled={pending} onClick={() => void decide('allow_session')}>
+          {allow_all_label}
+        </Button>
       </div>
     </Dialog>
   );
