@@ -618,3 +618,37 @@ it("keeps reset confirmation open on failure and disables sorting in archived vi
   expect(screen.queryByRole("button", { name: "恢复项目默认顺序" })).not.toBeInTheDocument();
   store.dispose();
 });
+
+it("supports inline rename, pin, and copy session id from sidebar row menu and context menu", async () => {
+  const store = connectedStore();
+  const rename_spy = vi.spyOn(store, "renameSession").mockResolvedValue(true);
+  const pin_spy = vi.spyOn(store, "setSessionPinned").mockResolvedValue(true);
+  const copy_spy = vi.spyOn(store, "copySessionId").mockResolvedValue(true);
+
+  render(
+    <RootStoreProvider store={store}>
+      <SessionSidebar />
+    </RootStoreProvider>,
+  );
+
+  // Open the row "..." dropdown menu and copy session ID
+  fireEvent.click(screen.getByRole("button", { name: "更多操作 未绑定会话" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "复制会话 ID" }));
+  await waitFor(() => expect(copy_spy).toHaveBeenCalledWith("unbound-session"));
+
+  // Open the row "..." dropdown menu and trigger inline rename
+  fireEvent.click(screen.getByRole("button", { name: "更多操作 未绑定会话" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "重命名" }));
+  const input = screen.getByLabelText("重命名会话");
+  fireEvent.change(input, { target: { value: "外贸单证审核" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(rename_spy).toHaveBeenCalledWith("unbound-session", "外贸单证审核", null));
+
+  // Right-click on the session row to open the context menu and toggle pin
+  fireEvent.contextMenu(screen.getByRole("button", { name: "未绑定会话" }));
+  const menu = screen.getByRole("menu", { name: "未绑定会话 会话操作" });
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "置顶" }));
+  await waitFor(() => expect(pin_spy).toHaveBeenCalledWith("unbound-session", true, null));
+
+  store.dispose();
+});

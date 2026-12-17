@@ -131,11 +131,14 @@ export class SessionManagementController {
         },
       });
       resources.releaseScope(scope);
-      if (navigation.selected_session_id === prepared.session.session_id) {
+      const deleted_selected = navigation.selected_session_id === prepared.session.session_id;
+      if (deleted_selected) {
         navigation.selectSession(null, false);
       }
       await runtime.loadApplication();
-      await runtime.selectInitialSession();
+      if (deleted_selected) {
+        await runtime.selectInitialSession();
+      }
       return true;
     } catch (error: unknown) {
       runInAction(() => {
@@ -439,6 +442,19 @@ export class SessionManagementController {
       runInAction(() => {
         this.dependencies.state.interaction_error = displayError(error);
       });
+    }
+  }
+
+  async copySessionId(session_id: SessionId): Promise<boolean> {
+    this.dependencies.state.interaction_error = null;
+    try {
+      await copyText(session_id);
+      return true;
+    } catch (error: unknown) {
+      runInAction(() => {
+        this.dependencies.state.interaction_error = displayError(error);
+      });
+      return false;
     }
   }
 
