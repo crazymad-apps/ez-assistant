@@ -51,6 +51,7 @@ pub(crate) struct NativeResourceBridge {
     resource_handles: Mutex<ResourceHandleRegistry>,
     next_id: AtomicU64,
     http: reqwest::Client,
+    loopback_http: reqwest::Client,
 }
 
 #[derive(Default)]
@@ -211,6 +212,19 @@ impl NativeResourceBridge {
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
                 .expect("native resource HTTP client"),
+            loopback_http: reqwest::Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .expect("native resource loopback HTTP client"),
+        }
+    }
+
+    fn http_for(&self, base_url: &str) -> &reqwest::Client {
+        if is_loopback_origin(base_url) {
+            &self.loopback_http
+        } else {
+            &self.http
         }
     }
 
@@ -547,7 +561,7 @@ pub(crate) async fn list_session_resource_files(
     request: ListSessionResourceFilesRequest,
 ) -> Result<ListSessionResourceFilesResult, NativeResourceError> {
     let session_id = parse_session_id(session_id)?;
-    send_session_resource_request(&bridge.http, &coordinator, &session_id, "list", &request).await
+    send_session_resource_request(&bridge, &coordinator, &session_id, "list", &request).await
 }
 
 #[tauri::command]
@@ -558,8 +572,7 @@ pub(crate) async fn preview_session_resource_file(
     request: PreviewSessionResourceFileRequest,
 ) -> Result<PreviewSessionResourceFileResult, NativeResourceError> {
     let session_id = parse_session_id(session_id)?;
-    send_session_resource_request(&bridge.http, &coordinator, &session_id, "preview", &request)
-        .await
+    send_session_resource_request(&bridge, &coordinator, &session_id, "preview", &request).await
 }
 
 #[tauri::command]
@@ -679,19 +692,14 @@ pub(crate) async fn resolve_session_resource_path(
     locator: SessionResourceLocator,
 ) -> Result<String, NativeResourceError> {
     let session_id = parse_session_id(session_id)?;
-    let resource: NativeResourcePath = send_session_resource_request(
-        &bridge.http,
-        coordinator,
-        &session_id,
-        "native-path",
-        &locator,
-    )
-    .await?;
+    let resource: NativeResourcePath =
+        send_session_resource_request(bridge, coordinator, &session_id, "native-path", &locator)
+            .await?;
     Ok(resource.path)
 }
 
 async fn send_session_resource_request<Request, ResponseBody>(
-    http: &reqwest::Client,
+    bridge: &NativeResourceBridge,
     coordinator: &RuntimeTarget,
     session_id: &SessionId,
     operation: &str,
@@ -709,7 +717,8 @@ where
         &bootstrap.base_url,
         &["sessions", session_id.as_str(), "resource-files", operation],
     )?;
-    let response = http
+    let response = bridge
+        .http_for(&bootstrap.base_url)
         .post(url)
         .bearer_auth(&bootstrap.access_token)
         .headers(coordinator.native_headers())
@@ -988,7 +997,7 @@ pub(crate) async fn upload_selected_attachment(
         .map_err(|_| runtime_unavailable())?;
     let cancellation = bridge.register_operation(&operation_id, &coordinator.cancellation)?;
     let result = upload_selected(
-        &bridge.http,
+        bridge.http_for(&bootstrap.base_url),
         &bootstrap.base_url,
         &bootstrap.access_token,
         coordinator.native_headers(),
@@ -1063,7 +1072,7 @@ pub(crate) async fn materialize_new_session(
         .map_err(|_| runtime_unavailable())?;
     let cancellation = bridge.register_operation(&operation_id, &coordinator.cancellation)?;
     let result = materialize_selected(
-        &bridge.http,
+        bridge.http_for(&bootstrap.base_url),
         &bootstrap.base_url,
         &bootstrap.access_token,
         coordinator.native_headers(),
@@ -1099,7 +1108,7 @@ pub(crate) async fn preview_attachment(
         .await
         .map_err(|_| runtime_unavailable())?;
     let response = bridge
-        .http
+        .http_for(&bootstrap.base_url)
         .get(format!(
             "{}/sessions/{}/attachments/{}/preview",
             bootstrap.base_url,
@@ -1151,7 +1160,7 @@ pub(crate) async fn thumbnail_attachment(
         .await
         .map_err(|_| runtime_unavailable())?;
     let response = bridge
-        .http
+        .http_for(&bootstrap.base_url)
         .get(format!(
             "{}/sessions/{}/attachments/{}/thumbnail",
             bootstrap.base_url,
@@ -1206,7 +1215,7 @@ pub(crate) async fn preview_tool_file(
         "preview",
     )?;
     let response = bridge
-        .http
+        .http_for(&bootstrap.base_url)
         .get(url)
         .bearer_auth(&bootstrap.access_token)
         .headers(coordinator.native_headers())
@@ -1512,6 +1521,7 @@ fn invalid_local_resource() -> NativeResourceError {
 #[tauri::command]
 pub(crate) async fn open_attachment_in_system(
     app: AppHandle,
+    bridge: State<'_, NativeResourceBridge>,
     coordinator: RuntimeTarget,
     session_id: String,
     attachment_id: String,
@@ -1523,7 +1533,7 @@ pub(crate) async fn open_attachment_in_system(
         .map_err(|_| error(NativeResourceErrorCode::InvalidRequest, "会话标识无效。"))?;
     let attachment_id = AttachmentId::new(attachment_id)
         .map_err(|_| error(NativeResourceErrorCode::InvalidRequest, "附件标识无效。"))?;
-    let attachment = get_attachment(&coordinator, session_id, attachment_id).await?;
+    let attachment = get_attachment(&bridge, &coordinator, session_id, attachment_id).await?;
     if attachment.state != AttachmentState::Ready {
         return Err(error(
             NativeResourceErrorCode::AttachmentUnavailable,
@@ -1546,6 +1556,7 @@ pub(crate) async fn open_attachment_in_system(
 #[tauri::command]
 pub(crate) async fn reveal_attachment_in_directory(
     app: AppHandle,
+    bridge: State<'_, NativeResourceBridge>,
     coordinator: RuntimeTarget,
     session_id: String,
     attachment_id: String,
@@ -1557,7 +1568,7 @@ pub(crate) async fn reveal_attachment_in_directory(
         .map_err(|_| error(NativeResourceErrorCode::InvalidRequest, "会话标识无效。"))?;
     let attachment_id = AttachmentId::new(attachment_id)
         .map_err(|_| error(NativeResourceErrorCode::InvalidRequest, "附件标识无效。"))?;
-    let attachment = get_attachment(&coordinator, session_id, attachment_id).await?;
+    let attachment = get_attachment(&bridge, &coordinator, session_id, attachment_id).await?;
     if attachment.state != AttachmentState::Ready {
         return Err(error(
             NativeResourceErrorCode::AttachmentUnavailable,
@@ -1579,6 +1590,7 @@ pub(crate) async fn reveal_attachment_in_directory(
 
 #[tauri::command]
 pub(crate) async fn copy_attachment_path(
+    bridge: State<'_, NativeResourceBridge>,
     coordinator: RuntimeTarget,
     session_id: String,
     attachment_id: String,
@@ -1590,7 +1602,7 @@ pub(crate) async fn copy_attachment_path(
         .map_err(|_| error(NativeResourceErrorCode::InvalidRequest, "会话标识无效。"))?;
     let attachment_id = AttachmentId::new(attachment_id)
         .map_err(|_| error(NativeResourceErrorCode::InvalidRequest, "附件标识无效。"))?;
-    let attachment = get_attachment(&coordinator, session_id, attachment_id).await?;
+    let attachment = get_attachment(&bridge, &coordinator, session_id, attachment_id).await?;
     if attachment.state != AttachmentState::Ready {
         return Err(error(
             NativeResourceErrorCode::AttachmentUnavailable,
@@ -1737,7 +1749,7 @@ async fn get_tool_file_native_path(
         "native-path",
     )?;
     let response = bridge
-        .http
+        .http_for(&bootstrap.base_url)
         .get(url)
         .bearer_auth(&bootstrap.access_token)
         .headers(coordinator.native_headers())
@@ -1891,9 +1903,10 @@ async fn save_runtime_download(
         .await
         .map_err(|_| runtime_unavailable())?;
     let url = format!("{}{path}", bootstrap.base_url);
+    let http = bridge.http_for(&bootstrap.base_url);
     let request = match body {
-        Some(body) => bridge.http.post(url).json(&body),
-        None => bridge.http.get(url),
+        Some(body) => http.post(url).json(&body),
+        None => http.get(url),
     };
     let mut response = tokio::select! {
         biased;
@@ -2206,6 +2219,7 @@ fn is_pdf(bytes: &[u8]) -> bool {
 }
 
 async fn get_attachment(
+    bridge: &NativeResourceBridge,
     coordinator: &RuntimeTarget,
     session_id: SessionId,
     attachment_id: AttachmentId,
@@ -2234,10 +2248,8 @@ async fn get_attachment(
         .bootstrap()
         .await
         .map_err(|_| runtime_unavailable())?;
-    let response = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|_| runtime_unavailable())?
+    let response = bridge
+        .http_for(&bootstrap.base_url)
         .post(format!("{}/commands", bootstrap.base_url))
         .bearer_auth(&bootstrap.access_token)
         .headers(coordinator.native_headers())
@@ -2317,6 +2329,18 @@ fn now_ms() -> u64 {
         .as_millis()
         .try_into()
         .unwrap_or(u64::MAX)
+}
+
+fn is_loopback_origin(origin: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(origin) else {
+        return false;
+    };
+    match url.host() {
+        Some(url::Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
 }
 
 fn runtime_resource_url(
@@ -2607,5 +2631,68 @@ mod tests {
             oversized.code,
             NativeResourceErrorCode::ResourceTooLarge
         ));
+    }
+
+    #[test]
+    fn loopback_origins_select_no_proxy_client_and_remote_origins_keep_default_client() {
+        let bridge = NativeResourceBridge::new();
+        for origin in [
+            "http://127.0.0.1:7240",
+            "http://localhost:7240",
+            "http://LOCALHOST:7240",
+            "http://[::1]:7240",
+            "https://127.0.0.2:8443",
+        ] {
+            assert!(is_loopback_origin(origin), "expected loopback: {origin}");
+            assert!(
+                std::ptr::eq(bridge.http_for(origin), &bridge.loopback_http),
+                "expected loopback client for {origin}"
+            );
+        }
+        for origin in [
+            "https://runtime.example.com",
+            "http://192.168.1.10:7240",
+            "not-a-url",
+        ] {
+            assert!(
+                !is_loopback_origin(origin),
+                "expected non-loopback: {origin}"
+            );
+            assert!(
+                std::ptr::eq(bridge.http_for(origin), &bridge.http),
+                "expected default client for {origin}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn loopback_http_client_reaches_local_listener_directly() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind loopback listener");
+        let addr = listener.local_addr().expect("local addr");
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.expect("accept connection");
+            let mut buffer = [0u8; 512];
+            let _ = stream.read(&mut buffer).await;
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                .await
+                .expect("write response");
+        });
+
+        let bridge = NativeResourceBridge::new();
+        let base_url = format!("http://{addr}");
+        let response = bridge
+            .http_for(&base_url)
+            .get(format!("{base_url}/health"))
+            .send()
+            .await
+            .expect("loopback request should bypass system proxy");
+        assert_eq!(response.status(), reqwest::StatusCode::OK);
+        assert_eq!(response.text().await.expect("body"), "ok");
+        server.await.expect("server task");
     }
 }
