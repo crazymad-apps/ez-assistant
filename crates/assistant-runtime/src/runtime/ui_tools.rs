@@ -1,7 +1,7 @@
 //! 页面工具生命周期。页面只持有不透明句柄，实际调用固定到当前 Runtime、挂载来源和 MCP 连接。
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
@@ -56,7 +56,45 @@ struct Page {
     expires: Instant,
     cancellation: CancellationToken,
     seen: BTreeSet<String>,
+    seen_order: VecDeque<String>,
     calls: BTreeMap<String, Call>,
+}
+
+impl Page {
+    fn record_seen(&mut self, request_id: String) -> bool {
+        record_seen_entry(
+            &mut self.seen,
+            &mut self.seen_order,
+            &self.calls,
+            request_id,
+        )
+    }
+}
+
+fn record_seen_entry<V>(
+    seen: &mut BTreeSet<String>,
+    seen_order: &mut VecDeque<String>,
+    active_calls: &BTreeMap<String, V>,
+    request_id: String,
+) -> bool {
+    if seen.len() >= MAX_REQUESTS_PER_PAGE {
+        let mut evicted = false;
+        for idx in 0..seen_order.len() {
+            if !active_calls.contains_key(&seen_order[idx]) {
+                if let Some(old) = seen_order.remove(idx) {
+                    seen.remove(&old);
+                    evicted = true;
+                }
+                break;
+            }
+        }
+        if !evicted && seen.len() >= MAX_REQUESTS_PER_PAGE {
+            return false;
+        }
+    }
+    seen.insert(request_id.clone());
+    seen_order.push_back(request_id);
+    true
 }
 
 struct Call {
@@ -359,6 +397,7 @@ impl AssistantRuntime {
                 expires: now + PAGE_LIFETIME,
                 cancellation: self.root_cancellation.child_token(),
                 seen: BTreeSet::new(),
+                seen_order: VecDeque::new(),
                 calls: BTreeMap::new(),
             },
         );
@@ -401,7 +440,8 @@ impl AssistantRuntime {
                         .sum::<usize>()
                         >= MAX_IN_FLIGHT;
                 let page = state.pages.get_mut(&instance).ok_or_else(invalid)?;
-                if page.expires <= Instant::now() || page.source.connection.lifetime().is_none() {
+                let now = Instant::now();
+                if page.expires <= now || page.source.connection.lifetime().is_none() {
                     return Err(invalid());
                 }
                 if page.seen.contains(&request_id) {
@@ -409,20 +449,20 @@ impl AssistantRuntime {
                 }
                 if at_limit
                     || page.calls.len() >= MAX_IN_FLIGHT_PER_PAGE
-                    || page.seen.len() >= MAX_REQUESTS_PER_PAGE
+                    || !page.record_seen(request_id.clone())
                 {
                     return Ok(failed("ui_tool_request_limit", false));
                 }
+                page.expires = now + PAGE_LIFETIME;
                 let cancellation = page.cancellation.child_token();
                 let (source, scope, title) =
                     (page.source.clone(), page.scope.clone(), page.title.clone());
-                page.seen.insert(request_id.clone());
                 page.calls.insert(
                     request_id.clone(),
                     Call {
                         state: CallState::Running,
                         cancellation: cancellation.clone(),
-                        last_seen: Instant::now(),
+                        last_seen: now,
                     },
                 );
                 let key = (instance, request_id);
@@ -466,8 +506,12 @@ impl AssistantRuntime {
             UiToolAction::Poll { request_id } => {
                 let mut state = self.ui_tools.state()?;
                 let page = state.pages.get_mut(&instance).ok_or_else(invalid)?;
+                let now = Instant::now();
+                if page.expires > now {
+                    page.expires = now + PAGE_LIFETIME;
+                }
                 let call = page.calls.get_mut(&request_id).ok_or_else(invalid)?;
-                call.last_seen = Instant::now();
+                call.last_seen = now;
                 Ok(match &call.state {
                     CallState::Running => UiToolState::Pending,
                     CallState::Waiting { approval_id, .. } => {
@@ -509,8 +553,8 @@ impl AssistantRuntime {
                     && let Some(page) = self.ui_tools.state()?.pages.get_mut(&instance)
                 {
                     // Cancel 可能先于 Start 到达，保留请求 ID 以拒绝迟到的接纳。
-                    if page.seen.len() < MAX_REQUESTS_PER_PAGE {
-                        page.seen.insert(request_id.clone());
+                    if !page.seen.contains(&request_id) {
+                        let _ = page.record_seen(request_id.clone());
                     }
                     if let Some(call) = page.calls.remove(&request_id) {
                         call.cancellation.cancel();
@@ -704,5 +748,75 @@ fn failed(reason: &str, remote_may_have_executed: bool) -> UiToolState {
     UiToolState::Failed {
         reason: reason.into(),
         remote_may_have_executed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn record_seen_evicts_oldest_completed_request_while_preserving_in_flight_calls() {
+        let mut seen = BTreeSet::new();
+        let mut seen_order = VecDeque::new();
+        let mut active_calls: BTreeMap<String, ()> = BTreeMap::new();
+
+        // Fill up to MAX_REQUESTS_PER_PAGE; mark req-0 as still in-flight.
+        for idx in 0..MAX_REQUESTS_PER_PAGE {
+            let id = format!("req-{idx}");
+            assert!(record_seen_entry(
+                &mut seen,
+                &mut seen_order,
+                &active_calls,
+                id.clone()
+            ));
+            if idx == 0 {
+                active_calls.insert(id, ());
+            }
+        }
+        assert_eq!(seen.len(), MAX_REQUESTS_PER_PAGE);
+
+        // Recording another request must skip in-flight req-0 and evict completed req-1.
+        assert!(record_seen_entry(
+            &mut seen,
+            &mut seen_order,
+            &active_calls,
+            "req-next".to_owned()
+        ));
+        assert_eq!(seen.len(), MAX_REQUESTS_PER_PAGE);
+        assert!(
+            seen.contains("req-0"),
+            "in-flight request must not be evicted"
+        );
+        assert!(
+            !seen.contains("req-1"),
+            "oldest completed request must be evicted"
+        );
+        assert!(seen.contains("req-next"));
+    }
+
+    #[test]
+    fn record_seen_rejects_when_all_tracked_requests_are_still_in_flight() {
+        let mut seen = BTreeSet::new();
+        let mut seen_order = VecDeque::new();
+        let mut active_calls: BTreeMap<String, ()> = BTreeMap::new();
+
+        for idx in 0..MAX_REQUESTS_PER_PAGE {
+            let id = format!("active-{idx}");
+            assert!(record_seen_entry(
+                &mut seen,
+                &mut seen_order,
+                &active_calls,
+                id.clone()
+            ));
+            active_calls.insert(id, ());
+        }
+        assert!(!record_seen_entry(
+            &mut seen,
+            &mut seen_order,
+            &active_calls,
+            "overflow".to_owned()
+        ));
+        assert!(!seen.contains("overflow"));
     }
 }
