@@ -109,7 +109,7 @@ impl RuntimeTarget {
         let response = tokio::select! {
             biased;
             () = self.cancellation.cancelled() => return Err(stale()),
-            result = http()?.get(format!("{}/auth/session", bootstrap.base_url))
+            result = http_for(&bootstrap.base_url)?.get(format!("{}/auth/session", bootstrap.base_url))
                 .bearer_auth(&bootstrap.access_token).headers(crate::runtime_compatibility::headers()).send() => result.map_err(|_| unavailable())?,
         };
         let identity = decode_login(response).await?;
@@ -160,7 +160,7 @@ impl RuntimeTarget {
             let response = tokio::select! {
                 biased;
                 () = self.cancellation.cancelled() => return Err(stale()),
-                response = http()?.get(format!("{}/capabilities", bootstrap.base_url))
+                response = http_for(&bootstrap.base_url)?.get(format!("{}/capabilities", bootstrap.base_url))
                     .bearer_auth(&bootstrap.access_token).headers(crate::runtime_compatibility::headers()).send() => response.map_err(|_| unavailable())?,
             };
             if !response.status().is_success()
@@ -610,7 +610,7 @@ pub(crate) async fn probe_runtime_target(
     discover(&normalize_origin(&origin)?).await
 }
 async fn discover(origin: &str) -> Result<RuntimeHostCapabilities, ConnectionError> {
-    let response = http()?
+    let response = http_for(origin)?
         .get(format!("{origin}/capabilities"))
         .headers(crate::runtime_compatibility::headers())
         .send()
@@ -664,7 +664,7 @@ pub(crate) async fn open_runtime_web(
     let result = tokio::select! {
         biased;
         () = target.cancellation.cancelled() => return Err(stale()),
-        result = http()?.post(format!("{}/auth/login", bootstrap.base_url)).bearer_auth(&bootstrap.access_token).headers(crate::runtime_compatibility::headers()).json(&HostLoginRequest::Desktop).send() => result.map_err(|_| unavailable())?,
+        result = http_for(&bootstrap.base_url)?.post(format!("{}/auth/login", bootstrap.base_url)).bearer_auth(&bootstrap.access_token).headers(crate::runtime_compatibility::headers()).json(&HostLoginRequest::Desktop).send() => result.map_err(|_| unavailable())?,
     };
     let login = decode_login(result).await?;
     target.ensure_active()?;
@@ -696,13 +696,29 @@ fn normalize_origin(input: &str) -> Result<String, ConnectionError> {
     }
     Ok(url.origin().ascii_serialization())
 }
-fn http() -> Result<reqwest::Client, ConnectionError> {
-    reqwest::Client::builder()
+fn is_loopback_origin(origin: &str) -> bool {
+    let Ok(url) = url::Url::parse(origin) else {
+        return false;
+    };
+    match url.host() {
+        Some(url::Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
+}
+fn http_for(origin: &str) -> Result<reqwest::Client, ConnectionError> {
+    let mut builder = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(4))
-        .timeout(Duration::from_secs(15))
-        .build()
-        .map_err(|_| unavailable())
+        .timeout(Duration::from_secs(15));
+    if is_loopback_origin(origin) {
+        builder = builder.no_proxy();
+    }
+    builder.build().map_err(|_| unavailable())
+}
+fn http() -> Result<reqwest::Client, ConnectionError> {
+    http_for("")
 }
 async fn decode_login(response: reqwest::Response) -> Result<HostLoginResult, ConnectionError> {
     if response.status() == reqwest::StatusCode::UNAUTHORIZED {
@@ -786,7 +802,7 @@ async fn login_request(
     request: &HostLoginRequest,
 ) -> Result<HostLoginResult, ConnectionError> {
     decode_login(
-        http()?
+        http_for(origin)?
             .post(format!("{origin}/auth/login"))
             .headers(crate::runtime_compatibility::headers())
             .json(request)
@@ -798,7 +814,7 @@ async fn login_request(
     .map_err(|error| error.at_step("读取登录响应"))
 }
 async fn verify_remote(origin: &str, token: &str) -> Result<RuntimeBootstrap, ConnectionError> {
-    verify_remote_with_client(&http()?, origin, token).await
+    verify_remote_with_client(&http_for(origin)?, origin, token).await
 }
 
 async fn verify_remote_with_client(

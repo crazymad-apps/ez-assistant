@@ -7,9 +7,9 @@ use std::{
 };
 
 use assistant_protocol::{
-    ApprovalId, ConversationOwner, McpServerKey, McpServerSource, McpServerTarget,
-    PluginUiCapability, PluginUiEntry, PluginUiResource, SessionId, UiAppScope, UiToolAction,
-    UiToolRequest, UiToolState,
+    ApprovalDecision, ApprovalId, ConversationOwner, McpServerKey, McpServerSource,
+    McpServerTarget, PluginUiCapability, PluginUiEntry, PluginUiResource, SessionId, UiAppScope,
+    UiToolAction, UiToolRequest, UiToolState,
 };
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
@@ -67,17 +67,37 @@ struct Call {
 
 enum CallState {
     Running,
-    Waiting(ApprovalId),
+    Waiting {
+        approval_id: ApprovalId,
+        server_key: String,
+    },
     Finished(UiToolState),
 }
 
+enum SetWaitingOutcome {
+    Waiting,
+    AlreadyGranted,
+    Cancelled,
+}
+
 type CallKey = (String, String);
+type SessionGrantKey = (Option<String>, String);
+
+fn session_grant_key(scope: &UiAppScope, server_key: &McpServerKey) -> SessionGrantKey {
+    let scope_id = match scope {
+        UiAppScope::Draft => None,
+        UiAppScope::Session { session_id } => Some(session_id.as_str().to_owned()),
+    };
+    (scope_id, server_key.as_str().to_owned())
+}
 
 #[derive(Default)]
 struct State {
     pages: BTreeMap<String, Page>,
     // 页面退役后任务仍需在此集合中保留到本地收尾，换域预检才能覆盖实际在途调用。
     active: BTreeSet<CallKey>,
+    // 本会话（或当前草稿）已点击「允许全部」放行的应用 MCP 服务，随会话退役自动回收。
+    session_grants: BTreeSet<SessionGrantKey>,
 }
 
 #[derive(Default)]
@@ -97,14 +117,29 @@ impl UiTools {
     }
 
     pub(super) fn release(&self, instance_id: &str) -> RuntimeResult<()> {
-        if let Some(page) = self.state()?.pages.remove(instance_id) {
+        let mut state = self.state()?;
+        if let Some(page) = state.pages.remove(instance_id) {
             page.cancellation.cancel();
+            if matches!(page.scope, UiAppScope::Draft)
+                && !state
+                    .pages
+                    .values()
+                    .any(|remaining| matches!(remaining.scope, UiAppScope::Draft))
+            {
+                state
+                    .session_grants
+                    .retain(|(scope_id, _)| scope_id.is_some());
+            }
         }
         Ok(())
     }
 
     pub(super) fn retire_session(&self, session_id: &SessionId) {
         let Ok(mut state) = self.state() else { return };
+        let target = Some(session_id.as_str().to_owned());
+        state
+            .session_grants
+            .retain(|(scope_id, _)| scope_id != &target);
         state.pages.retain(|_, page| {
             let owned = matches!(&page.scope, UiAppScope::Session { session_id: owner } if owner == session_id);
             if owned {
@@ -114,22 +149,74 @@ impl UiTools {
         });
     }
 
-    fn set_waiting(&self, key: &CallKey, approval_id: ApprovalId) -> bool {
-        let Ok(mut state) = self.state() else {
+    fn is_session_granted(&self, scope: &UiAppScope, server_key: &McpServerKey) -> bool {
+        let Ok(state) = self.state() else {
             return false;
         };
+        state
+            .session_grants
+            .contains(&session_grant_key(scope, server_key))
+    }
+
+    fn grant_session(&self, scope: &UiAppScope, server_key: &McpServerKey) -> Vec<ApprovalId> {
+        let Ok(mut state) = self.state() else {
+            return Vec::new();
+        };
+        let key = session_grant_key(scope, server_key);
+        let server_str = key.1.clone();
+        state.session_grants.insert(key);
+        let mut waiting = Vec::new();
+        for page in state.pages.values() {
+            if &page.scope != scope {
+                continue;
+            }
+            for call in page.calls.values() {
+                if let CallState::Waiting {
+                    approval_id,
+                    server_key: waiting_server,
+                } = &call.state
+                    && waiting_server == &server_str
+                {
+                    waiting.push(approval_id.clone());
+                }
+            }
+        }
+        waiting
+    }
+
+    fn set_waiting(
+        &self,
+        key: &CallKey,
+        approval_id: ApprovalId,
+        server_key: &McpServerKey,
+    ) -> SetWaitingOutcome {
+        let Ok(mut state) = self.state() else {
+            return SetWaitingOutcome::Cancelled;
+        };
+        let Some(page) = state.pages.get(&key.0) else {
+            return SetWaitingOutcome::Cancelled;
+        };
+        let already_granted = state
+            .session_grants
+            .contains(&session_grant_key(&page.scope, server_key));
         let Some(call) = state
             .pages
             .get_mut(&key.0)
             .and_then(|page| page.calls.get_mut(&key.1))
         else {
-            return false;
+            return SetWaitingOutcome::Cancelled;
         };
         if call.cancellation.is_cancelled() {
-            return false;
+            return SetWaitingOutcome::Cancelled;
         }
-        call.state = CallState::Waiting(approval_id);
-        true
+        if already_granted {
+            return SetWaitingOutcome::AlreadyGranted;
+        }
+        call.state = CallState::Waiting {
+            approval_id,
+            server_key: server_key.as_str().to_owned(),
+        };
+        SetWaitingOutcome::Waiting
     }
 
     fn finish(&self, key: &CallKey, outcome: UiToolState) {
@@ -383,10 +470,12 @@ impl AssistantRuntime {
                 call.last_seen = Instant::now();
                 Ok(match &call.state {
                     CallState::Running => UiToolState::Pending,
-                    CallState::Waiting(id) => match self.approval_registry.app_approval(id)? {
-                        Some(approval) => UiToolState::Approval { approval },
-                        None => UiToolState::Pending,
-                    },
+                    CallState::Waiting { approval_id, .. } => {
+                        match self.approval_registry.app_approval(approval_id)? {
+                            Some(approval) => UiToolState::Approval { approval },
+                            None => UiToolState::Pending,
+                        }
+                    }
                     CallState::Finished(outcome) => {
                         let outcome = outcome.clone();
                         page.calls.remove(&request_id);
@@ -404,7 +493,10 @@ impl AssistantRuntime {
                 let call = page.calls.get(&request_id).ok_or_else(invalid)?;
                 if call.cancellation.is_cancelled()
                     || page.source.connection.lifetime().is_none()
-                    || !matches!(&call.state, CallState::Waiting(id) if id == &approval_id)
+                    || !matches!(
+                        &call.state,
+                        CallState::Waiting { approval_id: id, .. } if id == &approval_id
+                    )
                 {
                     return Err(invalid());
                 }
@@ -479,29 +571,62 @@ impl AssistantRuntime {
         let approved = match effect() {
             Ok(PermissionEffect::Allow) => false,
             Ok(PermissionEffect::Ask) => {
-                let facts = McpAuthorizationFacts {
-                    invocation: invocation.clone(),
-                };
-                let Ok(mut approval) =
-                    self.approval_registry
-                        .register_app(title, scope.clone(), &facts)
-                else {
-                    return failed("ui_tool_approval_unavailable", false);
-                };
-                if !self.ui_tools.set_waiting(key, approval.id().clone()) {
-                    return failed("ui_tool_cancelled", false);
+                if self
+                    .ui_tools
+                    .is_session_granted(&scope, &invocation.server_key)
+                {
+                    true
+                } else {
+                    let facts = McpAuthorizationFacts {
+                        invocation: invocation.clone(),
+                    };
+                    let Ok(mut approval) =
+                        self.approval_registry
+                            .register_app(title, scope.clone(), &facts)
+                    else {
+                        return failed("ui_tool_approval_unavailable", false);
+                    };
+                    match self.ui_tools.set_waiting(
+                        key,
+                        approval.id().clone(),
+                        &invocation.server_key,
+                    ) {
+                        SetWaitingOutcome::Cancelled => {
+                            return failed("ui_tool_cancelled", false);
+                        }
+                        SetWaitingOutcome::AlreadyGranted => {
+                            // 并发调用在注册审批窗口内已完成本会话放行：直接释放临时待决项并继续执行。
+                            drop(approval);
+                        }
+                        SetWaitingOutcome::Waiting => {
+                            tokio::select! {
+                                biased;
+                                () = cancellation.cancelled() => return failed("ui_tool_cancelled", false),
+                                () = connection_lifetime.cancelled() => return failed("ui_tool_source_retired", false),
+                                decision = tokio::time::timeout(APPROVAL_TIMEOUT, approval.decision()) => match decision {
+                                    Ok(Some(ApprovalDecision::AllowOnce)) => {}
+                                    Ok(Some(ApprovalDecision::AllowSession)) => {
+                                        let siblings = self
+                                            .ui_tools
+                                            .grant_session(&scope, &invocation.server_key);
+                                        for sibling_id in siblings {
+                                            if &sibling_id != approval.id() {
+                                                let _ = self
+                                                    .approval_registry
+                                                    .decide_app(&sibling_id, ApprovalDecision::AllowOnce);
+                                            }
+                                        }
+                                    }
+                                    Ok(Some(ApprovalDecision::Deny) | Some(ApprovalDecision::AllowWorkspace) | None) => {
+                                        return failed("ui_tool_permission_denied", false);
+                                    }
+                                    Err(_) => return failed("ui_tool_approval_timeout", false),
+                                },
+                            }
+                        }
+                    }
+                    true
                 }
-                tokio::select! {
-                    biased;
-                    () = cancellation.cancelled() => return failed("ui_tool_cancelled", false),
-                    () = connection_lifetime.cancelled() => return failed("ui_tool_source_retired", false),
-                    decision = tokio::time::timeout(APPROVAL_TIMEOUT, approval.allowed()) => match decision {
-                        Ok(true) => {}
-                        Ok(false) => return failed("ui_tool_permission_denied", false),
-                        Err(_) => return failed("ui_tool_approval_timeout", false),
-                    },
-                }
-                true
             }
             Ok(PermissionEffect::Deny) | Err(_) => {
                 return failed("ui_tool_permission_denied", false);

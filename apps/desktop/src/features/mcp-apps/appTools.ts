@@ -3,9 +3,10 @@ import { McpUiToolResultNotificationSchema, type AppBridge } from '@modelcontext
 import type { RuntimeClient } from '../../runtime-client/RuntimeClient';
 
 export type AppToolPage = Readonly<{ client: RuntimeClient; instance_id: string }>;
+export type AppToolDecision = 'allow_once' | 'allow_session' | 'deny';
 export type AppToolPrompt = Readonly<{
   approval: UiToolApproval;
-  decide: (allow: boolean) => Promise<void>;
+  decide: (decision: AppToolDecision) => Promise<void>;
 }>;
 type AppToolCall = NonNullable<AppBridge['oncalltool']>;
 
@@ -82,11 +83,11 @@ export class AppToolBridge {
           previous_approval = approval_id;
           this.prompt(request_id, approval ? {
             approval,
-            decide: async (allow) => {
+            decide: async (decision) => {
               this.ensureCurrent(signal);
               await command(this.page, {
                 type: 'decide', request_id, approval_id: approval.approval_id,
-                decision: allow ? 'allow_once' : 'deny',
+                decision,
               }, signal);
             },
           } : null);

@@ -87,11 +87,11 @@ impl AppApprovalWait {
         &self.approval_id
     }
 
-    pub(crate) async fn allowed(&mut self) -> bool {
-        matches!(
-            (&mut self.receiver).await,
-            Ok(ApprovalSignal::User(ApprovalDecision::AllowOnce))
-        )
+    pub(crate) async fn decision(&mut self) -> Option<ApprovalDecision> {
+        match (&mut self.receiver).await {
+            Ok(ApprovalSignal::User(decision)) => Some(decision),
+            _ => None,
+        }
     }
 }
 
@@ -210,7 +210,7 @@ impl ApprovalRegistry {
     ) -> RuntimeResult<()> {
         if !matches!(
             decision,
-            ApprovalDecision::AllowOnce | ApprovalDecision::Deny
+            ApprovalDecision::AllowOnce | ApprovalDecision::AllowSession | ApprovalDecision::Deny
         ) {
             return Err(RuntimeError::PermissionScopeUnavailable);
         }
