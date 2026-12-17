@@ -17,6 +17,7 @@ function mounted(id: string): MountMessageCardResult {
       position: 1,
       snapshot_revision: 0,
       inherited: false,
+      awaiting_interaction: false,
     },
     resource: { uri: 'ui://fixture/card', html: '<p>test</p>', ui: null },
     arguments: {},

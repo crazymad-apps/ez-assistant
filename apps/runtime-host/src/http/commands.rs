@@ -1035,6 +1035,12 @@ async fn dispatch_runtime(
             ),
             false,
         ),
+        RuntimeCommand::ResolveCardInteraction(request) => (
+            RuntimeCommandResult::ResolveCardInteraction(
+                runtime.resolve_card_interaction(request).await?,
+            ),
+            false,
+        ),
         RuntimeCommand::ReadMcpUiResource(request) => (
             RuntimeCommandResult::ReadMcpUiResource(runtime.read_mcp_ui_resource(request).await?),
             false,

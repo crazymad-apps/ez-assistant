@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import type { McpUiHostContext, McpUiToolResultNotification } from '@modelcontextprotocol/ext-apps/app-bridge';
-import { AppPageConnection, type AppPageSource, type AppPageState, type CardSnapshotBridge } from '../appConnection';
+import {
+  AppPageConnection,
+  type AppPageSource,
+  type AppPageState,
+  type CardInteractionBridge,
+  type CardSnapshotBridge,
+} from '../appConnection';
 import styles from './index.module.scss';
 import type { AppLinkEndpoint } from '../appLinks';
 import { AppToolBridge, type AppToolPage, type AppToolPrompt } from '../appTools';
@@ -13,6 +19,7 @@ export type McpAppViewProps = Readonly<{
   input?: Record<string, unknown>;
   result?: McpUiToolResultNotification['params'];
   card?: CardSnapshotBridge;
+  interaction?: CardInteractionBridge;
   links?: AppLinkEndpoint;
   tool_page?: AppToolPage;
   show_tool_approval?: boolean;
@@ -71,6 +78,7 @@ export function McpAppView(props: McpAppViewProps) {
           current.links,
           tools,
           current.initial_height,
+          current.interaction,
         );
         connection.current = mounted;
       } catch (error) {

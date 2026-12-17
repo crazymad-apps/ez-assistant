@@ -4,6 +4,8 @@ import { observer } from 'mobx-react-lite';
 import type { ConversationOwner, MessageCardSummary } from '@ez-assistant/protocol';
 import { McpUiToolResultNotificationSchema } from '@modelcontextprotocol/ext-apps';
 import { McpAppView, type AppPageSource } from '../../mcp-apps';
+import type { CardInteractionBridge } from '../../mcp-apps/appConnection';
+import { Button } from '../../../components/Button';
 import { useRootStore } from '../../../stores/RootStoreContext';
 import { InlineIconButton } from '../../../components/InlineIconButton';
 import { CardMountStore } from '../mountStore';
@@ -21,6 +23,8 @@ export const MessageCardView = observer(function MessageCardView({
   const surface = useRef<HTMLElement>(null);
   const [visible, setVisible] = useState(typeof IntersectionObserver === 'undefined');
   const [reload_height, setReloadHeight] = useState<number>();
+  const [resolving, setResolving] = useState(false);
+  const [interaction_error, setInteractionError] = useState<string | null>(null);
   const owner_key = JSON.stringify(owner);
   const store = useMemo(
     () => (client ? new CardMountStore(client, JSON.parse(owner_key) as ConversationOwner, card.card_id) : null),
@@ -55,6 +59,40 @@ export const MessageCardView = observer(function MessageCardView({
   );
   const workspace = root.resource_workspace;
   const links = useAppLinks(workspace, workspace.groups.get(`session:${owner.session_id}`), mounted?.capabilities ?? [], mounted?.instance_id);
+  const interaction = useMemo<CardInteractionBridge | undefined>(
+    () =>
+      client
+        ? {
+            complete: async (result: unknown) => {
+              const response = await client.command({
+                type: 'resolve_card_interaction',
+                payload: { owner: JSON.parse(owner_key) as ConversationOwner, card_id: card.card_id, result, cancelled: false },
+              });
+              return response.payload;
+            },
+            cancel: async () => {
+              const response = await client.command({
+                type: 'resolve_card_interaction',
+                payload: { owner: JSON.parse(owner_key) as ConversationOwner, card_id: card.card_id, result: null, cancelled: true },
+              });
+              return response.payload;
+            },
+          }
+        : undefined,
+    [client, owner_key, card.card_id],
+  );
+  async function handleResolve(cancelled: boolean) {
+    if (!interaction || resolving) return;
+    setResolving(true);
+    setInteractionError(null);
+    try {
+      await (cancelled ? interaction.cancel() : interaction.complete({ confirmed_by_user: true }));
+    } catch (cause: unknown) {
+      setInteractionError(cause instanceof Error ? cause.message : '无法提交交互状态，请重试。');
+    } finally {
+      setResolving(false);
+    }
+  }
   const result = useMemo(
     () =>
       mounted
@@ -81,6 +119,7 @@ export const MessageCardView = observer(function MessageCardView({
         <span className={styles.meta}>
           {card.source.type === 'plugin' ? card.source.name : card.source.target.server_key}
         </span>
+        {card.awaiting_interaction && <span className={styles.awaiting_badge}>等待操作</span>}
         {card.inherited && <span className={styles.meta}>继承的卡片</span>}
         <InlineIconButton
           icon="refresh"
@@ -104,6 +143,7 @@ export const MessageCardView = observer(function MessageCardView({
           source={source}
           initial_height={reload_height}
           links={links}
+          interaction={interaction}
           tool_page={tool_page}
           tool_page_current={() => root.runtime_client === client && !root.projection.is_stale &&
             root.projection.card_sources_changed === source_revision && store.mounted?.instance_id === mounted.instance_id}
@@ -124,6 +164,20 @@ export const MessageCardView = observer(function MessageCardView({
           }}
         />
       )}
+      {card.awaiting_interaction && (
+        <div className={styles.interaction_bar} role="status">
+          <span>会话已挂起，完成上方操作后点击继续即可接着执行当前任务。</span>
+          <div className={styles.interaction_actions}>
+            <Button disabled={resolving} onClick={() => void handleResolve(true)} size="small">
+              取消等待
+            </Button>
+            <Button disabled={resolving} onClick={() => void handleResolve(false)} size="small" variant="primary">
+              {resolving ? '正在继续…' : '已完成，继续任务'}
+            </Button>
+          </div>
+        </div>
+      )}
+      {interaction_error && <p className={styles.interaction_error} role="alert">{interaction_error}</p>}
       {store?.save_error && (
         <p role="alert">
           {store.save_error}

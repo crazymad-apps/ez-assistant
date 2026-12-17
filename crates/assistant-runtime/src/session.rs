@@ -37,6 +37,7 @@ pub(crate) struct SessionController {
     id: SessionId,
     pub(crate) scheduled: Option<Arc<crate::runtime::schedule::ScheduledSession>>,
     pub(crate) feedback_changed: tokio::sync::Notify,
+    pub(crate) card_interaction_changed: tokio::sync::Notify,
     custom_agent: Option<assistant_protocol::CustomAgentSnapshot>,
     created_at_ms: i64,
     /// 只在压缩提交后替换；与正文状态分锁，便于同时读取。
@@ -57,6 +58,8 @@ pub(crate) struct SessionState {
     /// 每个正文 owner 仅保留一个当前进程的计量快照，不持久化或在刷新时联网。
     pub(crate) context_measurements: BTreeMap<String, ContextMeasurement>,
     pub(crate) feedback: BTreeMap<String, assistant_protocol::FeedbackRequestSnapshot>,
+    /// 当前进程内等待人工操作的 HITL 卡片状态；仅存活于活动 Run 期间。
+    pub(crate) pending_card_interactions: BTreeMap<String, PendingCardInteraction>,
     pub(crate) agent_shell_kind: Option<assistant_protocol::ShellKind>,
     pub(crate) agent_shell_environment: Option<crate::FrozenShellEnvironment>,
     pub(crate) execution_prepared: bool,
@@ -118,6 +121,19 @@ pub(crate) struct ContextMeasurement {
     pub(crate) history_hash: [u8; 32],
     pub(crate) session_binding: Option<String>,
     pub(crate) input_tokens: u64,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum CardInteractionStatus {
+    Pending,
+    Resolved(serde_json::Value),
+    Cancelled,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct PendingCardInteraction {
+    pub(crate) run_id: Option<RunId>,
+    pub(crate) status: CardInteractionStatus,
 }
 
 pub(crate) fn context_history_hash(
@@ -239,6 +255,7 @@ impl SessionController {
             id: stored.session_id,
             scheduled: None,
             feedback_changed: tokio::sync::Notify::new(),
+            card_interaction_changed: tokio::sync::Notify::new(),
             custom_agent: stored.custom_agent,
             created_at_ms: stored.created_at_ms,
             system_prompt: Mutex::new(stored.system_prompt),
@@ -248,6 +265,7 @@ impl SessionController {
             state: Mutex::new(SessionState {
                 context_measurements: BTreeMap::new(),
                 feedback: BTreeMap::new(),
+                pending_card_interactions: BTreeMap::new(),
                 agent_shell_kind: stored.agent_shell_kind,
                 agent_shell_environment: stored.agent_shell_environment,
                 execution_prepared: true,
@@ -415,6 +433,7 @@ impl SessionController {
             id: stored.session_id,
             scheduled: None,
             feedback_changed: tokio::sync::Notify::new(),
+            card_interaction_changed: tokio::sync::Notify::new(),
             custom_agent: stored.custom_agent,
             created_at_ms: stored.created_at_ms,
             system_prompt: Mutex::new(stored.system_prompt),
@@ -424,6 +443,7 @@ impl SessionController {
             state: Mutex::new(SessionState {
                 context_measurements: BTreeMap::new(),
                 feedback: BTreeMap::new(),
+                pending_card_interactions: BTreeMap::new(),
                 agent_shell_kind: stored.agent_shell_kind,
                 agent_shell_environment: stored.agent_shell_environment,
                 execution_prepared: false,
