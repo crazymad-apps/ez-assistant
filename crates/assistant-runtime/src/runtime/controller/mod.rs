@@ -540,6 +540,7 @@ pub(crate) fn build_proxy_report_input(
         }
         None => proxy_report_idempotency_key(&draft.source_session_id, &draft.source_run_id)?,
     };
+    let has_delivery = !draft.deliveries.is_empty();
     let binding = match draft.immediate {
         Some(_) => CrossSessionInputBinding::WorkDelivery {
             source_session_id: draft.source_session_id,
@@ -551,6 +552,7 @@ pub(crate) fn build_proxy_report_input(
             source_run_id: draft.source_run_id,
             source_goal_id: draft.source_goal_id,
             source_run_status: draft.source_run_status,
+            has_delivery,
         },
     };
     Ok(NewStoredInput {

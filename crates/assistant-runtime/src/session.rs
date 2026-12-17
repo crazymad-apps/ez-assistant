@@ -691,6 +691,7 @@ impl SessionController {
         let mut state = self.lock_state()?;
         state.is_faulted = true;
         state.is_queue_driver_running = false;
+        state.active_run = None;
         state.executing_command = None;
         Ok(())
     }

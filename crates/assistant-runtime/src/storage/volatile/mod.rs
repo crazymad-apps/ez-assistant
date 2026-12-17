@@ -449,7 +449,7 @@ fn validate_volatile_proxy_report(
         source_run_id,
         source_goal_id,
         source_run_status,
-        ..
+        has_delivery,
     }) = report
         .cross_session
         .as_ref()
@@ -515,11 +515,12 @@ fn validate_volatile_proxy_report(
         || !target_valid
         || (!source_queue_empty
             && !(source.assistant_id.is_some()
-                && state.feedback.values().any(|f| {
-                    f.session_id == settlement.session_id
-                        && f.run_id == settlement.run_id
-                        && f.status == assistant_protocol::FeedbackStatus::Pending
-                })))
+                && (*has_delivery
+                    || state.feedback.values().any(|f| {
+                        f.session_id == settlement.session_id
+                            && f.run_id == settlement.run_id
+                            && f.status == assistant_protocol::FeedbackStatus::Pending
+                    }))))
         || matches!(
             settlement.goal_effect,
             Some(StoredGoalSettlementEffect::Progress { .. })

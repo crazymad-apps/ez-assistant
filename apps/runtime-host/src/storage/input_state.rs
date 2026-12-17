@@ -1418,7 +1418,7 @@ pub(super) fn insert_proxy_report(
         source_run_id: bound_run_id,
         source_goal_id,
         source_run_status,
-        ..
+        has_delivery,
     }) = input
         .cross_session
         .as_ref()
@@ -1440,18 +1440,19 @@ pub(super) fn insert_proxy_report(
     {
         return Err(invalid_data("proxy report input shape is invalid"));
     }
-    // 结算事务重查同助理归属或旧代理关系，队列清空或工作会话有本轮待答问题时投递。
+    // 结算事务重查同助理归属或旧代理关系：队列清空、工作会话携带本轮交付或有本轮待答问题时投递。
     let allowed:bool = transaction.query_row(
         "SELECT EXISTS(SELECT 1 FROM sessions w JOIN runs r ON r.session_id=w.session_id
          JOIN inputs i ON i.input_id=r.input_id JOIN sessions c ON c.session_id=?3
          WHERE w.session_id=?1 AND r.run_id=?2 AND r.status=?4 AND i.goal_id IS ?5
           AND w.role='standard' AND (w.lifecycle='active' OR (w.assistant_id IS NOT NULL AND r.status IN ('cancelled','interrupted'))) AND c.role='controller' AND c.lifecycle='active' AND c.contact_id IS w.contact_id
           AND (NOT EXISTS(SELECT 1 FROM inputs q WHERE q.session_id=w.session_id AND q.input_id!=i.input_id AND q.state='queued')
-            OR (w.assistant_id IS NOT NULL AND EXISTS(SELECT 1 FROM session_feedback f WHERE f.session_id=w.session_id
-                 AND f.run_id=r.run_id AND json_extract(f.snapshot_json,'$.status')='pending')))
+            OR (w.assistant_id IS NOT NULL AND (?6 != 0
+                OR EXISTS(SELECT 1 FROM session_feedback f WHERE f.session_id=w.session_id
+                     AND f.run_id=r.run_id AND json_extract(f.snapshot_json,'$.status')='pending'))))
           AND ((w.assistant_id=c.assistant_id AND c.contact_id IS w.contact_id AND EXISTS(SELECT 1 FROM assistants a WHERE a.assistant_id=c.assistant_id AND a.deleting_at_ms IS NULL))
             OR (w.assistant_id IS NULL AND c.assistant_id IS NULL AND w.proxy_controller_session_id=c.session_id)))",
-        params![source_session_id.as_str(),source_run_id.as_str(),input.session_id.as_str(),super::run_projection::run_status_value(source_status),source_goal_id.as_ref().map(GoalId::as_str)], |r|r.get(0)).map_err(|e|internal_error("proxy report eligibility could not be read",e))?;
+        params![source_session_id.as_str(),source_run_id.as_str(),input.session_id.as_str(),super::run_projection::run_status_value(source_status),source_goal_id.as_ref().map(GoalId::as_str),i64::from(*has_delivery)], |r|r.get(0)).map_err(|e|internal_error("proxy report eligibility could not be read",e))?;
     if !allowed {
         return Err(conflict("proxy report is not currently accepted"));
     }

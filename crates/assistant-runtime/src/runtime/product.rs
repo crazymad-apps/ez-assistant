@@ -3597,6 +3597,7 @@ fn project_input_source(
                 source_run_id,
                 source_goal_id,
                 source_run_status,
+                ..
             } => ConversationInputSourceSnapshot::ProxyReport {
                 source_session_id: source_session_id.clone(),
                 source_run_id: source_run_id.clone(),

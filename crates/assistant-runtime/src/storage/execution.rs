@@ -174,7 +174,14 @@ pub enum CrossSessionInputBinding {
         source_goal_id: Option<GoalId>,
         /// 来源 Run 已可靠提交的终态。
         source_run_status: RunStatus,
+        /// 是否携带本次 Run 尚未立即送达的 `report_to_controller` 交付正文；旧记录缺省为 false。
+        #[serde(default, skip_serializing_if = "is_false")]
+        has_delivery: bool,
     },
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// 跨 Session Input 的持久消息信封。

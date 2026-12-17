@@ -1679,3 +1679,338 @@ async fn parent_compaction_projection_failure_keeps_committed_history_without_te
     );
     assert_eq!(model.take_requests().len(), 2);
 }
+
+#[tokio::test]
+async fn volatile_work_proxy_report_with_delivery_succeeds_when_queue_is_non_empty() {
+    use crate::RuntimeStore;
+
+    let store = crate::storage::VolatileRuntimeStore::default();
+    let assistant_id = assistant_protocol::AssistantId::new("a-vol-delivery").unwrap();
+    let controller_session_id = assistant_protocol::SessionId::new("s-vol-controller").unwrap();
+    let work_session_id = assistant_protocol::SessionId::new("s-vol-work").unwrap();
+    let base_prompt = agent_model::SystemPromptSnapshot::new(vec!["system".into()]);
+    let env = crate::SessionExecutionEnvironment {
+        workspace_id: None,
+        working_directory: "/tmp/ez-test-work".into(),
+        additional_workspace_directories: Vec::new(),
+        workspace_private_directory: None,
+        session_attachment_directory: "/tmp/ez-test-att".into(),
+        session_tool_image_directory: "/tmp/ez-test-tool-img".into(),
+        session_private_directory: "/tmp/ez-test-priv".into(),
+    };
+    store
+        .create_session(crate::NewStoredSession {
+            assistant: Some(crate::NewAssistant {
+                snapshot: assistant_protocol::AssistantSnapshot {
+                    assistant_id: assistant_id.clone(),
+                    name: "Alex".into(),
+                    avatar_hash: None,
+                    model_selection: None,
+                    work_model_selection: None,
+                    work_instructions: String::new(),
+                    digest_interval_minutes: 0,
+                    default_channel: Default::default(),
+                    specialist_agents: Vec::new(),
+                    capabilities: Default::default(),
+                    notifications_muted: false,
+                    created_at_ms: 1,
+                    updated_at_ms: 1,
+                },
+                idempotency_key: assistant_protocol::IdempotencyKey::new("vol-assistant-key")
+                    .unwrap(),
+            }),
+            work_owner: None,
+            contact_id: None,
+            custom_agent: None,
+            agent_shell_environment: None,
+            agent_shell_kind: None,
+            session_id: controller_session_id.clone(),
+            title: "Alex".into(),
+            title_origin: assistant_protocol::SessionTitleOrigin::User,
+            model_selection: None,
+            reasoning_effort: None,
+            system_prompt: base_prompt.clone(),
+            environment: env.clone(),
+            current_variant: assistant_protocol::AgentVariant::Build,
+            approval_mode: assistant_protocol::ApprovalMode::Auto,
+            role: crate::SessionRole::Controller,
+            materialization_key: None,
+            automatic_title_pending: false,
+            created_at_ms: 1,
+        })
+        .await
+        .expect("create assistant and controller");
+    store
+        .create_session(crate::NewStoredSession {
+            assistant: None,
+            work_owner: Some(assistant_id),
+            contact_id: None,
+            custom_agent: None,
+            agent_shell_environment: None,
+            agent_shell_kind: None,
+            session_id: work_session_id.clone(),
+            title: "Work".into(),
+            title_origin: assistant_protocol::SessionTitleOrigin::User,
+            model_selection: None,
+            reasoning_effort: None,
+            system_prompt: base_prompt,
+            environment: env,
+            current_variant: assistant_protocol::AgentVariant::Build,
+            approval_mode: assistant_protocol::ApprovalMode::Auto,
+            role: crate::SessionRole::Standard,
+            materialization_key: None,
+            automatic_title_pending: false,
+            created_at_ms: 2,
+        })
+        .await
+        .expect("create work session");
+
+    let run_id = assistant_protocol::RunId::new("r-vol-work-1").unwrap();
+    let input_id = assistant_protocol::InputId::new("i-vol-work-1").unwrap();
+    let user_message = agent_types::UserMessage {
+        id: agent_types::MessageId::new("m-vol-work-1").unwrap(),
+        origin: agent_types::UserMessageOrigin::User,
+        transcript_visibility: agent_types::TranscriptVisibility::Visible,
+        parts: vec![agent_types::UserPart::Text(agent_types::TextPart {
+            id: agent_types::PartId::new("p-vol-work-1").unwrap(),
+            text: "find images".into(),
+        })],
+    };
+    store
+        .accept_input(crate::NewStoredInput {
+            feedback_answer: None,
+            agent_shell_target: None,
+            input_id: input_id.clone(),
+            session_id: work_session_id.clone(),
+            idempotency_key: None,
+            agent_variant: assistant_protocol::AgentVariant::Build,
+            origin: crate::InputOrigin::User,
+            goal_binding: None,
+            cross_session: None,
+            channel_source: Some(crate::InputChannelSource::desktop_text()),
+            skill_activation: None,
+            mcp_selection: None,
+            message: user_message.clone(),
+            new_goal: None,
+            resumed_goal: None,
+            generated_title: None,
+            accepted_at_ms: 10,
+        })
+        .await
+        .expect("accept work input");
+    store
+        .claim_input(
+            crate::StoredRun {
+                shell: None,
+                run_id: run_id.clone(),
+                session_id: work_session_id.clone(),
+                input_id: input_id.clone(),
+                attempt: 1,
+                status: assistant_protocol::RunStatus::Accepted,
+                agent_variant: assistant_protocol::AgentVariant::Build,
+                approval_mode: assistant_protocol::ApprovalMode::Auto,
+                reasoning_effort: None,
+                cancel_requested: false,
+                error: None,
+                message_ids: Vec::new(),
+                message_steps: Default::default(),
+                created_at_ms: 10,
+                started_at_ms: None,
+                finished_at_ms: None,
+            },
+            None,
+        )
+        .await
+        .expect("claim work input");
+    store
+        .commit_user_message(crate::UserMessageCommit {
+            operation_id: "commit-vol-work-1".into(),
+            input_id,
+            run_id: run_id.clone(),
+            session_id: work_session_id.clone(),
+            message: Some(user_message),
+            context_management_mode: agent_model::ContextManagementMode::LocalSummary,
+            shell: None,
+            reasoning_effort: None,
+            created_at_ms: 11,
+        })
+        .await
+        .expect("start work run");
+    store
+        .accept_input(crate::NewStoredInput {
+            feedback_answer: None,
+            agent_shell_target: None,
+            input_id: assistant_protocol::InputId::new("i-vol-work-queued").unwrap(),
+            session_id: work_session_id.clone(),
+            idempotency_key: None,
+            agent_variant: assistant_protocol::AgentVariant::Build,
+            origin: crate::InputOrigin::User,
+            goal_binding: None,
+            cross_session: None,
+            channel_source: Some(crate::InputChannelSource::desktop_text()),
+            skill_activation: None,
+            mcp_selection: None,
+            message: agent_types::UserMessage {
+                id: agent_types::MessageId::new("m-vol-work-queued").unwrap(),
+                origin: agent_types::UserMessageOrigin::User,
+                transcript_visibility: agent_types::TranscriptVisibility::Visible,
+                parts: vec![agent_types::UserPart::Text(agent_types::TextPart {
+                    id: agent_types::PartId::new("p-vol-work-queued").unwrap(),
+                    text: "hurry up".into(),
+                })],
+            },
+            new_goal: None,
+            resumed_goal: None,
+            generated_title: None,
+            accepted_at_ms: 12,
+        })
+        .await
+        .expect("queue follow-up");
+
+    let build_report = |has_delivery: bool| crate::NewStoredInput {
+        feedback_answer: None,
+        agent_shell_target: None,
+        input_id: assistant_protocol::InputId::new("i-vol-proxy-report").unwrap(),
+        session_id: controller_session_id.clone(),
+        idempotency_key: Some(assistant_protocol::IdempotencyKey::new("vol-pr-key").unwrap()),
+        agent_variant: assistant_protocol::AgentVariant::Build,
+        origin: crate::InputOrigin::Runtime,
+        goal_binding: None,
+        cross_session: Some(crate::CrossSessionInputEnvelope {
+            chain_id: None,
+            binding: crate::CrossSessionInputBinding::ProxyReport {
+                source_session_id: work_session_id.clone(),
+                source_run_id: run_id.clone(),
+                source_goal_id: None,
+                source_run_status: assistant_protocol::RunStatus::Completed,
+                has_delivery,
+            },
+            reply_route: crate::ReplyRoute::SessionDefault,
+        }),
+        channel_source: None,
+        skill_activation: None,
+        mcp_selection: None,
+        message: agent_types::UserMessage {
+            id: agent_types::MessageId::new("m-vol-proxy-report").unwrap(),
+            origin: agent_types::UserMessageOrigin::Runtime,
+            transcript_visibility: agent_types::TranscriptVisibility::Visible,
+            parts: vec![
+                agent_types::UserPart::Text(agent_types::TextPart {
+                    id: agent_types::PartId::new("p-vol-proxy-text").unwrap(),
+                    text: "Work session delivery".into(),
+                }),
+                agent_types::UserPart::InternalContext(
+                    agent_types::InternalContextPart::new(
+                        agent_types::PartId::new("p-vol-proxy-ctx").unwrap(),
+                        "b-vol-proxy",
+                        "proxy_report",
+                        "report",
+                    )
+                    .unwrap(),
+                ),
+            ],
+        },
+        new_goal: None,
+        resumed_goal: None,
+        generated_title: None,
+        accepted_at_ms: 13,
+    };
+
+    let rejected = store
+        .settle_run(crate::StoredRunSettlement {
+            operation_id: "settle-vol-rejected".into(),
+            run_id: run_id.clone(),
+            session_id: work_session_id.clone(),
+            status: assistant_protocol::RunStatus::Completed,
+            cancel_requested: false,
+            error: None,
+            queued_user_message: None,
+            messages: Vec::new(),
+            message_step: None,
+            goal_effect: None,
+            proxy_report: Some(Box::new(build_report(false))),
+            finished_at_ms: 13,
+        })
+        .await
+        .expect_err("notice without delivery must still be rejected when queue is non-empty");
+    assert_eq!(rejected.kind(), crate::StoreErrorKind::Conflict);
+
+    let accepted = store
+        .settle_run(crate::StoredRunSettlement {
+            operation_id: "settle-vol-accepted".into(),
+            run_id: run_id.clone(),
+            session_id: work_session_id.clone(),
+            status: assistant_protocol::RunStatus::Completed,
+            cancel_requested: false,
+            error: None,
+            queued_user_message: None,
+            messages: Vec::new(),
+            message_step: None,
+            goal_effect: None,
+            proxy_report: Some(Box::new(build_report(true))),
+            finished_at_ms: 13,
+        })
+        .await
+        .expect("proxy report with delivery must succeed when queue is non-empty");
+    assert!(accepted.accepted_proxy_report.is_some());
+}
+
+#[tokio::test]
+async fn settlement_fault_emits_session_changed_and_clears_active_run() {
+    let store = Arc::new(FaultInjectingStore::fail_settlement());
+    let runtime = runtime_with_store(
+        Arc::new(ScriptedModelService::new(
+            model_capabilities(false),
+            8_192,
+            [ModelScript::Events(message_events(&assistant_text(
+                "fault-reply",
+                "fixture reply",
+            )))],
+        )),
+        store,
+        RuntimeConfig::new(NonZeroUsize::new(32).unwrap()),
+    )
+    .await;
+    let session_id = runtime
+        .create_session(CreateSessionRequest::default())
+        .await
+        .unwrap()
+        .session
+        .session_id;
+    let mut events = runtime.subscribe_events();
+    runtime
+        .submit_started_input(SubmitInputRequest {
+            delivery: Default::default(),
+            session_id: session_id.clone(),
+            message: "trigger fault".into(),
+            mode: assistant_protocol::SubmitInputMode::Normal,
+            variant: assistant_protocol::AgentVariant::Build,
+            attachment_ids: vec![],
+            quotes: vec![],
+            skill_name: None,
+            mcp_server_key: None,
+            idempotency_key: None,
+        })
+        .await
+        .unwrap();
+    let session = runtime.session_for_test(&session_id).await;
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while !session.lock_state().unwrap().is_faulted {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(session.lock_state().unwrap().active_run.is_none());
+    let mut saw_session_changed = false;
+    while let Ok(event) = events.try_recv() {
+        if matches!(event, RuntimeEvent::SessionChanged { session_id: ref id } if id == &session_id)
+        {
+            saw_session_changed = true;
+        }
+    }
+    assert!(
+        saw_session_changed,
+        "faulting a session on settlement failure must emit SessionChanged"
+    );
+}
