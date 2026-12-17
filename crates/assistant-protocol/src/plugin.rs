@@ -218,11 +218,24 @@ pub struct ResolvePluginPackageRequest {
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
 #[ts(export_to = "assistant-protocol.ts")]
+pub struct PluginPlatform {
+    pub os: String,
+    pub arch: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[ts(export_to = "assistant-protocol.ts")]
 pub struct PluginMarketVersion {
     pub version: String,
     pub sha256: String,
     pub size_bytes: u64,
     pub archive_format: PluginArchiveFormat,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub platforms: Option<Vec<PluginPlatform>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub min_host_version: Option<String>,
     pub skills: Vec<String>,
     pub mcp: Vec<String>,
 }

@@ -202,3 +202,62 @@ it("shows active background download banner and lets the user minimize the dialo
   expect(screen.queryByRole("dialog", { name: "安装插件" })).not.toBeInTheDocument();
   expect(command).not.toHaveBeenCalledWith(expect.objectContaining({ type: "cancel_plugin_operation" }));
 });
+
+it("marks unsupported-platform market plugins clearly and disables installation", async () => {
+  const market_entries: PluginMarketEntry[] = [
+    {
+      name: "kicad-eda",
+      display_name: "KiCad EDA",
+      description: "电路板设计插件",
+      versions: [{
+        version: "1.0.0",
+        sha256: "b".repeat(64),
+        size_bytes: 2048,
+        archive_format: "zip",
+        platforms: [{ os: "macos", arch: "arm64" }, { os: "windows", arch: "x64" }],
+        min_host_version: "0.34.0",
+        skills: [],
+        mcp: [],
+      }],
+    },
+    {
+      name: "linux-helper",
+      display_name: "Linux Helper",
+      description: "支持 Linux 的工具插件",
+      versions: [{
+        version: "1.0.0",
+        sha256: "c".repeat(64),
+        size_bytes: 1024,
+        archive_format: "zip",
+        platforms: [{ os: "linux", arch: "x64" }],
+        min_host_version: "0.34.0",
+        skills: [],
+        mcp: [],
+      }],
+    },
+  ];
+  const command = vi.fn(async (request: { type: string }) => {
+    if (request.type === "list_plugins") return { payload: { plugins: [], operations: [], cleanup_blocked: false } };
+    if (request.type === "list_plugin_market") return { payload: { plugins: market_entries } };
+    throw new Error(`Unexpected command: ${request.type}`);
+  });
+  const runtime = { command, listPluginConfigFiles: vi.fn(async () => ({ files: [] })) } as unknown as RuntimeClient;
+  const store = {
+    settings: { mcp: new McpSettingsStore(() => runtime) },
+    local_runtime_client: runtime,
+    local_connection: { capabilities: { mode: "enterprise", platform: "linux", architecture: "x86_64", runtime_version: "0.37.1" } },
+    local_projection: { application: null, is_stale: true },
+  } as unknown as RootStore;
+  render(<AppMessageProvider><RootStoreProvider store={store}><PluginSettingsPage onDirtyChange={vi.fn()} /></RootStoreProvider></AppMessageProvider>);
+
+  const unsupported_btn = await screen.findByRole("button", { name: "安装 KiCad EDA" });
+  expect(unsupported_btn).toBeDisabled();
+  expect(screen.getByText(/当前平台暂不支持 · 电路板设计插件/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "安装 Linux Helper" })).toBeEnabled();
+
+  fireEvent.click(screen.getByRole("button", { name: "查看 KiCad EDA 详情" }));
+  expect(screen.getByText("支持平台：macOS (arm64)、Windows (x64)")).toBeVisible();
+  expect(screen.getByRole("alert")).toHaveTextContent("当前平台（Linux (x64)）暂不支持该插件（仅支持：macOS (arm64)、Windows (x64)）。");
+  expect(screen.getByRole("button", { name: "安装插件" })).toBeDisabled();
+  expect(command).not.toHaveBeenCalledWith(expect.objectContaining({ type: "resolve_plugin_package" }));
+});

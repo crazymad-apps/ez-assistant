@@ -115,24 +115,30 @@ pub(crate) fn prepare_archive_with_cancel(
             PluginManifest::parse(&read_bounded(&root.join("plugin.json"), DESCRIPTOR_LIMIT)?)?;
         manifest.validate_entries(root, &index)?;
         if !manifest.supports_host() {
-            return Err(PackageError::Invalid);
+            return Err(PackageError::UnsupportedHostVersion {
+                required: manifest.min_host_version.clone(),
+                current: env!("CARGO_PKG_VERSION").to_owned(),
+            });
         }
-        let supported = manifest.platforms.iter().any(|p| {
-            let os = match std::env::consts::OS {
-                "macos" => "macos",
-                "windows" => "windows",
-                "linux" => "linux",
-                _ => return false,
-            };
-            let arch = match std::env::consts::ARCH {
-                "x86_64" => "x64",
-                "aarch64" => "arm64",
-                _ => return false,
-            };
-            p.os == os && p.arch == arch
-        });
+        let host_os = std::env::consts::OS;
+        let host_arch = match std::env::consts::ARCH {
+            "x86_64" => "x64",
+            "aarch64" => "arm64",
+            other => other,
+        };
+        let supported = manifest
+            .platforms
+            .iter()
+            .any(|p| p.os == host_os && p.arch == host_arch);
         if !supported {
-            return Err(PackageError::Invalid);
+            return Err(PackageError::UnsupportedPlatform {
+                current: format!("{host_os}/{host_arch}"),
+                supported: manifest
+                    .platforms
+                    .iter()
+                    .map(|p| format!("{}/{}", p.os, p.arch))
+                    .collect(),
+            });
         }
         create_links(root, &index)?;
         // Staging is not published until every extracted file and directory has been

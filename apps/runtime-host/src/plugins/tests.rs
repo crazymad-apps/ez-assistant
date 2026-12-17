@@ -414,10 +414,20 @@ fn host_rejects_unsupported_platform_and_newer_minimum_version() {
         entries[0].1 = manifest.to_string().into_bytes();
         let archive = root.path().join(file);
         zip(&archive, &entries);
-        assert!(
-            prepare_archive(&archive, ArchiveFormat::Zip, root.path()).is_err(),
-            "{file}"
-        );
+        let Err(error) = prepare_archive(&archive, ArchiveFormat::Zip, root.path()) else {
+            panic!("expected error for {file}");
+        };
+        if change == "platform" {
+            assert!(
+                matches!(error, super::PackageError::UnsupportedPlatform { .. }),
+                "{file}: {error}"
+            );
+        } else {
+            assert!(
+                matches!(error, super::PackageError::UnsupportedHostVersion { .. }),
+                "{file}: {error}"
+            );
+        }
     }
     assert_eq!(fs::read_dir(root.path()).unwrap().count(), 2);
 }

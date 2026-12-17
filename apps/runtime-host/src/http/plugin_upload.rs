@@ -22,7 +22,7 @@ use tokio::io::AsyncWriteExt;
 use super::{ReadyServices, error::runtime_status};
 use crate::{
     access::AccessPermit,
-    plugins::{ArchiveFormat, HostPluginFiles, prepare_archive_with_cancel},
+    plugins::{ArchiveFormat, HostPluginFiles, PackageError, prepare_archive_with_cancel},
 };
 
 const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
@@ -96,7 +96,7 @@ pub(super) async fn inspect_plugin_package(
         })
         .await
         .map_err(|_| unavailable())?
-        .map_err(|_| invalid("plugin package is invalid or unsupported"))?;
+        .map_err(inspect_package_error)?;
         let selection = PluginPackageSelection {
             name: prepared.manifest.name.clone(),
             version: prepared.manifest.version.clone(),
@@ -246,6 +246,29 @@ pub(super) async fn upload_plugin_package(
 }
 
 fn invalid(message: &'static str) -> Response {
+    failure(RuntimeErrorInfo::new(
+        RuntimeErrorCode::InvalidRequest,
+        message,
+    ))
+}
+
+fn inspect_package_error(error: PackageError) -> Response {
+    match error {
+        PackageError::UnsupportedPlatform { current, supported } => invalid_message(format!(
+            "当前平台（{current}）暂不支持该插件包（仅支持：{}）。",
+            supported.join("、")
+        )),
+        PackageError::UnsupportedHostVersion { required, current } => invalid_message(format!(
+            "当前客户端版本（{current}）低于该插件包要求的最低版本（{required}），请先升级客户端。"
+        )),
+        PackageError::TooLarge => invalid("插件包超过大小或条目限制。"),
+        PackageError::Cancelled => invalid("插件包校验已取消。"),
+        PackageError::Invalid => invalid("插件包格式无效或未通过安全校验。"),
+        PackageError::Io(_) => unavailable(),
+    }
+}
+
+fn invalid_message(message: impl Into<String>) -> Response {
     failure(RuntimeErrorInfo::new(
         RuntimeErrorCode::InvalidRequest,
         message,

@@ -16,6 +16,13 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub(crate) enum PackageError {
+    #[error("当前平台（{current}）暂不支持该插件包")]
+    UnsupportedPlatform {
+        current: String,
+        supported: Vec<String>,
+    },
+    #[error("当前客户端版本（{current}）低于该插件包要求的最低版本（{required}）")]
+    UnsupportedHostVersion { required: String, current: String },
     #[error("插件包不符合格式或安全规则")]
     Invalid,
     #[error("插件包超过大小或条目限制")]
