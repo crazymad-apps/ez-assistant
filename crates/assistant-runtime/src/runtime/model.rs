@@ -1070,6 +1070,7 @@ const RECEPTION_SELF_SERVICE_TOOLS: &[&str] = &[
     "load_skill",
     "read_skill_reference",
     "publish_card",
+    "open_ui_app",
     "declare_artifact",
     "update_plan",
     "update_goal",
@@ -1624,6 +1625,12 @@ pub(super) async fn compile_run_agent(
             RunToolContribution::tool(crate::cards::PublishCardTool(card_publisher.clone()))
                 .map_err(|_| RuntimeError::InternalStateUnavailable {
                     component: "card tool definition",
+                })?,
+        );
+        tool_assembly.contribute(
+            RunToolContribution::tool(crate::cards::OpenUiAppTool(card_publisher.clone()))
+                .map_err(|_| RuntimeError::InternalStateUnavailable {
+                    component: "ui app tool definition",
                 })?,
         );
         // 管理工具只进入非联系人父 Run，不受连接目录或 mcp_scope 限制，也不复制到 child_base_tools。

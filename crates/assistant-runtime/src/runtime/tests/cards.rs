@@ -1137,3 +1137,120 @@ async fn allow_session_approves_sibling_and_subsequent_app_tool_calls_without_re
     let reprompt = wait_for_app_approval(&runtime).await;
     assert_eq!(reprompt.scope, UiAppScope::Draft);
 }
+
+#[tokio::test]
+async fn open_ui_app_emits_event_and_validates_target_and_arguments() {
+    let mut auto_select_call = assistant_tool_call("open-app-auto", "open_ui_app");
+    if let AssistantPart::ToolCall(call) = &mut auto_select_call.parts[0] {
+        call.id = agent_types::ToolCallId::new("call-open-1").unwrap();
+        call.arguments = json!({
+            "plugin": "ui-fixture",
+            "arguments": {"count": 2},
+            "instance_key": "main"
+        });
+    }
+    let mut reject_card_call = assistant_tool_call("open-card-as-app", "open_ui_app");
+    if let AssistantPart::ToolCall(call) = &mut reject_card_call.parts[0] {
+        call.id = agent_types::ToolCallId::new("call-open-2").unwrap();
+        call.arguments = json!({
+            "plugin": "ui-fixture",
+            "entry": "counter",
+            "arguments": {"count": 1}
+        });
+    }
+    let mut reject_bad_args = assistant_tool_call("open-app-bad-args", "open_ui_app");
+    if let AssistantPart::ToolCall(call) = &mut reject_bad_args.parts[0] {
+        call.id = agent_types::ToolCallId::new("call-open-3").unwrap();
+        call.arguments = json!({
+            "plugin": "ui-fixture",
+            "entry": "counter-app",
+            "arguments": {"count": "not-an-integer"}
+        });
+    }
+    let model = Arc::new(ScriptedModelService::new(
+        model_capabilities(true),
+        8192,
+        [
+            ModelScript::Events(message_events(&auto_select_call)),
+            ModelScript::Events(message_events(&reject_card_call)),
+            ModelScript::Events(message_events(&reject_bad_args)),
+            ModelScript::Events(message_events(&assistant_text("open-done", "opened"))),
+        ],
+    ));
+    let runtime = runtime(model.clone()).with_plugin_files(Arc::new(UiFiles));
+    install(&runtime).await;
+    let session = runtime
+        .create_session(CreateSessionRequest::default())
+        .await
+        .unwrap()
+        .session
+        .session_id;
+    let mut events = runtime.subscribe_event_envelopes();
+    let collector = tokio::spawn(async move {
+        let mut collected = Vec::new();
+        while let Ok(envelope) = events.recv().await {
+            if let RuntimeEvent::UiAppOpenRequested {
+                session_id,
+                target,
+                arguments,
+                instance_key,
+            } = envelope.event
+            {
+                collected.push((session_id, target, arguments, instance_key));
+            }
+        }
+        collected
+    });
+    let input = SubmitInputRequest {
+        delivery: Default::default(),
+        session_id: session.clone(),
+        message: "打开工作台".into(),
+        variant: AgentVariant::Build,
+        mode: SubmitInputMode::Normal,
+        attachment_ids: vec![],
+        quotes: vec![],
+        skill_name: None,
+        mcp_server_key: None,
+        idempotency_key: None,
+    };
+    let run = runtime.submit_started_input(input).await.unwrap().run;
+    let terminal = wait_for_terminal(&runtime, &session, &run.run_id).await;
+    assert_eq!(terminal.status, RunStatus::Completed);
+
+    let requests = model.take_requests();
+    assert_eq!(requests.len(), 4);
+    let after_auto = serde_json::to_string(&requests[1]).unwrap();
+    assert!(
+        after_auto.contains("counter-app"),
+        "after_auto: {after_auto}"
+    );
+    assert!(after_auto.contains("opened"), "after_auto: {after_auto}");
+    let after_card_reject = serde_json::to_string(&requests[2]).unwrap();
+    assert!(
+        after_card_reject.contains("not a UI app"),
+        "after_card_reject: {after_card_reject}"
+    );
+    let after_bad_args = serde_json::to_string(&requests[3]).unwrap();
+    assert!(
+        after_bad_args.contains("do not match entry schema"),
+        "after_bad_args: {after_bad_args}"
+    );
+
+    drop(runtime);
+    let open_events = collector.await.unwrap();
+    assert_eq!(
+        open_events.len(),
+        1,
+        "only the valid open_ui_app call should emit UiAppOpenRequested"
+    );
+    assert_eq!(open_events[0].0, session);
+    assert_eq!(
+        open_events[0].1,
+        UiAppTarget::Plugin {
+            name: "ui-fixture".into(),
+            entry_id: "counter-app".into(),
+        }
+    );
+    assert_eq!(open_events[0].2.get("count"), Some(&json!(2)));
+    assert_eq!(open_events[0].3.as_deref(), Some("main"));
+}

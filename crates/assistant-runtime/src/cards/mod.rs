@@ -2,6 +2,8 @@
 
 mod manifest;
 mod publisher;
-pub(crate) use publisher::{CardAuthorizationFacts, CardPublisher, PublishCardTool};
+pub(crate) use publisher::{
+    CardAuthorizationFacts, CardPublisher, OpenUiAppTool, PublishCardTool, UiAppAuthorizationFacts,
+};
 
 pub use manifest::validate_plugin_ui;

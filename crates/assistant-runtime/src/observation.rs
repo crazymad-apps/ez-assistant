@@ -335,6 +335,7 @@ impl ObservationState {
         let sequence = self.sequence.saturating_add(1);
         let (session_id, application) = match event {
             MessageCardsChanged { owner } => (Some(crate::message_card_owner(owner).0), false),
+            UiAppOpenRequested { session_id, .. } => (Some(session_id), false),
             RuntimeShuttingDown => (None, true),
             ConfigChanged => {
                 self.configuration = sequence;

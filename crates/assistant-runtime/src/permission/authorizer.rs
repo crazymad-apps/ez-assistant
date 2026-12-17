@@ -333,6 +333,13 @@ impl RuntimeToolAuthorizer {
         {
             return ToolAuthorization::Allow;
         }
+        // 打开已声明插件应用只请求客户端展示工作台界面，应用内工具调用仍走独立 UI 工具授权链。
+        if invocation
+            .facts::<crate::cards::UiAppAuthorizationFacts>()
+            .is_some()
+        {
+            return ToolAuthorization::Allow;
+        }
         // WorkPlan 是 Session 内部结构化状态，不触及 OS、网络或 Host 基础设施；只有
         // Runtime 私有工具能构造该 facts，因此不进入用户审批和通用权限匹配。
         if invocation.facts::<WorkPlanAuthorizationFacts>().is_some() {
