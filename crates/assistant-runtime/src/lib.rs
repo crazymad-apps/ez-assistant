@@ -50,7 +50,11 @@ pub use storage::{
     StoredChatDelivery, StoredChatFile, summarize_deliveries,
 };
 mod storage;
-pub use runtime::{OpenedConfirmationAttachment, ScheduleScriptExecutor, ScheduleScriptFuture};
+pub use runtime::{
+    OpenedConfirmationAttachment, PluginReceptionAgentOption, PluginReceptionAssistantOption,
+    PluginReceptionHistoryItem, PluginReceptionReply, PluginReceptionRequest,
+    PluginReceptionTarget, PluginReceptionTargets, ScheduleScriptExecutor, ScheduleScriptFuture,
+};
 pub use storage::{
     ResolvedScheduleFile, ScheduleAdmission, ScheduleAdmitted, ScheduleMaintenance,
     ScheduleReportCommit, ScheduleResult, ScheduleSettlement, ScheduleTrigger, StoredSchedule,

@@ -476,12 +476,19 @@ impl ParentDelegationController {
                 skill_activation_latch,
             ))
             .map_err(|_| ToolError::execution("child load_skill tool could not be created"))?;
+        let external_contact = self
+            .session
+            .scheduled
+            .as_deref()
+            .is_some_and(|scheduled| scheduled.external_contact);
         let child_cards = self.card_publisher.for_child(child_task_id.clone());
-        child_agent = child_agent
-            .try_with_tool(crate::cards::PublishCardTool(child_cards.clone()))
-            .map_err(|_| ToolError::execution("child card tool could not be created"))?
-            .try_with_tool(crate::cards::OpenUiAppTool(child_cards.clone()))
-            .map_err(|_| ToolError::execution("child ui app tool could not be created"))?;
+        if !external_contact {
+            child_agent = child_agent
+                .try_with_tool(crate::cards::PublishCardTool(child_cards.clone()))
+                .map_err(|_| ToolError::execution("child card tool could not be created"))?
+                .try_with_tool(crate::cards::OpenUiAppTool(child_cards.clone()))
+                .map_err(|_| ToolError::execution("child ui app tool could not be created"))?;
+        }
         if let Some(tool) = &self.mcp_call_tool {
             child_agent = child_agent
                 .try_with_tool(tool.clone().with_cards(child_cards))

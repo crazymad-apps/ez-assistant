@@ -37,6 +37,7 @@ mod ui_tools;
 pub use model_management::ExternalModelPublication;
 mod message_edit;
 mod permission;
+mod plugin_reception;
 pub(crate) mod product;
 mod quote;
 mod recovery;
@@ -60,6 +61,10 @@ mod work_plan;
 mod workspace;
 
 pub use assistant_reception::OpenedConfirmationAttachment;
+pub use plugin_reception::{
+    PluginReceptionAgentOption, PluginReceptionAssistantOption, PluginReceptionHistoryItem,
+    PluginReceptionReply, PluginReceptionRequest, PluginReceptionTarget, PluginReceptionTargets,
+};
 pub use schedule::{ScheduleScriptExecutor, ScheduleScriptFuture};
 
 pub use attachment::{StagedAttachmentUpload, StagedSessionAttachment};

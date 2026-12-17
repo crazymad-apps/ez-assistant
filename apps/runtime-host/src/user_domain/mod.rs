@@ -225,6 +225,7 @@ impl UserDomains {
 pub(crate) struct SharedResources {
     pub(crate) host_boot: Option<(String, i64)>,
     pub(crate) protected_files: Arc<std::sync::RwLock<Vec<std::path::PathBuf>>>,
+    pub(crate) plugin_bridge: crate::http::PluginBridgeRegistry,
     speech_slots: crate::speech::SpeechSlots,
     channel_apps: crate::channels::AppRegistry,
 }
@@ -459,6 +460,7 @@ async fn run_domain(
         )),
         shared.speech_slots,
         shared.channel_apps,
+        shared.plugin_bridge,
         shared.host_boot,
     );
     if let Some(key) = &key {

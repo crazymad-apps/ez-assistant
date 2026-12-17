@@ -29,6 +29,7 @@ pub(super) struct UserResources {
     paths: Arc<crate::user_paths::UserPaths>,
     speech_slots: crate::speech::SpeechSlots,
     channel_apps: crate::channels::AppRegistry,
+    plugin_bridge: crate::http::PluginBridgeRegistry,
     pub(super) cancellation: tokio_util::sync::CancellationToken,
     store: Option<Arc<LocalRuntimeStore>>,
     runtime: Option<Arc<AssistantRuntime>>,
@@ -46,6 +47,7 @@ impl UserResources {
         paths: Arc<crate::user_paths::UserPaths>,
         speech_slots: crate::speech::SpeechSlots,
         channel_apps: crate::channels::AppRegistry,
+        plugin_bridge: crate::http::PluginBridgeRegistry,
         host_boot: Option<(String, i64)>,
     ) -> Self {
         Self {
@@ -54,6 +56,7 @@ impl UserResources {
             paths,
             speech_slots,
             channel_apps,
+            plugin_bridge,
             store: None,
             runtime: None,
             mcp: None,
@@ -205,7 +208,10 @@ pub(super) async fn initialize(
     startup.stage(RuntimeHostStartupStage::Recovery);
     let dispatcher = Arc::new(DeviceChannelOutputDispatcher::new());
     let mcp_source = Arc::new(LocalMcpConfigSource::new(user_home.to_path_buf()));
-    let mcp_factory = Arc::new(HostMcpConnectionFactory::new(user_home.to_path_buf()));
+    let mcp_factory = Arc::new(
+        HostMcpConnectionFactory::new(user_home.to_path_buf())
+            .with_plugin_bridge(owner.plugin_bridge.clone()),
+    );
     owner.mcp = Some(mcp_factory.clone());
     let mut plugin_files = HostPluginFiles::new(user_home.to_path_buf());
     let agent_source = owner.plugin_center.as_ref().map(|(credentials, key)| {
@@ -265,6 +271,7 @@ pub(super) async fn initialize(
             return Err(ConfigurationInvalid);
         }
     };
+    mcp_factory.bind_runtime(Arc::downgrade(&runtime));
     owner.runtime = Some(runtime.clone());
     startup.stage(RuntimeHostStartupStage::Configuration);
     if runtime.recover_plugin_operations().await.is_err() {

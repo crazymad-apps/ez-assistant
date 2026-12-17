@@ -1347,7 +1347,11 @@ pub(super) async fn compile_run_agent(
         Some(settings) => super::assistant_capability::filter(base_tools, settings),
         None => base_tools,
     };
-    let base_tools = if session.contact_id.is_some() {
+    let external_contact = session
+        .scheduled
+        .as_ref()
+        .is_some_and(|scheduled| scheduled.external_contact);
+    let base_tools = if session.contact_id.is_some() || external_contact {
         super::assistant_capability::strip_contact_unsafe_tools(base_tools)
     } else if work_session {
         super::assistant_capability::strip_memory_writes(base_tools)
@@ -1621,21 +1625,24 @@ pub(super) async fn compile_run_agent(
                 })?,
             ));
         }
-        tool_assembly.contribute(
-            RunToolContribution::tool(crate::cards::PublishCardTool(card_publisher.clone()))
-                .map_err(|_| RuntimeError::InternalStateUnavailable {
-                    component: "card tool definition",
-                })?,
-        );
-        tool_assembly.contribute(
-            RunToolContribution::tool(crate::cards::OpenUiAppTool(card_publisher.clone()))
-                .map_err(|_| RuntimeError::InternalStateUnavailable {
-                    component: "ui app tool definition",
-                })?,
-        );
+        if !external_contact {
+            tool_assembly.contribute(
+                RunToolContribution::tool(crate::cards::PublishCardTool(card_publisher.clone()))
+                    .map_err(|_| RuntimeError::InternalStateUnavailable {
+                        component: "card tool definition",
+                    })?,
+            );
+            tool_assembly.contribute(
+                RunToolContribution::tool(crate::cards::OpenUiAppTool(card_publisher.clone()))
+                    .map_err(|_| RuntimeError::InternalStateUnavailable {
+                        component: "ui app tool definition",
+                    })?,
+            );
+        }
         // 管理工具只进入非联系人父 Run，不受连接目录或 mcp_scope 限制，也不复制到 child_base_tools。
         // 接待会话及其工作会话在任何方式下都不装配 MCP 管理类工具。
-        if resources.mcp_management.available() && session.contact_id.is_none() {
+        if resources.mcp_management.available() && session.contact_id.is_none() && !external_contact
+        {
             tool_assembly.contribute(RunToolContribution::frozen(
                 super::mcp::management_tools::tool_set(
                     resources.mcp_management.clone(),

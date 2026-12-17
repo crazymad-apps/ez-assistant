@@ -210,10 +210,14 @@ pub(crate) fn router(state: HttpState) -> Router {
     let sandbox = Router::new()
         .route("/ui/sandbox-proxy", get(super::ui_sandbox::serve))
         .layer(from_fn_with_state(state.clone(), auth::authorize_sandbox));
+    let plugin_bridge = super::plugin_bridge::router();
     let pages = Router::new()
         .fallback(web::serve)
         .layer(from_fn_with_state(state.clone(), auth::authorize_page));
-    api.merge(pages).merge(sandbox).with_state(state)
+    api.merge(pages)
+        .merge(sandbox)
+        .merge(plugin_bridge)
+        .with_state(state)
 }
 
 // 外部 HTTP 与组网内部入口共用同一组业务路由，凭据解析只在各自外层完成。

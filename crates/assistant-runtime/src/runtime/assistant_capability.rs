@@ -52,6 +52,27 @@ pub(super) async fn for_session(
     store: &dyn RuntimeStore,
     session: &SessionController,
 ) -> RuntimeResult<Option<ExecutionSettings>> {
+    if let Some(capabilities) = session
+        .scheduled
+        .as_ref()
+        .and_then(|scheduled| scheduled.capabilities_override.as_ref())
+    {
+        let model = match session.assistant_id.as_ref() {
+            Some(id) => {
+                let assistant = lookup_assistant(store, AssistantLookup::Id(id.clone()))
+                    .await?
+                    .ok_or(RuntimeError::AssistantNotFound)?;
+                let settings = assistant.item.assistant;
+                settings.work_model_selection.or(settings.model_selection)
+            }
+            None => None,
+        };
+        return Ok(Some(ExecutionSettings {
+            model,
+            capabilities: capabilities.clone(),
+            reception_mode: None,
+        }));
+    }
     load(
         store,
         session.assistant_id.as_ref(),
