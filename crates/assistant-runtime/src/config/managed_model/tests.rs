@@ -486,3 +486,38 @@ fn default_basic_auto_tools_preserve_explicit_restrictions() {
     .unwrap();
     assert!(!model.capabilities().tool_calls);
 }
+
+#[test]
+fn request_output_limit_is_sent_only_when_a_budget_is_configured() {
+    let provider = provider(ProviderType::Deepseek, ProviderProtocolPreference::Auto);
+    let mut values = parameters();
+    values.context_window_tokens = known_limit(1_048_576);
+    values.max_input_tokens = ModelTokenLimit::Unknown;
+    values.max_output_tokens = known_limit(384_000);
+    let compile = |budget: Option<u32>| {
+        compile_managed_model(
+            &provider,
+            &selection(),
+            &values,
+            &GenerationConfig {
+                max_output_tokens: budget,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+
+    // 只有模型声明的上限时不发送，避免长会话中“已用 + 上限”超出窗口。
+    let unconfigured = compile(None);
+    assert_eq!(unconfigured.max_output_tokens(), Some(384_000));
+    assert_eq!(unconfigured.generation().max_output_tokens, None);
+    // 显式预算照常发送，并按模型上限收紧。
+    assert_eq!(
+        compile(Some(32_768)).generation().max_output_tokens,
+        Some(32_768)
+    );
+    assert_eq!(
+        compile(Some(500_000)).generation().max_output_tokens,
+        Some(384_000)
+    );
+}

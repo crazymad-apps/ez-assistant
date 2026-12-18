@@ -338,13 +338,10 @@ pub(crate) fn compile_managed_model(
         .transpose()
         .map_err(|_| invalid("模型输出上限超出支持范围。"))?;
     let mut generation = global_generation.clone();
-    // 模型没有输出上限时保留用户请求预算；两者都未设置则省略 wire 限制。
-    if let Some(output) = output {
-        generation.max_output_tokens = Some(
-            generation
-                .max_output_tokens
-                .map_or(output, |budget| budget.min(output)),
-        );
+    // 只有显式配置了请求输出预算才发送上限，并按模型输出上限收紧。模型上限多来自厂商模板，
+    // 若每次都原样发送，长会话中“已用 + 输出上限”会先于自动压缩超出窗口而被服务商拒绝。
+    if let (Some(budget), Some(output)) = (generation.max_output_tokens, output) {
+        generation.max_output_tokens = Some(budget.min(output));
     }
     let provider_state_key = if parameters.server_compaction_enabled {
         use sha2::{Digest, Sha256};
