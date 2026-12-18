@@ -102,6 +102,7 @@ pub(crate) async fn serve(config: ServeConfig) -> Result<(), Box<dyn Error>> {
     );
     domains.shared.host_boot = Some((endpoint.instance_id().to_owned(), started_at_ms));
     domains.shared.protected_files = state.access.protected_files.clone();
+    domains.shared.plugin_bridge = state.plugin_bridge.clone();
     state.desktop = Some(desktop.handle.clone());
     state.domains = Some(handle);
     println!(

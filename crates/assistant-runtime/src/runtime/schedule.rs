@@ -8,7 +8,7 @@ pub(in crate::runtime) mod management_tools;
 mod scheduler;
 
 pub(in crate::runtime) use access::ScheduleCaller;
-pub(super) use agent::{MATERIALIZATION_KEY_PREFIX, agent_visibility};
+pub(super) use agent::{MATERIALIZATION_KEY_PREFIX, agent_visibility, final_report};
 pub(crate) use agent::{ScheduledSession, is_scheduled_session};
 pub(super) use delivery::report_source;
 pub(super) use scheduler::Scheduler;

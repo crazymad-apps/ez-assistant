@@ -14,6 +14,7 @@ mod error;
 mod events;
 mod login;
 mod materializations;
+pub(crate) mod plugin_bridge;
 mod plugin_config;
 mod plugin_upload;
 pub(crate) mod proxy;
@@ -25,6 +26,7 @@ mod startup;
 pub(crate) mod terminals;
 mod ui_sandbox;
 mod web;
+pub(crate) use plugin_bridge::PluginBridgeRegistry;
 pub(crate) use routes::router;
 pub(crate) use startup::ReadyServices;
 pub(crate) use startup::StartupStateHandle;
@@ -61,6 +63,7 @@ pub(crate) struct HttpState {
     file_reads: Arc<tokio::sync::Semaphore>,
     pub(crate) terminals: Arc<crate::user_terminal::UserTerminals>,
     pub(crate) desktop: Option<Arc<crate::desktop_media::service::DesktopViews>>,
+    pub(crate) plugin_bridge: PluginBridgeRegistry,
 }
 
 /// HTTP listener 建立前即可冻结的端点与认证配置。
@@ -123,6 +126,13 @@ impl HttpState {
             base_url,
             instance_id,
         } = endpoint;
+        let port = base_url
+            .parse::<reqwest::Url>()
+            .ok()
+            .and_then(|url| url.port_or_known_default())
+            .expect("published endpoint has a port");
+        let secure = base_url.starts_with("https://");
+        let bridge_scheme = if secure { "https" } else { "http" };
         Self {
             domains: None,
             desktop: None,
@@ -131,16 +141,15 @@ impl HttpState {
             startup: StartupStateHandle::new(),
             access_token,
             authority,
-            port: base_url
-                .parse::<reqwest::Url>()
-                .ok()
-                .and_then(|url| url.port_or_known_default())
-                .expect("published endpoint has a port"),
+            port,
             connections: shutdown.child_token(),
             shutdown,
             access,
             instance_id,
-            secure: base_url.starts_with("https://"),
+            secure,
+            plugin_bridge: PluginBridgeRegistry::with_base_url(format!(
+                "{bridge_scheme}://127.0.0.1:{port}/plugin-bridge/v1"
+            )),
         }
     }
 }

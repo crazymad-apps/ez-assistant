@@ -37,6 +37,10 @@ pub(crate) struct ScheduledSession {
     pub(crate) execution_id: ScheduleExecutionId,
     /// 计划所属助理；主人的计划为 `None`。执行会话据此写入归属。
     pub(crate) owner: Option<assistant_protocol::AssistantId>,
+    /// 插件外部接待沙箱的能力覆写；普通定时任务为 `None`。
+    pub(crate) capabilities_override: Option<assistant_protocol::AssistantCapabilities>,
+    /// 外部客户接待回合标记：强制剥离记忆读写、卡片与 MCP 管理工具。
+    pub(crate) external_contact: bool,
     pub(crate) cancellation: CancellationToken,
     pub(crate) approval_required: AtomicBool,
     pub(crate) queue_finished: watch::Sender<bool>,
@@ -53,6 +57,27 @@ impl ScheduledSession {
         Self {
             execution_id,
             owner,
+            capabilities_override: None,
+            external_contact: false,
+            cancellation,
+            approval_required: AtomicBool::new(false),
+            queue_finished: watch::channel(false).0,
+            background_changed: watch::channel(()).0,
+            background_exits: Mutex::new(Vec::new()),
+        }
+    }
+
+    pub(in crate::runtime) fn new_plugin_reception(
+        execution_id: ScheduleExecutionId,
+        owner: Option<assistant_protocol::AssistantId>,
+        capabilities: assistant_protocol::AssistantCapabilities,
+        cancellation: CancellationToken,
+    ) -> Self {
+        Self {
+            execution_id,
+            owner,
+            capabilities_override: Some(capabilities),
+            external_contact: true,
             cancellation,
             approval_required: AtomicBool::new(false),
             queue_finished: watch::channel(false).0,
@@ -172,7 +197,7 @@ impl AssistantRuntime {
         outcome
     }
 
-    async fn wait_for_scheduled_background(
+    pub(in crate::runtime) async fn wait_for_scheduled_background(
         &self,
         scheduled: &ScheduledSession,
         id: &SessionId,
@@ -271,7 +296,7 @@ impl AssistantRuntime {
     }
 }
 
-fn final_report(conversation: &ConversationSnapshot) -> Option<String> {
+pub(in crate::runtime) fn final_report(conversation: &ConversationSnapshot) -> Option<String> {
     let ConversationMessage::Assistant(message) = conversation.messages.last()? else {
         return None;
     };

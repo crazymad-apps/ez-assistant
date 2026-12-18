@@ -43,6 +43,7 @@ impl StorageEngine {
              LEFT JOIN session_resources r ON r.session_id=s.session_id
              WHERE (?1 IS NULL OR s.session_id=?1) AND (?2 IS NULL OR r.workspace_id=?2)
                AND s.assistant_id IS NULL
+               AND s.session_id NOT LIKE 'scheduled_session_%'
                AND NOT EXISTS(SELECT 1 FROM schedule_executions se WHERE se.session_id=s.session_id)
              ORDER BY s.updated_at_ms DESC,s.session_id",
             )

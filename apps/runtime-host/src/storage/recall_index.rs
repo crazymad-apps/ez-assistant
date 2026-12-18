@@ -577,6 +577,7 @@ impl StorageEngine {
             "SELECT sessions.session_id, sessions.body_generation, sessions.message_count,
                     sessions.updated_at_ms FROM sessions
              WHERE sessions.assistant_id IS NULL
+               AND sessions.session_id NOT LIKE 'scheduled_session_%'
                AND NOT EXISTS(SELECT 1 FROM schedule_executions se WHERE se.session_id=sessions.session_id)
              {session_filter} ORDER BY sessions.updated_at_ms DESC, sessions.session_id"
         );
@@ -750,6 +751,7 @@ impl StorageEngine {
              JOIN conversation_recall_heads AS heads ON heads.owner_kind=documents.owner_kind AND heads.owner_id=documents.owner_id
              WHERE conversation_recall_fts.normalized_text MATCH ?1 AND heads.state='ready'
                AND EXISTS(SELECT 1 FROM sessions s WHERE s.session_id=documents.session_id AND s.assistant_id IS NULL)
+               AND documents.session_id NOT LIKE 'scheduled_session_%'
                AND NOT EXISTS(SELECT 1 FROM schedule_executions se WHERE se.session_id=documents.session_id)
                AND heads.session_id=documents.session_id
                AND heads.child_task_id IS documents.child_task_id

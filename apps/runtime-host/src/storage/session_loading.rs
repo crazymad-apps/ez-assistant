@@ -307,6 +307,7 @@ impl StorageEngine {
              WHERE (?1 IS NULL OR s.lifecycle = ?1) AND (?2 IS NULL OR s.session_id = ?2)
                AND s.assistant_id IS ?8
                AND s.contact_id IS ?9
+               AND s.session_id NOT LIKE 'scheduled_session_%'
                AND NOT EXISTS(SELECT 1 FROM schedule_executions se WHERE se.session_id=s.session_id)
                AND (?3 IS NULL OR s.role = ?3) AND (?6 IS NULL OR instr(lower(s.title), lower(?6)) > 0)
              AND {scope}

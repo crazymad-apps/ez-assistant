@@ -1254,3 +1254,83 @@ async fn open_ui_app_emits_event_and_validates_target_and_arguments() {
     assert_eq!(open_events[0].2.get("count"), Some(&json!(2)));
     assert_eq!(open_events[0].3.as_deref(), Some("main"));
 }
+
+#[tokio::test]
+async fn execute_plugin_reception_runs_multiple_turns_in_hidden_sandbox_and_cleans_up() {
+    let model = Arc::new(ScriptedModelService::new(
+        model_capabilities(true),
+        8192,
+        [
+            ModelScript::Events(message_events(&assistant_text(
+                "rcpt-1",
+                "<rationale>已检索产品知识库，X200 起订量 50 台</rationale>\n<reply>您好！X200 的起订量（MOQ）是 50 台。</reply>",
+            ))),
+            ModelScript::Events(message_events(&assistant_text(
+                "rcpt-2",
+                "<rationale>标准交期 7 个工作日</rationale>\n<reply>现货标准交期为 7 个工作日。</reply>",
+            ))),
+        ],
+    ));
+    let runtime = runtime(model.clone()).with_plugin_files(Arc::new(UiFiles));
+    install(&runtime).await;
+
+    let reply_1 = runtime
+        .execute_plugin_reception(
+            "ui-fixture",
+            crate::PluginReceptionRequest {
+                target: crate::PluginReceptionTarget::Default,
+                channel_label: "WhatsApp".into(),
+                account_label: "Luke (+8615927000944)".into(),
+                customer_name: "vinson".into(),
+                customer_id: "8615888070196@s.whatsapp.net".into(),
+                business_rules: "报价不确定时请先登记".into(),
+                history: vec![],
+                incoming_text: "请问 X200 型号起订量是多少？".into(),
+            },
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .expect("first reception turn must succeed without materialization conflict");
+    assert_eq!(reply_1.reply_text, "您好！X200 的起订量（MOQ）是 50 台。");
+    assert_eq!(reply_1.rationale, "已检索产品知识库，X200 起订量 50 台");
+    assert_eq!(reply_1.responder_label, "EZ 助手");
+
+    let reply_2 = runtime
+        .execute_plugin_reception(
+            "ui-fixture",
+            crate::PluginReceptionRequest {
+                target: crate::PluginReceptionTarget::Default,
+                channel_label: "WhatsApp".into(),
+                account_label: "Luke (+8615927000944)".into(),
+                customer_name: "vinson".into(),
+                customer_id: "8615888070196@s.whatsapp.net".into(),
+                business_rules: String::new(),
+                history: vec![],
+                incoming_text: "交期需要几天？".into(),
+            },
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .expect("second reception turn must succeed without materialization conflict");
+    assert_eq!(reply_2.reply_text, "现货标准交期为 7 个工作日。");
+
+    // Verify sandbox stripped contact-unsafe tools and calling plugin's own UI card tools
+    let requests = model.take_requests();
+    assert_eq!(requests.len(), 2);
+    let exposed_tools: Vec<&str> = requests[0].tools.iter().map(|d| d.name.as_str()).collect();
+    assert!(!exposed_tools.contains(&"publish_card"));
+    assert!(!exposed_tools.contains(&"open_ui_app"));
+    assert!(!exposed_tools.contains(&"bash"));
+    assert!(!exposed_tools.contains(&"read_file"));
+
+    // Verify ephemeral reception sessions never appear in user's session list
+    let sessions = runtime
+        .list_sessions(Default::default())
+        .await
+        .expect("list_sessions");
+    assert!(
+        sessions.sessions.is_empty(),
+        "reception sessions must not pollute user session list: {:?}",
+        sessions.sessions
+    );
+}

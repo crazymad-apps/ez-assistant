@@ -88,6 +88,8 @@ type ClientService = RunningService<RoleClient, rmcp::model::ClientInfo>;
 pub(crate) struct HostMcpConnectionFactory {
     runtime_home: PathBuf,
     cleanup: Arc<McpProcessCleanup>,
+    plugin_bridge: Option<crate::http::PluginBridgeRegistry>,
+    runtime: std::sync::Mutex<std::sync::Weak<assistant_runtime::AssistantRuntime>>,
 }
 
 impl HostMcpConnectionFactory {
@@ -95,6 +97,25 @@ impl HostMcpConnectionFactory {
         Self {
             runtime_home,
             cleanup: Arc::new(McpProcessCleanup::default()),
+            plugin_bridge: None,
+            runtime: std::sync::Mutex::new(std::sync::Weak::new()),
+        }
+    }
+
+    pub(crate) fn with_plugin_bridge(
+        mut self,
+        plugin_bridge: crate::http::PluginBridgeRegistry,
+    ) -> Self {
+        self.plugin_bridge = Some(plugin_bridge);
+        self
+    }
+
+    pub(crate) fn bind_runtime(
+        &self,
+        runtime: std::sync::Weak<assistant_runtime::AssistantRuntime>,
+    ) {
+        if let Ok(mut slot) = self.runtime.lock() {
+            *slot = runtime;
         }
     }
 
@@ -113,10 +134,29 @@ impl McpConnectionFactory for HostMcpConnectionFactory {
     ) -> McpConnectionFuture<'_, Arc<dyn McpConnection>> {
         let runtime_home = self.runtime_home.clone();
         let cleanup = self.cleanup.clone();
+        let bridge_env = match (server.source(), &self.plugin_bridge) {
+            (assistant_protocol::McpServerSource::Plugin(plugin_name), Some(bridge)) => {
+                let runtime_weak = self
+                    .runtime
+                    .lock()
+                    .ok()
+                    .map(|slot| slot.clone())
+                    .unwrap_or_default();
+                bridge.issue_token(plugin_name, runtime_weak, cancellation.clone())
+            }
+            _ => None,
+        };
         Box::pin(async move {
             let service = match server.transport() {
                 McpServerTransportConfig::Stdio { .. } => {
-                    connect_stdio(&runtime_home, &server, cancellation.clone(), cleanup).await
+                    connect_stdio(
+                        &runtime_home,
+                        &server,
+                        cancellation.clone(),
+                        cleanup,
+                        bridge_env,
+                    )
+                    .await
                 }
                 McpServerTransportConfig::StreamableHttp { .. } => {
                     connect_http(&server, options, cancellation.clone()).await
@@ -292,6 +332,7 @@ async fn connect_stdio(
     server: &McpServerConfig,
     cancellation: CancellationToken,
     cleanup: Arc<McpProcessCleanup>,
+    bridge_env: Option<(String, String)>,
 ) -> Result<ClientService, McpConnectionError> {
     let McpServerTransportConfig::Stdio {
         command: program,
@@ -378,6 +419,10 @@ async fn connect_stdio(
 
     for name in server.removed_environment() {
         command.env_remove(name);
+    }
+    if let Some((bridge_url, bridge_token)) = bridge_env {
+        command.env("EZ_ASSISTANT_PLUGIN_BRIDGE_URL", bridge_url);
+        command.env("EZ_ASSISTANT_PLUGIN_BRIDGE_TOKEN", bridge_token);
     }
 
     let mut child = spawn_managed(command).map_err(|error| {

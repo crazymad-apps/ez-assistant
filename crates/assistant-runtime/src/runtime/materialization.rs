@@ -440,7 +440,10 @@ impl AssistantRuntime {
             .store
             .materialize_session(NewStoredSessionMaterialization {
                 session: new_session,
-                schedule_execution_id: scheduled.as_ref().map(|task| task.execution_id.clone()),
+                schedule_execution_id: scheduled
+                    .as_ref()
+                    .filter(|task| !task.external_contact)
+                    .map(|task| task.execution_id.clone()),
                 attachments: uploads,
                 input,
             })
