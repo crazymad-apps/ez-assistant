@@ -343,11 +343,29 @@ pub(super) fn run_worker(
             Command::SaveMatter { change, reply } => {
                 let _ = reply.send(engine.save_matter(change));
             }
+            Command::IdleWorkSessions { query, reply } => {
+                let _ = reply.send(engine.idle_work_sessions(query));
+            }
             Command::MatterDigestStates { reply } => {
                 let _ = reply.send(engine.matter_digest_states());
             }
             Command::CommitMatterDigest { commit, reply } => {
                 let _ = reply.send(engine.commit_matter_digest(commit));
+            }
+            Command::Subscriptions { query, reply } => {
+                let _ = reply.send(engine.subscriptions(query));
+            }
+            Command::SaveSubscription { change, reply } => {
+                let _ = reply.send(engine.save_subscription(change));
+            }
+            Command::AcceptSubscriptionEvent { event, reply } => {
+                let _ = reply.send(engine.accept_subscription_event(event));
+            }
+            Command::PendingSubscriptionEvents { id, limit, reply } => {
+                let _ = reply.send(engine.pending_subscription_events(id, limit));
+            }
+            Command::CommitSubscriptionBatch { batch, reply } => {
+                let _ = reply.send(engine.commit_subscription_batch(batch));
             }
             Command::LoadPinnedCollection { scope, reply } => {
                 let _ = reply.send(engine.load_pinned_collection(&scope));
@@ -358,6 +376,30 @@ pub(super) fn run_worker(
                 reply,
             } => {
                 let _ = reply.send(engine.mutate_pinned_memory(&scope, mutation));
+            }
+            Command::ClearPinnedMemories { scope, reply } => {
+                let _ = reply.send(engine.clear_pinned_memories(&scope));
+            }
+            Command::SubmitMemoryRequest { request, reply } => {
+                let _ = reply.send(engine.submit_memory_request(request));
+            }
+            Command::ListMemoryRequests {
+                assistant_id,
+                reply,
+            } => {
+                let _ = reply.send(engine.list_memory_requests(&assistant_id));
+            }
+            Command::ResolveMemoryRequest {
+                assistant_id,
+                request_id,
+                resolution,
+                reply,
+            } => {
+                let _ = reply.send(engine.resolve_memory_request(
+                    &assistant_id,
+                    &request_id,
+                    resolution,
+                ));
             }
             Command::RegisterWorkspace {
                 registration,

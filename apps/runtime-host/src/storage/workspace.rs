@@ -2,7 +2,7 @@
 
 use std::{fs, path::Path};
 
-use assistant_protocol::WorkspaceId;
+use assistant_protocol::{AssistantId, WorkspaceId};
 use assistant_runtime::{
     NewWorkspaceRegistration, StoreError, StoreErrorKind, StoredWorkspace,
     StoredWorkspaceLifecycle, WorkspaceRemoval, WorkspaceRestoration, WorkspaceUpdate,
@@ -134,6 +134,10 @@ impl StorageEngine {
         if let Some(canonical) = canonical.as_deref()
             && let Some(mut existing) = self.workspace_by_user_directory(canonical)?
         {
+            // 助理登记已有目录时原样返回，不覆盖主人起的名称，也不恢复主人移除的记录。
+            if registration.created_by.is_some() {
+                return Ok(existing);
+            }
             self.prepare_workspace_agent_directory(&existing)?;
             let _ = self.reconcile_legacy_workspace_permission_file(&existing)?;
             let additional_json =
@@ -187,6 +191,7 @@ impl StorageEngine {
             created_at_ms: registration.changed_at_ms,
             updated_at_ms: registration.changed_at_ms,
             removed_at_ms: None,
+            created_by: registration.created_by,
         };
         let additional_json = serde_json::to_string(&additional_directories).map_err(|source| {
             internal_error("workspace directories could not be encoded", source)
@@ -202,8 +207,9 @@ impl StorageEngine {
                 .execute(
                     "INSERT INTO workspaces (
                 workspace_id, label, user_directory, additional_directories_json,
-                agent_directory, lifecycle, created_at_ms, updated_at_ms, removed_at_ms, sort_order
-             ) VALUES (?1, ?2, ?3, ?4, ?5, 'active', ?6, ?6, NULL, ?7)",
+                agent_directory, lifecycle, created_at_ms, updated_at_ms, removed_at_ms, sort_order,
+                created_by_assistant_id
+             ) VALUES (?1, ?2, ?3, ?4, ?5, 'active', ?6, ?6, NULL, ?7, ?8)",
                     params![
                         workspace.workspace_id.as_str(),
                         workspace.label,
@@ -212,6 +218,7 @@ impl StorageEngine {
                         agent_directory_text,
                         registration.changed_at_ms,
                         order,
+                        workspace.created_by.as_ref().map(AssistantId::as_str),
                     ],
                 )
                 .map_err(|e| {
@@ -374,7 +381,7 @@ impl StorageEngine {
         };
         let limit = request.limit.map(|n| n.clamp(1, u32::MAX - 1));
         let mut statement = self.connection.prepare(
-            "SELECT workspace_id,label,user_directory,additional_directories_json,agent_directory,lifecycle,created_at_ms,updated_at_ms,removed_at_ms FROM workspaces WHERE lifecycle=?1 ORDER BY sort_order DESC,workspace_id LIMIT ?2 OFFSET ?3"
+            "SELECT workspace_id,label,user_directory,additional_directories_json,agent_directory,lifecycle,created_at_ms,updated_at_ms,removed_at_ms,created_by_assistant_id FROM workspaces WHERE lifecycle=?1 ORDER BY sort_order DESC,workspace_id LIMIT ?2 OFFSET ?3"
         ).map_err(|e| internal_error("workspace page could not be queried", e))?;
         let mut workspaces = statement
             .query_map(
@@ -404,11 +411,13 @@ impl StorageEngine {
     fn load_workspaces(&self, include_removed: bool) -> StorageResult<Vec<StoredWorkspace>> {
         let sql = if include_removed {
             "SELECT workspace_id, label, user_directory, additional_directories_json,
-                    agent_directory, lifecycle, created_at_ms, updated_at_ms, removed_at_ms
+                    agent_directory, lifecycle, created_at_ms, updated_at_ms, removed_at_ms,
+                    created_by_assistant_id
              FROM workspaces ORDER BY workspace_id"
         } else {
             "SELECT workspace_id, label, user_directory, additional_directories_json,
-                    agent_directory, lifecycle, created_at_ms, updated_at_ms, removed_at_ms
+                    agent_directory, lifecycle, created_at_ms, updated_at_ms, removed_at_ms,
+                    created_by_assistant_id
              FROM workspaces WHERE lifecycle = 'active' ORDER BY workspace_id"
         };
         let mut statement = self
@@ -432,7 +441,8 @@ impl StorageEngine {
         self.connection
             .query_row(
                 "SELECT workspace_id, label, user_directory, additional_directories_json,
-                        agent_directory, lifecycle, created_at_ms, updated_at_ms, removed_at_ms
+                        agent_directory, lifecycle, created_at_ms, updated_at_ms, removed_at_ms,
+                        created_by_assistant_id
                  FROM workspaces WHERE workspace_id = ?1",
                 [workspace_id.as_str()],
                 read_workspace_row,
@@ -450,7 +460,8 @@ impl StorageEngine {
         self.connection
             .query_row(
                 "SELECT workspace_id, label, user_directory, additional_directories_json,
-                        agent_directory, lifecycle, created_at_ms, updated_at_ms, removed_at_ms
+                        agent_directory, lifecycle, created_at_ms, updated_at_ms, removed_at_ms,
+                        created_by_assistant_id
                  FROM workspaces WHERE user_directory = ?1",
                 [user_directory],
                 read_workspace_row,
@@ -582,6 +593,7 @@ type WorkspaceRow = (
     i64,
     i64,
     Option<i64>,
+    Option<String>,
 );
 
 fn read_workspace_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<WorkspaceRow> {
@@ -595,6 +607,7 @@ fn read_workspace_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<WorkspaceRow>
         row.get(6)?,
         row.get(7)?,
         row.get(8)?,
+        row.get(9)?,
     ))
 }
 
@@ -609,6 +622,7 @@ fn parse_workspace_row(row: WorkspaceRow) -> StorageResult<StoredWorkspace> {
         created,
         updated,
         removed,
+        created_by,
     ) = row;
     let workspace_id = WorkspaceId::new(workspace_id)
         .map_err(|source| invalid_data_with_source("stored workspace id is invalid", source))?;
@@ -641,5 +655,11 @@ fn parse_workspace_row(row: WorkspaceRow) -> StorageResult<StoredWorkspace> {
         created_at_ms: created,
         updated_at_ms: updated,
         removed_at_ms: removed,
+        created_by: created_by
+            .map(AssistantId::new)
+            .transpose()
+            .map_err(|source| {
+                invalid_data_with_source("stored workspace creator is invalid", source)
+            })?,
     })
 }

@@ -987,7 +987,8 @@ fn group_requests_are_confirmed_and_tasks_move_between_group_and_private_chat() 
     private(&f, LI, "om_p3");
     f.wait_prompt("has not talked to you in any enabled group");
     f.queue(call("continue_in_chat", json!({"message": "主人转私聊"})));
-    f.queue(say("私聊告诉主人"));
+    // 转告提示要求按目标发布；v0.37.0 起未指定目标的发布去托管渠道，不再跟随来信渠道。
+    f.queue(json!({"target": "feishu", "parts": [{"type": "text", "text": "私聊告诉主人"}]}));
     mention(&f, OWNER, "om_h4");
     f.wait_text(OWNER, "私聊告诉主人");
     f.wait_prompt("asked to continue this in private");

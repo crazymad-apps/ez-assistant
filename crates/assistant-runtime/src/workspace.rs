@@ -18,5 +18,6 @@ pub(crate) fn summary(stored: &StoredWorkspace) -> WorkspaceSummary {
         created_at_ms: stored.created_at_ms,
         updated_at_ms: stored.updated_at_ms,
         removed_at_ms: stored.removed_at_ms,
+        created_by_assistant_id: stored.created_by.clone(),
     }
 }

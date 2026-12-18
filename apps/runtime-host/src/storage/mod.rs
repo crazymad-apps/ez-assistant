@@ -58,6 +58,7 @@ mod sidebar_mutation;
 mod sidebar_order;
 mod sidebar_query;
 mod skill;
+mod subscription;
 mod tool_exchange;
 mod tool_images;
 mod usage;

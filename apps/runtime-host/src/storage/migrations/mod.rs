@@ -38,6 +38,7 @@ mod v0_35_0;
 mod v0_36_0;
 mod v0_37_0;
 mod v0_37_1;
+mod v0_37_2;
 
 #[cfg(test)]
 use std::fs;
@@ -56,7 +57,7 @@ use thiserror::Error;
 use super::{BUSY_TIMEOUT, DATA_DIRECTORY, DATABASE_FILE};
 
 const BASELINE: &str = "0.25.1";
-const DATABASE_SCHEMA_VERSION: &str = "0.37.1";
+const DATABASE_SCHEMA_VERSION: &str = "0.37.2";
 const LEDGER: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (
     version TEXT PRIMARY KEY NOT NULL,
     applied_at_ms INTEGER NOT NULL CHECK(typeof(applied_at_ms) = 'integer' AND applied_at_ms >= 0)
@@ -187,6 +188,11 @@ fn product_manifest() -> Vec<Migration> {
     entries.push(v0_36_0::assistant_groups_v2_entry());
     entries.push(v0_37_0::entry());
     entries.push(v0_37_1::entry());
+    entries.push(v0_37_2::entry());
+    entries.push(v0_37_2::contact_schedules_entry());
+    entries.push(v0_37_2::subscriptions_entry());
+    entries.push(v0_37_2::assistant_reasoning_entry());
+    entries.push(v0_37_2::workspace_creator_entry());
     entries
 }
 

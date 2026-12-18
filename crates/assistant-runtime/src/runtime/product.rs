@@ -3576,6 +3576,7 @@ fn project_input_source(
             | CrossSessionInputBinding::ContactConfirmationReceipt { .. }
             | CrossSessionInputBinding::AssistantHostRestart
             | CrossSessionInputBinding::AssistantMatterDigest
+            | CrossSessionInputBinding::SubscriptionEvents { .. }
             | CrossSessionInputBinding::WorkResultConfirmed { .. }
             | CrossSessionInputBinding::WorkSessionQuestion { .. } => return None,
             CrossSessionInputBinding::ControllerDelivery {

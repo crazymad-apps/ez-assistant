@@ -147,6 +147,20 @@ impl AssistantRuntime {
             && execution.summary.status != ScheduleExecutionStatus::Skipped
         {
             match self.report_session(&execution).await? {
+                // 交主人审核的结果改由待确认送达：本次执行不再汇报，随后照常收尾，
+                // 避免后处理在等待审核期间反复重试。
+                Some(target)
+                    if self
+                        .hold_contact_schedule_report(&execution, &target)
+                        .await? =>
+                {
+                    self.store
+                        .drop_schedule_report_target(id.clone())
+                        .await
+                        .map_err(|error| {
+                            RuntimeError::from_store("hand schedule report to owner", error)
+                        })?
+                }
                 Some(target) => self.deliver_schedule_report(&execution, target).await?,
                 // 目标已删除、归档或不再合格：不投递，改写为不汇报并标记失效，随后照常收尾。
                 None => self
@@ -197,6 +211,14 @@ impl AssistantRuntime {
                 Ok(None) | Err(RuntimeError::AssistantDeleting) => Ok(None),
                 Err(other) => Err(other),
             },
+            // 联系人的计划送回该联系人当前的接待会话。
+            ScheduleReportTarget::Contact {
+                assistant_id,
+                contact_id,
+            } => {
+                self.contact_reception_session(assistant_id, contact_id)
+                    .await
+            }
         }
     }
 
@@ -207,7 +229,8 @@ impl AssistantRuntime {
         execution: &ScheduleExecution,
         target: SessionId,
     ) -> RuntimeResult<()> {
-        let controller = self.prepared_session(&target).await?;
+        // 联系人的接待会话不在公共口径内，按助理内部口径加载；协作会话与主控同样可见。
+        let controller = self.session_loader.prepare_scoped(&target, true).await?;
         let mutation = controller.mutation().await;
         controller.ensure_healthy()?;
         let variant = controller.lock_state()?.current_variant;
@@ -254,6 +277,53 @@ impl AssistantRuntime {
                 .await?;
         }
         Ok(())
+    }
+
+    /// 委托办理开启「交付前确认」时，联系人计划的结果先交主人审核；已登记返回 true。
+    /// 尚无投递回执时才登记，恢复已有投递不再拦截。待确认保存报告正文，放行时不再读取执行。
+    async fn hold_contact_schedule_report(
+        &self,
+        execution: &ScheduleExecution,
+        target: &SessionId,
+    ) -> RuntimeResult<bool> {
+        let ScheduleReportTarget::Contact {
+            assistant_id,
+            contact_id,
+        } = &execution.settings.report_target
+        else {
+            return Ok(false);
+        };
+        if execution.delivery.is_some() {
+            return Ok(false);
+        }
+        let Some(gates) = self
+            .delegate_gates(assistant_id, contact_id)
+            .await?
+            .filter(|gates| gates.confirm_result)
+        else {
+            return Ok(false);
+        };
+        let runtime = self
+            .scheduler
+            .runtime
+            .get()
+            .and_then(std::sync::Weak::upgrade)
+            .ok_or(RuntimeError::ControllerUnavailable)?;
+        let id = &execution.summary.execution_id;
+        let message_id = MessageId::new(format!("scheduled-report-{id}"))
+            .map_err(|_| report_identity_error())?;
+        let summary = make_report(execution, &message_id)?
+            .parts
+            .iter()
+            .find_map(|part| match part {
+                UserPart::Text(text) => Some(text.text.clone()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        runtime
+            .hold_schedule_report(execution, target.clone(), summary, gates)
+            .await?;
+        Ok(true)
     }
 
     /// 调用方不持计划门禁。仅在监督者移除该计划的活动令牌后清理其私有资源。

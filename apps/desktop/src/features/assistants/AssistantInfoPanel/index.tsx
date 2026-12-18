@@ -10,7 +10,9 @@ import { FilesOverview, FilesView } from './FilesView';
 import { SchedulesSection } from './SchedulesSection';
 import { ChannelsSection } from './ChannelsSection';
 import { ContactChatView, ContactsSection } from './ContactsSection';
+import { MemoryRequestsSection } from './MemoryRequestsSection';
 import { SearchView } from './SearchView';
+import { SubscriptionsSection } from './SubscriptionsSection';
 import styles from './index.module.scss';
 
 type View = 'main' | 'files' | 'search' | 'contact';
@@ -239,7 +241,9 @@ const MainView = observer(function MainView({
       </section>
       <FilesOverview item={item} open_all={open_files} locate={locate} />
       <SchedulesSection item={item} />
+      <SubscriptionsSection item={item} />
       <ChannelsSection item={item} />
+      <MemoryRequestsSection item={item} />
       <ContactsSection item={item} open={open_contact} />
       <section className={styles.section}>
         <button type="button" className={styles.row_button} disabled={!online} onClick={open_search}>

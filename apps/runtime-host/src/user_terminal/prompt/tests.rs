@@ -48,6 +48,8 @@ impl Terminal {
         command.arg(if login { "-il" } else { "-i" });
         command.env("HOME", home);
         command.env("SHELL", program);
+        // 夹具目录含中文；固定 UTF-8，避免 zsh 在无 LANG 的环境中把多字节字符转义后断言失败。
+        command.env("LC_ALL", "C.UTF-8");
         for key in ["PS1", "PROMPT_COMMAND", "ZDOTDIR", "ENV", "BASH_ENV"] {
             command.env_remove(key);
         }

@@ -74,6 +74,7 @@ async fn pinned_memory_crud_returns_current_collection_after_each_mutation() {
     let created = runtime
         .create_pinned_memory(CreatePinnedMemoryRequest {
             assistant_id: None,
+            contact_id: None,
             expected_collection_revision: 0,
             category: "collaboration".to_owned(),
             content: "verify before reporting".to_owned(),
@@ -88,6 +89,7 @@ async fn pinned_memory_crud_returns_current_collection_after_each_mutation() {
     let stale_create = runtime
         .create_pinned_memory(CreatePinnedMemoryRequest {
             assistant_id: None,
+            contact_id: None,
             expected_collection_revision: 0,
             category: "stale".to_owned(),
             content: "must not be created".to_owned(),
@@ -101,6 +103,7 @@ async fn pinned_memory_crud_returns_current_collection_after_each_mutation() {
     let updated = runtime
         .update_pinned_memory(UpdatePinnedMemoryRequest {
             assistant_id: None,
+            contact_id: None,
             id: memory.id.clone(),
             expected_revision: memory.revision,
             category: memory.category.clone(),
@@ -116,6 +119,7 @@ async fn pinned_memory_crud_returns_current_collection_after_each_mutation() {
     let deleted = runtime
         .delete_pinned_memory(DeletePinnedMemoryRequest {
             assistant_id: None,
+            contact_id: None,
             id: memory.id,
             expected_revision: 2,
         })

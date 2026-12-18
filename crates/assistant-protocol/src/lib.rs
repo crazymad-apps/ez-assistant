@@ -59,10 +59,12 @@ pub use sidebar::{
     MoveSidebarItemRequest, ResetSidebarOrderRequest, SidebarOrderResult, SidebarPlacement,
 };
 mod schedule;
+mod subscription;
+pub use subscription::*;
 mod snapshot;
 mod software_version;
 
-pub use id::{ScheduleExecutionId, ScheduleId};
+pub use id::{ScheduleExecutionId, ScheduleId, SubscriptionId};
 pub use schedule::{
     CreateScheduleRequest, ListScheduleExecutionsRequest, ListScheduleExecutionsResult,
     ListSchedulesRequest, ListSchedulesResult, PreviewScheduleRequest, PreviewScheduleResult,

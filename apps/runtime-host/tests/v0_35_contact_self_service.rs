@@ -362,6 +362,19 @@ fn self_service_effective_capabilities_intersection_and_mode_switch() {
     // 分身随时会被新消息打断，不在本轮内委派子任务（v0.37.1 F02）。
     assert!(!m1_tools.iter().any(|t| t == "delegate_task"));
     assert!(m1_tools.iter().any(|t| t == "publish_message"));
+    // v0.37.2 F01：自行办理的分身维护分身记忆，并可申请修改助理记忆。
+    for expected in [
+        "list_pinned_memories",
+        "pin_memory",
+        "update_pinned_memory",
+        "unpin_memory",
+        "request_assistant_memory_change",
+    ] {
+        assert!(
+            m1_tools.iter().any(|t| t == expected),
+            "{expected} missing in self_service: {m1_tools:?}"
+        );
+    }
     for forbidden in [
         "shell",
         "delegate_to_owner_assistant",
@@ -375,10 +388,6 @@ fn self_service_effective_capabilities_intersection_and_mode_switch() {
         "refresh_mcp",
         "ask_user",
         "speak",
-        "list_pinned_memories",
-        "pin_memory",
-        "update_pinned_memory",
-        "unpin_memory",
         "recall_memory",
         "submit_feedback",
     ] {
@@ -510,11 +519,18 @@ fn self_service_effective_capabilities_intersection_and_mode_switch() {
             "create_work_session".to_owned(),
             "delegate_to_owner_assistant".to_owned(),
             "list_matters".to_owned(),
+            "list_pinned_memories".to_owned(),
             "list_work_sessions".to_owned(),
+            "manage_contact_schedules".to_owned(),
+            "manage_subscriptions".to_owned(),
+            "pin_memory".to_owned(),
             "publish_message".to_owned(),
             "read_file".to_owned(),
             "record_matter".to_owned(),
+            "request_assistant_memory_change".to_owned(),
             "send_to_work_session".to_owned(),
+            "unpin_memory".to_owned(),
+            "update_pinned_memory".to_owned(),
         ]
     );
 
@@ -735,7 +751,7 @@ fn self_service_work_session_lifecycle_isolation_quota_and_restart() {
                             )
                         } else if last_tool.as_deref() == Some("list_work_sessions") {
                             let parsed: Value = serde_json::from_str(&last_text).unwrap();
-                            let first = &parsed[0];
+                            let first = &parsed["sessions"][0];
                             let wid = first["session_id"]
                                 .as_str()
                                 .unwrap_or_else(|| panic!("expected list_work_sessions array, got: {last_text}"))

@@ -156,7 +156,9 @@ impl AssistantRuntime {
             name: name.clone(),
             avatar_hash: None,
             model_selection: request.model_selection.clone(),
+            reasoning_effort: request.reasoning_effort,
             work_model_selection: request.work_model_selection,
+            work_reasoning_effort: request.work_reasoning_effort,
             work_instructions: request.work_instructions,
             digest_interval_minutes,
             default_channel: Default::default(),
@@ -259,6 +261,12 @@ impl AssistantRuntime {
             self.validate_default_channel(&assistant.assistant_id, &channel)
                 .await?;
             assistant.default_channel = channel;
+        }
+        if let Some(effort) = request.reasoning_effort {
+            assistant.reasoning_effort = effort;
+        }
+        if let Some(effort) = request.work_reasoning_effort {
+            assistant.work_reasoning_effort = effort;
         }
         let mut prepared = Vec::new();
         for (requested, current) in [

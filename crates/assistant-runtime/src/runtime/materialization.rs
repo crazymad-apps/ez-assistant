@@ -256,7 +256,8 @@ impl AssistantRuntime {
                 super::system_prompt::PromptOwner {
                     new_assistant: None,
                     assistant_id: scheduled.as_ref().and_then(|plan| plan.owner.as_ref()),
-                    contact_id: None,
+                    // 联系人的计划不带主人的人设与任何记忆，与联系人一侧的工作会话一致。
+                    contact_id: scheduled.as_ref().and_then(|plan| plan.contact_id.as_ref()),
                     role: crate::SessionRole::Standard,
                     scheduled: scheduled.is_some(),
                     custom_agent: selected_agent.as_ref(),
@@ -271,7 +272,8 @@ impl AssistantRuntime {
             assistant: None,
             // 助理计划的定时执行会话归属该助理，从而继承能力设置、无人值守并对协作侧隐藏。
             work_owner: scheduled.as_ref().and_then(|plan| plan.owner.clone()),
-            contact_id: None,
+            // 联系人的计划归属该联系人：能力按当时的接待方式计算，并移除记忆与检索工具。
+            contact_id: scheduled.as_ref().and_then(|plan| plan.contact_id.clone()),
             custom_agent: selected_agent,
             agent_shell_kind,
             agent_shell_environment,

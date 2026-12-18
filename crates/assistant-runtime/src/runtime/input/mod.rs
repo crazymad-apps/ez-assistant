@@ -423,7 +423,7 @@ async fn run_queue(context: QueueDriverContext, session: Arc<SessionController>)
             finish_driver(&session);
             return;
         }
-        let (input_id, command, queue_revision, applied_selection) = {
+        let (input_id, command, queue_revision, applied_selection, applied_effort) = {
             let mut state = match session.lock_state() {
                 Ok(state) => state,
                 Err(_) => return,
@@ -446,6 +446,7 @@ async fn run_queue(context: QueueDriverContext, session: Arc<SessionController>)
                 command,
                 state.queue_revision,
                 state.model_selection.clone(),
+                state.reasoning_effort,
             )
         };
         if let Some(command) = command {
@@ -488,6 +489,21 @@ async fn run_queue(context: QueueDriverContext, session: Arc<SessionController>)
                 // apply 已清理内存窗口；释放门禁，从持久历史重新装载后再准备同一条输入。
                 continue;
             }
+        }
+        // 会话保存主人的选择原值，编译请求时才按模型能力收窄，因此同值比较必然收敛。
+        if let Some(settings) = &settings
+            && binding_result.is_ok()
+            && applied_effort != settings.reasoning_effort
+            && super::session_management::apply_reasoning_effort(
+                context.store.as_ref(),
+                &session,
+                settings.reasoning_effort,
+            )
+            .await
+            .is_err()
+        {
+            fault_driver(&session);
+            return;
         }
         drop(assistant_binding);
         // 这里只准备候选身份用于装配权限与模型；尚未写 Store/Session，也不发布 Run 事件。
@@ -1643,15 +1659,24 @@ fn publish_settlement_events(
     session: &Arc<SessionController>,
     settlement: crate::run::RunSettlementResult,
 ) {
-    if let Ok(state) = session.lock_state() {
-        for request in state.feedback.values().filter(|r| {
-            r.run_id == settlement.run.run_id
-                && r.status == assistant_protocol::FeedbackStatus::Invalidated
-        }) {
-            let _ = context.events.send(RuntimeEvent::FeedbackChanged {
-                request: request.clone(),
-            });
-        }
+    let invalidated = session
+        .lock_state()
+        .map(|state| {
+            state
+                .feedback
+                .values()
+                .filter(|r| {
+                    r.run_id == settlement.run.run_id
+                        && r.status == assistant_protocol::FeedbackStatus::Invalidated
+                })
+                .cloned()
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    for request in invalidated {
+        let _ = context
+            .events
+            .send(RuntimeEvent::FeedbackChanged { request });
     }
     let should_generate_title = settlement.run.status == RunStatus::Completed
         && settlement.final_message_step.is_some()
@@ -1925,6 +1950,8 @@ async fn fail_before_start(
         .chain(messages.iter().cloned())
         .collect::<Vec<_>>();
     let mut queue_revision = None;
+    let mut invalidated = Vec::new();
+    let mut generation = None;
     if let Ok(mut state) = session.lock_state() {
         for message in &committed_messages {
             let Some(journal) = state.journal.as_mut() else {
@@ -1943,9 +1970,7 @@ async fn fail_before_start(
                 && request.status == assistant_protocol::FeedbackStatus::Pending
         }) {
             request.status = assistant_protocol::FeedbackStatus::Invalidated;
-            let _ = context.events.send(RuntimeEvent::FeedbackChanged {
-                request: request.clone(),
-            });
+            invalidated.push(request.clone());
         }
         let failed_input_id = state.runs.get(run_id).map(|run| run.input_id().clone());
         if let Some(input_id) = failed_input_id.as_ref()
@@ -1984,15 +2009,21 @@ async fn fail_before_start(
         }
         state.updated_at_ms = finished_at;
         state.is_queue_driver_running = false;
+        generation = Some(state.body_generation);
+    }
+    for request in invalidated {
+        let _ = context
+            .events
+            .send(RuntimeEvent::FeedbackChanged { request });
     }
     if !committed_messages.is_empty()
-        && let Ok(state) = session.lock_state()
+        && let Some(generation) = generation
     {
         let _ = context.events.send(RuntimeEvent::ConversationCommitted {
             owner: ConversationOwner::MainSession {
                 session_id: session.id().clone(),
             },
-            generation: state.body_generation,
+            generation,
         });
     }
     if let Some(revision) = queue_revision {

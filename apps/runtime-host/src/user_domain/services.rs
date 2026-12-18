@@ -26,6 +26,7 @@ pub(super) type Initialized = (
 /// 部分装配也有同一个具体 owner；失败关闭后才允许下一次开库。
 pub(super) struct UserResources {
     host_boot: Option<(String, i64)>,
+    subscription_endpoint: String,
     paths: Arc<crate::user_paths::UserPaths>,
     speech_slots: crate::speech::SpeechSlots,
     channel_apps: crate::channels::AppRegistry,
@@ -49,9 +50,11 @@ impl UserResources {
         channel_apps: crate::channels::AppRegistry,
         plugin_bridge: crate::http::PluginBridgeRegistry,
         host_boot: Option<(String, i64)>,
+        subscription_endpoint: String,
     ) -> Self {
         Self {
             host_boot,
+            subscription_endpoint,
             cancellation,
             paths,
             speech_slots,
@@ -273,6 +276,7 @@ pub(super) async fn initialize(
     };
     mcp_factory.bind_runtime(Arc::downgrade(&runtime));
     owner.runtime = Some(runtime.clone());
+    runtime.set_subscription_endpoint(owner.subscription_endpoint.clone());
     startup.stage(RuntimeHostStartupStage::Configuration);
     if runtime.recover_plugin_operations().await.is_err() {
         return Err(ConfigurationInvalid);
@@ -312,6 +316,13 @@ pub(super) async fn initialize(
     }
     // v0.36.0：定时把同事和群里有变化的事项交给各助理。
     runtime.start_matter_digests();
+    // v0.37.2：归档闲置 7 天的工作会话，派工时自动恢复。
+    runtime.start_work_session_archiving();
+    // v0.37.2：送达上次停止前已接收的订阅事件，之后随推送唤醒。
+    runtime
+        .start_subscriptions()
+        .await
+        .map_err(|_| InitializationFailed)?;
     let (speech_service, speech) = SpeechService::with_slots(source, &owner.speech_slots);
     let (gateway, gateway_handle) = DeviceGatewayService::new(
         user_home.to_path_buf(),

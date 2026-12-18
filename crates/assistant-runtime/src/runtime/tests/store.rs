@@ -1101,6 +1101,39 @@ impl RuntimeStore for FaultInjectingStore {
         self.inner.commit_matter_digest(commit)
     }
 
+    fn subscriptions(
+        &self,
+        query: crate::SubscriptionQuery,
+    ) -> StoreFuture<'_, Vec<crate::SubscriptionState>> {
+        self.inner.subscriptions(query)
+    }
+
+    fn save_subscription(&self, change: crate::SubscriptionChange) -> StoreFuture<'_, bool> {
+        self.inner.save_subscription(change)
+    }
+
+    fn accept_subscription_event(
+        &self,
+        event: crate::NewSubscriptionEvent,
+    ) -> StoreFuture<'_, crate::SubscriptionEventAdmission> {
+        self.inner.accept_subscription_event(event)
+    }
+
+    fn pending_subscription_events(
+        &self,
+        id: assistant_protocol::SubscriptionId,
+        limit: u32,
+    ) -> StoreFuture<'_, Vec<crate::PendingSubscriptionEvent>> {
+        self.inner.pending_subscription_events(id, limit)
+    }
+
+    fn commit_subscription_batch(
+        &self,
+        batch: crate::SubscriptionBatch,
+    ) -> StoreFuture<'_, Option<crate::AcceptedInput>> {
+        self.inner.commit_subscription_batch(batch)
+    }
+
     fn load_pinned_collection(
         &self,
         scope: crate::PinnedMemoryScope,
@@ -1114,6 +1147,37 @@ impl RuntimeStore for FaultInjectingStore {
         mutation: PinnedMemoryMutation,
     ) -> StoreFuture<'_, PinnedMemoryMutationResult> {
         self.inner.mutate_pinned_memory(scope, mutation)
+    }
+
+    fn clear_pinned_memories(
+        &self,
+        scope: crate::PinnedMemoryScope,
+    ) -> StoreFuture<'_, crate::PinnedMemoryCollection> {
+        self.inner.clear_pinned_memories(scope)
+    }
+
+    fn submit_memory_request(
+        &self,
+        request: crate::StoredMemoryRequest,
+    ) -> StoreFuture<'_, crate::MemoryRequestSubmission> {
+        self.inner.submit_memory_request(request)
+    }
+
+    fn list_memory_requests(
+        &self,
+        assistant_id: assistant_protocol::AssistantId,
+    ) -> StoreFuture<'_, Vec<crate::StoredMemoryRequest>> {
+        self.inner.list_memory_requests(assistant_id)
+    }
+
+    fn resolve_memory_request(
+        &self,
+        assistant_id: assistant_protocol::AssistantId,
+        request_id: String,
+        resolution: crate::MemoryRequestResolution,
+    ) -> StoreFuture<'_, Option<PinnedMemoryMutationResult>> {
+        self.inner
+            .resolve_memory_request(assistant_id, request_id, resolution)
     }
 
     fn register_workspace(
@@ -1514,6 +1578,13 @@ impl RuntimeStore for FaultInjectingStore {
 
     fn set_session_archive(&self, change: ArchiveChange) -> StoreFuture<'_, ()> {
         self.inner.set_session_archive(change)
+    }
+
+    fn idle_work_sessions(
+        &self,
+        query: crate::IdleWorkSessionQuery,
+    ) -> StoreFuture<'_, Vec<crate::IdleWorkSession>> {
+        self.inner.idle_work_sessions(query)
     }
 
     fn rename_session(&self, change: SessionTitleChange) -> StoreFuture<'_, ()> {

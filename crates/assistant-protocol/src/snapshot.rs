@@ -258,6 +258,10 @@ pub struct WorkspaceSummary {
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
     pub removed_at_ms: Option<i64>,
+    /// 新建它的助理；主人自己建立的，或该助理已删除时为空。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub created_by_assistant_id: Option<crate::AssistantId>,
 }
 
 /// Attachment 的物理正文和稳定视图当前是否可用。

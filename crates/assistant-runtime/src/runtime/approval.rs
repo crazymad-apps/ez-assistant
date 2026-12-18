@@ -90,9 +90,10 @@ impl AssistantRuntime {
             state.queue_paused_by_user = true;
             state.queue_revision = state.queue_revision.saturating_add(1);
         }
+        let revision = session.lock_state()?.queue_revision;
         self.publish(RuntimeEvent::QueueChanged {
             session_id: request.session_id.clone(),
-            revision: session.lock_state()?.queue_revision,
+            revision,
         });
         Ok(RejectApprovalAndStopRunResult {
             run,

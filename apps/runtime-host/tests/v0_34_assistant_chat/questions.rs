@@ -51,7 +51,7 @@ fn response(home: &Path, scene: Scenario, req: &Value, noticed: &AtomicBool) -> 
             .find(|m| m["tool_call_id"] == "check-status")
             .unwrap();
         let rows: Value = serde_json::from_str(list["content"].as_str().unwrap()).unwrap();
-        rows[0]["pending_questions"][0]["request_id"].clone()
+        rows["sessions"][0]["pending_questions"][0]["request_id"].clone()
     };
     if work::enabled(req, "create_work_session") {
         assert!(!work::enabled(req, "ask_user"));
@@ -80,7 +80,7 @@ fn response(home: &Path, scene: Scenario, req: &Value, noticed: &AtomicBool) -> 
                     Scenario::Wait | Scenario::Redirect | Scenario::Archive
                 );
                 let data: Value = serde_json::from_str(last["content"].as_str().unwrap()).unwrap();
-                let rows = data.as_array().unwrap();
+                let rows = data["sessions"].as_array().unwrap();
                 assert_eq!(rows[0]["running"], expected_running);
                 assert_eq!(rows[0]["pending_questions"][0]["request_id"], pending());
                 if scene == Scenario::Redirect {

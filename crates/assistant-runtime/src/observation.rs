@@ -352,6 +352,8 @@ impl ObservationState {
             | AssistantChannelsChanged { .. }
             | AssistantContactsChanged { .. }
             | AssistantConfirmationsChanged { .. }
+            | AssistantMemoryRequestsChanged { .. }
+            | SubscriptionsChanged { .. }
             | AssistantGroupsChanged
             | AssistantGroupChatChanged { .. } => (None, false),
             SidebarOrderChanged => (None, true),

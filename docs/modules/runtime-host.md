@@ -1413,3 +1413,16 @@ OpenAI Responses 推理服务使用 Runtime 提供的 `conversation_routing_id` 
 - 群文件链接到成员的主人对话（控制会话的附件目录），复用私聊文件的校验与附件写入。
 - 新增路由：`POST /assistant-groups/{group_id}/files`（上传），`GET /assistant-groups/{group_id}/files/{file_id}/preview|download`；
   本机与组网入口共用。转交给成员时群已读序号总是推进（含 @ 送达）。
+
+## 企业登录有效期的时钟偏差余量（2026-12-14，v0.37.1 追加修复）
+
+- 中心签发的登录有效期为 7 天。Host 校验剩余有效期时，上限放宽为 7 天加 5 分钟时钟偏差余量；超过才视为中心返回异常。已过期仍按凭据失效处理。
+- 原先上限卡在正好 7 天，本机时钟比中心慢不到 1 秒也会判定异常，登录成功后立即注销并提示"企业中心暂不可达"。
+
+## v0.37.2 F03 M1 事件推送接口
+
+- `POST /subscriptions/{domain}/{subscription_id}/events` 是独立路由组，不经过登录、版本声明与跨设备代理，凭据为单个订阅的令牌。
+  只接受本机来源，带 `Origin` 的请求一律拒绝，不返回跨域许可；开启非本地访问不改变这一限制。地址与来源校验与 `authorize_request` 共用。
+- 检查顺序为来源、用户服务、令牌、正文，令牌无效时不读取正文。只查找已加载的用户服务，未加载时返回 503，不触发初始化。
+- `domain` 为 `personal` 或企业用户标识的摘要前缀，只用于找到用户服务，不是凭据。日志只记录订阅 ID、结果与大小。
+- `assistant_subscriptions` 与 `assistant_subscription_events` 由 `0.37.2` 的 `subscriptions` 迁移条目新增；删除助理时在同一事务中清除。

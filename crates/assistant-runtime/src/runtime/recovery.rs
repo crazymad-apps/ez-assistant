@@ -242,6 +242,7 @@ fn recover_registries_with_identities(
                     | crate::CrossSessionInputBinding::WorkSessionQuestion { .. }
                     | crate::CrossSessionInputBinding::AssistantHostRestart
                     | crate::CrossSessionInputBinding::AssistantMatterDigest
+                    | crate::CrossSessionInputBinding::SubscriptionEvents { .. }
                     | crate::CrossSessionInputBinding::WorkResultConfirmed { .. },
                 ),
             ) => {

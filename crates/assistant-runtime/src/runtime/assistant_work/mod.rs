@@ -11,6 +11,10 @@ use assistant_protocol::{
 use std::sync::{Arc, Weak};
 
 const SESSION_PREFIX: &str = "work_";
+/// 统计已归档会话时每页读取的数量。
+const ARCHIVED_PAGE: u32 = 200;
+/// 列出的最近归档会话数。
+const ARCHIVED_SHOWN: usize = 20;
 
 /// 工作会话身份由 Runtime 派生。事件发布的同步边界可据此屏蔽内部执行流。
 pub(crate) fn is_work_session(id: &SessionId) -> bool {
@@ -20,7 +24,9 @@ pub(crate) fn is_work_session(id: &SessionId) -> bool {
 mod files;
 mod peers;
 mod questions;
+mod retention;
 mod tools;
+mod workspaces;
 pub(super) use files::{import_files, report_files};
 pub(super) use tools::work_tool_set;
 
@@ -52,6 +58,22 @@ pub(in crate::runtime) struct WorkSummary {
     running: Option<bool>,
     queued: usize,
     pending_questions: Option<Vec<PendingQuestion>>,
+}
+
+#[derive(serde::Serialize)]
+pub(in crate::runtime) struct WorkList {
+    sessions: Vec<WorkSummary>,
+    archived_count: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    archived: Option<Vec<ArchivedWork>>,
+}
+
+#[derive(serde::Serialize)]
+struct ArchivedWork {
+    session_id: SessionId,
+    title: String,
+    workspace_id: Option<WorkspaceId>,
+    archived_at: Option<String>,
 }
 
 #[derive(serde::Serialize)]
@@ -197,9 +219,7 @@ impl WorkController {
         };
         let _workspace = runtime.workspace_mutation_gate.lock().await;
         if self.rows(&runtime).await?.len() >= crate::MAX_ASSISTANT_WORK_SESSIONS {
-            return Err(RuntimeError::InvalidRequest {
-                reason: "已有 100 个活动工作会话，请先归档",
-            });
+            return Err(retention::work_session_limit());
         }
         runtime
             .create_owned_session(
@@ -227,26 +247,67 @@ impl WorkController {
         &self,
         runtime: &AssistantRuntime,
     ) -> RuntimeResult<Vec<assistant_protocol::SessionSummary>> {
-        // 助理计划的定时执行会话同样归属本助理，但不是工作会话；按身份前缀排除。
-        // 执行会话在结果收尾后即释放，数量有限，多取一倍足以覆盖。
-        let mut rows = runtime
-            .store
-            .query_session_summaries(SessionSummaryQuery {
-                assistant_id: Some(self.owner.clone()),
-                contact_id: self.session.contact_id.clone(),
-                role: Some(assistant_protocol::SessionRoleSnapshot::Standard),
-                filter: assistant_protocol::SessionListFilter::Active,
-                limit: 2 * crate::MAX_ASSISTANT_WORK_SESSIONS as u32,
-                ..Default::default()
-            })
+        runtime
+            .active_work_sessions(&self.owner, self.session.contact_id.as_ref())
             .await
-            .map_err(|e| RuntimeError::from_store("list work sessions", e))?;
-        rows.retain(|row| is_work_session(&row.session_id));
-        rows.truncate(crate::MAX_ASSISTANT_WORK_SESSIONS);
-        Ok(rows)
     }
 
-    async fn list(&self) -> RuntimeResult<Vec<WorkSummary>> {
+    /// 已归档的工作会话数量，以及按归档时间从近到远的最近几个。
+    ///
+    /// 只要数量时读一页即止，数量因此最多为一页；要列表时读完全部，
+    /// 否则创建较早、最近才归档的会话会漏掉。
+    async fn archived(
+        &self,
+        runtime: &AssistantRuntime,
+        with_rows: bool,
+    ) -> RuntimeResult<(usize, Option<Vec<ArchivedWork>>)> {
+        let mut rows = Vec::new();
+        let mut offset = 0;
+        loop {
+            let page = runtime
+                .store
+                .query_session_summaries(SessionSummaryQuery {
+                    assistant_id: Some(self.owner.clone()),
+                    contact_id: self.session.contact_id.clone(),
+                    role: Some(assistant_protocol::SessionRoleSnapshot::Standard),
+                    filter: assistant_protocol::SessionListFilter::Archived,
+                    offset,
+                    limit: ARCHIVED_PAGE,
+                    ..Default::default()
+                })
+                .await
+                .map_err(|e| RuntimeError::from_store("list archived work sessions", e))?;
+            let is_last = page.len() < ARCHIVED_PAGE as usize;
+            rows.extend(
+                page.into_iter()
+                    .filter(|row| is_work_session(&row.session_id)),
+            );
+            if is_last || !with_rows {
+                break;
+            }
+            offset += ARCHIVED_PAGE;
+        }
+        let count = rows.len();
+        if !with_rows {
+            return Ok((count, None));
+        }
+        rows.sort_by_key(|row| std::cmp::Reverse(row.archived_at_ms));
+        rows.truncate(ARCHIVED_SHOWN);
+        let recent = rows
+            .into_iter()
+            .map(|row| ArchivedWork {
+                session_id: row.session_id,
+                title: row.title,
+                workspace_id: row.workspace_id,
+                archived_at: row
+                    .archived_at_ms
+                    .and_then(super::subscriptions::local_time),
+            })
+            .collect();
+        Ok((count, Some(recent)))
+    }
+
+    async fn list(&self, include_archived: bool) -> RuntimeResult<WorkList> {
         let runtime = self.runtime()?;
         self.assistant(&runtime).await?;
         let mut rows = Vec::new();
@@ -276,7 +337,12 @@ impl WorkController {
                 pending_questions: pending,
             });
         }
-        Ok(rows)
+        let (archived_count, archived) = self.archived(&runtime, include_archived).await?;
+        Ok(WorkList {
+            sessions: rows,
+            archived_count,
+            archived,
+        })
     }
 
     pub(super) async fn target(
@@ -320,7 +386,6 @@ impl WorkController {
         if target.lock_state()?.lifecycle == assistant_protocol::SessionLifecycle::Archived {
             return Ok(());
         }
-        let now = super::now_ms()?;
         // 先在同一变更锁下取消当轮，再关闭队列。归档事实可阻止后续重启领取。
         runtime.cancel_pending_feedback_locked(&target).await?;
         let active = target
@@ -332,21 +397,8 @@ impl WorkController {
             runtime.cancel_active_run_locked(&target, &id).await?;
         }
         runtime
-            .store
-            .set_session_archive(crate::ArchiveChange {
-                work_owner: Some(self.owner.clone()),
-                contact_id: self.session.contact_id.clone(),
-                session_id: id.clone(),
-                archived: true,
-                changed_at_ms: now,
-            })
+            .commit_work_session_archive(&target, super::now_ms()?)
             .await
-            .map_err(|e| RuntimeError::from_store("archive work session", e))?;
-        let mut state = target.lock_state()?;
-        state.lifecycle = assistant_protocol::SessionLifecycle::Archived;
-        state.archived_at_ms = Some(now);
-        runtime.ui_tools.retire_session(id);
-        Ok(())
     }
 }
 

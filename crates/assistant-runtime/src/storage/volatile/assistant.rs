@@ -150,11 +150,15 @@ impl VolatileRuntimeStore {
         if !state.assistants.get(&id).is_some_and(|(a, _)| a.deleting) {
             return Err(conflict("assistant deletion has no marked owner"));
         }
-        // 与 Host 一致：名下计划标记删除（易失 Store 直接移除），指向该助理的计划改为不汇报。
-        let owner = assistant_protocol::ScheduleOwner::Assistant {
-            assistant_id: id.clone(),
-        };
-        state.schedules.retain(|_, plan| plan.owner != owner);
+        // 与 Host 一致：名下计划（含其联系人的计划）标记删除（易失 Store 直接移除），
+        // 指向该助理的计划改为不汇报。
+        state.schedules.retain(|_, plan| match &plan.owner {
+            assistant_protocol::ScheduleOwner::User => true,
+            assistant_protocol::ScheduleOwner::Assistant { assistant_id }
+            | assistant_protocol::ScheduleOwner::Contact { assistant_id, .. } => {
+                assistant_id != &id
+            }
+        });
         state
             .channels
             .retain(|_, channel| channel.assistant_id != id);
@@ -162,6 +166,13 @@ impl VolatileRuntimeStore {
             .contacts
             .retain(|_, contact| contact.assistant_id != id);
         state.assistant_memories.remove(&id);
+        let remaining: std::collections::BTreeSet<_> = state.contacts.keys().cloned().collect();
+        state
+            .contact_memories
+            .retain(|contact, _| remaining.contains(contact));
+        state
+            .memory_requests
+            .retain(|_, request| request.assistant_id != id);
         state.matters.retain(|_, matter| matter.assistant_id != id);
         for device in state.devices.values_mut() {
             if device.assistant_id.as_ref() == Some(&id) {
@@ -169,6 +180,9 @@ impl VolatileRuntimeStore {
             }
         }
         state.matter_digests.remove(&id);
+        state
+            .subscriptions
+            .retain(|_, held| held.subscription.assistant_id != id);
         state.remove_group_member(&id);
         let target = assistant_protocol::ScheduleReportTarget::Assistant {
             assistant_id: id.clone(),

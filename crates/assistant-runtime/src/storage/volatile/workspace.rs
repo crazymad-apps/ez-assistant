@@ -13,6 +13,9 @@ impl VolatileRuntimeStore {
                     .values_mut()
                     .find(|workspace| workspace.user_directory.as_ref() == Some(requested))
             {
+                if registration.created_by.is_some() {
+                    return Ok(existing.clone());
+                }
                 existing.lifecycle = StoredWorkspaceLifecycle::Active;
                 existing.label = registration.label;
                 existing.additional_directories = registration.requested_additional_directories;
@@ -33,6 +36,7 @@ impl VolatileRuntimeStore {
                 created_at_ms: registration.changed_at_ms,
                 updated_at_ms: registration.changed_at_ms,
                 removed_at_ms: None,
+                created_by: registration.created_by,
             };
             if state
                 .workspaces

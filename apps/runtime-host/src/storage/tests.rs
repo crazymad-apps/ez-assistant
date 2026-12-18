@@ -2322,6 +2322,7 @@ fn copied_runtime_home_rebases_workspace_private_resources_only() {
             requested_primary_directory: Some(user_workspace.path().to_string_lossy().into_owned()),
             requested_additional_directories: Vec::new(),
             changed_at_ms: 1_000,
+            created_by: None,
         })
         .expect("register source workspace");
     let expected_user_workspace = workspace.effective_working_directory().to_owned();
@@ -2352,6 +2353,7 @@ fn copied_runtime_home_rebases_workspace_private_resources_only() {
             requested_primary_directory: None,
             requested_additional_directories: Vec::new(),
             changed_at_ms: 1_100,
+            created_by: None,
         })
         .expect("register source private workspace");
     let old_private_agent_directory = private_workspace.agent_directory.clone();
@@ -2976,6 +2978,374 @@ fn assistant_memory_scope_has_its_own_revision_and_rejects_other_scopes() {
             .expect_err("missing assistant")
             .kind(),
         StoreErrorKind::InvalidInput
+    );
+}
+
+/// v0.37.2 F01：分身记忆与助理记忆共用一张表，助理范围必须排除联系人条目。
+fn contact_memory_engine(prefix: &str) -> (tempfile::TempDir, StorageEngine) {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.runtime-test");
+    fs::create_dir_all(&base).unwrap();
+    let home = tempfile::Builder::new()
+        .prefix(prefix)
+        .tempdir_in(base)
+        .unwrap();
+    let engine = StorageEngine::open(home.path()).expect("open storage engine");
+    engine
+        .connection
+        .execute_batch(
+            "INSERT INTO assistants(assistant_id,name,specialist_agents_json,capabilities_json,created_at_ms,updated_at_ms)
+                VALUES('a','甲','[]','{}',1,1), ('b','乙','[]','{}',1,1);
+             INSERT INTO assistant_channels(channel_id,assistant_id,platform,app_id,app_secret,created_at_ms,updated_at_ms)
+                VALUES('ch','a','feishu','cli','secret',1,1), ('chb','b','feishu','clib','secret',1,1);
+             INSERT INTO assistant_contacts(contact_id,channel_id,assistant_id,account,display_name,created_at_ms,updated_at_ms)
+                VALUES('c1','ch','a','on_1','张三',1,1), ('c2','ch','a','on_2','李四',1,1),
+                      ('cb','chb','b','on_3','王五',1,1);",
+        )
+        .expect("assistants and contacts");
+    (home, engine)
+}
+
+fn memory_entry(id: &str) -> PinnedMemoryEntry {
+    PinnedMemoryEntry {
+        id: PinnedMemoryId::new(id).expect("memory id"),
+        category: PinnedMemoryCategory::new("fact").expect("category"),
+        content: id.to_owned(),
+        attributes: BTreeMap::new(),
+    }
+}
+
+fn create_memory(id: &str, revision: u64) -> PinnedMemoryMutation {
+    PinnedMemoryMutation::Create {
+        entry: memory_entry(id),
+        created_by: PinnedMemoryCreatedBy::User,
+        expected_collection_revision: revision,
+        changed_at_ms: 1,
+    }
+}
+
+#[test]
+fn contact_memory_scope_stays_out_of_assistant_and_other_contacts() {
+    use assistant_runtime::PinnedMemoryScope;
+    let (_home, mut engine) = contact_memory_engine("v0372-contact-scope-");
+    let assistant_id = assistant_protocol::AssistantId::new("a").unwrap();
+    let assistant = PinnedMemoryScope::Assistant(assistant_id.clone());
+    let contact = |id: &str| PinnedMemoryScope::Contact {
+        assistant_id: assistant_id.clone(),
+        contact_id: assistant_protocol::AssistantContactId::new(id).unwrap(),
+    };
+    engine
+        .mutate_pinned_memory(&assistant, create_memory("owner_fact", 0))
+        .unwrap();
+    let first = engine
+        .mutate_pinned_memory(&contact("c1"), create_memory("c1_fact", 0))
+        .expect("contact memory starts from its own revision");
+    assert_eq!(first.collection_revision, 1);
+    engine
+        .mutate_pinned_memory(&contact("c2"), create_memory("c2_fact", 0))
+        .unwrap();
+
+    let ids = |engine: &StorageEngine, scope: &PinnedMemoryScope| {
+        engine
+            .load_pinned_collection(scope)
+            .unwrap()
+            .memories
+            .into_iter()
+            .map(|memory| memory.entry.content)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&engine, &assistant), ["owner_fact"]);
+    assert_eq!(ids(&engine, &contact("c1")), ["c1_fact"]);
+    assert_eq!(ids(&engine, &contact("c2")), ["c2_fact"]);
+    assert!(ids(&engine, &PinnedMemoryScope::Global).is_empty());
+    assert_eq!(
+        engine.load_pinned_collection(&assistant).unwrap().revision,
+        1
+    );
+
+    // 修改与删除不能跨范围：助理范围看不到联系人条目，联系人之间互不可见。
+    for (scope, id) in [
+        (&assistant, "c1_fact"),
+        (&contact("c2"), "c1_fact"),
+        (&contact("c1"), "owner_fact"),
+    ] {
+        assert_eq!(
+            engine
+                .mutate_pinned_memory(
+                    scope,
+                    PinnedMemoryMutation::Delete {
+                        id: PinnedMemoryId::new(id).unwrap(),
+                        expected_revision: 1,
+                        changed_at_ms: 2,
+                    },
+                )
+                .expect_err("other scope")
+                .kind(),
+            StoreErrorKind::Conflict
+        );
+    }
+    // 联系人不属于该助理时按不存在拒绝。
+    let foreign = PinnedMemoryScope::Contact {
+        assistant_id: assistant_id.clone(),
+        contact_id: assistant_protocol::AssistantContactId::new("cb").unwrap(),
+    };
+    assert_eq!(
+        engine
+            .load_pinned_collection(&foreign)
+            .expect_err("foreign contact")
+            .kind(),
+        StoreErrorKind::InvalidInput
+    );
+
+    let cleared = engine.clear_pinned_memories(&contact("c1")).unwrap();
+    assert_eq!(cleared.revision, 2);
+    assert!(ids(&engine, &contact("c1")).is_empty());
+    assert_eq!(ids(&engine, &contact("c2")), ["c2_fact"]);
+    assert_eq!(ids(&engine, &assistant), ["owner_fact"]);
+}
+
+#[test]
+fn memory_requests_dedupe_cap_and_apply_with_cas() {
+    use assistant_runtime::{
+        MAX_PENDING_MEMORY_REQUESTS_PER_CONTACT, MemoryProposal, MemoryRequestAction,
+        MemoryRequestResolution, MemoryRequestSubmission, MemoryRequestTarget, PinnedMemoryScope,
+        StoredMemoryRequest,
+    };
+    let (_home, mut engine) = contact_memory_engine("v0372-memory-requests-");
+    let assistant_id = assistant_protocol::AssistantId::new("a").unwrap();
+    let assistant = PinnedMemoryScope::Assistant(assistant_id.clone());
+    engine
+        .mutate_pinned_memory(&assistant, create_memory("owner_fact", 0))
+        .unwrap();
+    let request = |id: &str, contact: &str, action, target, proposal| StoredMemoryRequest {
+        request_id: id.to_owned(),
+        assistant_id: assistant_id.clone(),
+        contact_id: assistant_protocol::AssistantContactId::new(contact).unwrap(),
+        source_session_id: assistant_protocol::SessionId::new("s").unwrap(),
+        action,
+        target,
+        proposal,
+        reason: "useful".to_owned(),
+        created_at_ms: 1,
+    };
+    let proposal = |content: &str| {
+        Some(MemoryProposal {
+            category: "fact".to_owned(),
+            content: content.to_owned(),
+        })
+    };
+    let update = request(
+        "r1",
+        "c1",
+        MemoryRequestAction::Update,
+        Some(MemoryRequestTarget {
+            memory_id: PinnedMemoryId::new("owner_fact").unwrap(),
+            original_category: "fact".to_owned(),
+            original_content: "owner_fact".to_owned(),
+            original_revision: 1,
+        }),
+        proposal("revised"),
+    );
+    assert!(matches!(
+        engine.submit_memory_request(update.clone()).unwrap(),
+        MemoryRequestSubmission::Created(_)
+    ));
+    // 同一变更再次提交返回已有申请。
+    let duplicate = StoredMemoryRequest {
+        request_id: "r1-again".to_owned(),
+        ..update.clone()
+    };
+    assert!(matches!(
+        engine.submit_memory_request(duplicate).unwrap(),
+        MemoryRequestSubmission::Existing(existing) if existing.request_id == "r1"
+    ));
+    for index in 1..MAX_PENDING_MEMORY_REQUESTS_PER_CONTACT {
+        let created = engine
+            .submit_memory_request(request(
+                &format!("fill{index}"),
+                "c1",
+                MemoryRequestAction::Create,
+                None,
+                proposal(&format!("new {index}")),
+            ))
+            .unwrap();
+        assert!(matches!(created, MemoryRequestSubmission::Created(_)));
+    }
+    assert_eq!(
+        engine
+            .submit_memory_request(request(
+                "over",
+                "c1",
+                MemoryRequestAction::Create,
+                None,
+                proposal("over"),
+            ))
+            .unwrap(),
+        MemoryRequestSubmission::LimitReached
+    );
+    // 上限按联系人计算。
+    assert!(matches!(
+        engine
+            .submit_memory_request(request(
+                "c2-1",
+                "c2",
+                MemoryRequestAction::Create,
+                None,
+                proposal("from c2"),
+            ))
+            .unwrap(),
+        MemoryRequestSubmission::Created(_)
+    ));
+    assert_eq!(
+        engine
+            .submit_memory_request(request(
+                "foreign",
+                "cb",
+                MemoryRequestAction::Create,
+                None,
+                proposal("x")
+            ))
+            .expect_err("contact of another assistant")
+            .kind(),
+        StoreErrorKind::InvalidInput
+    );
+    let listed = engine.list_memory_requests(&assistant_id).unwrap();
+    assert_eq!(listed.len(), MAX_PENDING_MEMORY_REQUESTS_PER_CONTACT + 1);
+    assert_eq!(
+        listed.iter().find(|item| item.request_id == "r1"),
+        Some(&update)
+    );
+
+    // 目标已变：按原修订批准失败，申请保留。
+    let replace = |revision| {
+        MemoryRequestResolution::Apply(PinnedMemoryMutation::Replace {
+            entry: PinnedMemoryEntry {
+                content: "revised".to_owned(),
+                ..memory_entry("owner_fact")
+            },
+            expected_revision: revision,
+            changed_at_ms: 3,
+        })
+    };
+    engine
+        .mutate_pinned_memory(
+            &assistant,
+            PinnedMemoryMutation::Replace {
+                entry: memory_entry("owner_fact"),
+                expected_revision: 1,
+                changed_at_ms: 2,
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        engine
+            .resolve_memory_request(&assistant_id, "r1", replace(1))
+            .expect_err("stale target")
+            .kind(),
+        StoreErrorKind::Conflict
+    );
+    assert!(
+        engine
+            .list_memory_requests(&assistant_id)
+            .unwrap()
+            .iter()
+            .any(|item| item.request_id == "r1")
+    );
+    let applied = engine
+        .resolve_memory_request(&assistant_id, "r1", replace(2))
+        .unwrap()
+        .expect("applied");
+    assert_eq!(applied.memory.unwrap().entry.content, "revised");
+    assert!(
+        !engine
+            .list_memory_requests(&assistant_id)
+            .unwrap()
+            .iter()
+            .any(|item| item.request_id == "r1")
+    );
+    assert!(
+        engine
+            .resolve_memory_request(&assistant_id, "fill1", MemoryRequestResolution::Reject)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        engine
+            .resolve_memory_request(&assistant_id, "fill1", MemoryRequestResolution::Reject)
+            .expect_err("already handled")
+            .kind(),
+        StoreErrorKind::InvalidInput
+    );
+    // 申请只能由所属助理处理。
+    let other = assistant_protocol::AssistantId::new("b").unwrap();
+    assert_eq!(
+        engine
+            .resolve_memory_request(&other, "fill2", MemoryRequestResolution::Reject)
+            .expect_err("other assistant")
+            .kind(),
+        StoreErrorKind::InvalidInput
+    );
+}
+
+#[test]
+fn deleting_an_assistant_removes_contact_memories_and_requests() {
+    use assistant_runtime::{
+        MemoryProposal, MemoryRequestAction, PinnedMemoryScope, StoredMemoryRequest,
+    };
+    let (_home, mut engine) = contact_memory_engine("v0372-delete-assistant-");
+    let assistant_id = assistant_protocol::AssistantId::new("a").unwrap();
+    let contact_id = assistant_protocol::AssistantContactId::new("c1").unwrap();
+    engine
+        .mutate_pinned_memory(
+            &PinnedMemoryScope::Contact {
+                assistant_id: assistant_id.clone(),
+                contact_id: contact_id.clone(),
+            },
+            create_memory("c1_fact", 0),
+        )
+        .unwrap();
+    engine
+        .mutate_pinned_memory(
+            &PinnedMemoryScope::Contact {
+                assistant_id: assistant_protocol::AssistantId::new("b").unwrap(),
+                contact_id: assistant_protocol::AssistantContactId::new("cb").unwrap(),
+            },
+            create_memory("cb_fact", 0),
+        )
+        .unwrap();
+    engine
+        .submit_memory_request(StoredMemoryRequest {
+            request_id: "r".to_owned(),
+            assistant_id: assistant_id.clone(),
+            contact_id,
+            source_session_id: assistant_protocol::SessionId::new("s").unwrap(),
+            action: MemoryRequestAction::Create,
+            target: None,
+            proposal: Some(MemoryProposal {
+                category: "fact".to_owned(),
+                content: "x".to_owned(),
+            }),
+            reason: "useful".to_owned(),
+            created_at_ms: 1,
+        })
+        .unwrap();
+    engine
+        .mark_assistant_deleting(assistant_id.clone(), 5)
+        .unwrap();
+    engine.finish_assistant_deletion(assistant_id).unwrap();
+    let count = |sql: &str| -> i64 {
+        engine
+            .connection
+            .query_row(sql, [], |row| row.get(0))
+            .unwrap()
+    };
+    assert_eq!(count("SELECT COUNT(*) FROM assistant_memory_requests"), 0);
+    assert_eq!(
+        count("SELECT COUNT(*) FROM pinned_memories WHERE assistant_id='a'"),
+        0
+    );
+    assert_eq!(
+        count("SELECT COUNT(*) FROM pinned_memories WHERE contact_id='cb'"),
+        1
     );
 }
 
@@ -5435,6 +5805,11 @@ fn known_unversioned_storage_migrates_without_losing_existing_business_data() {
              DROP TABLE message_cards;
              DROP TABLE assistant_capability_backfill;
              DROP TABLE assistant_chat_deliveries;
+             DROP TABLE assistant_memory_requests;
+             DROP TABLE assistant_subscription_events;
+             DROP TABLE assistant_subscriptions;
+             DROP INDEX pinned_memories_contact;
+             ALTER TABLE pinned_memories DROP COLUMN contact_id;
              DROP TABLE assistant_contacts;
              DROP TABLE assistant_channels;
              DROP TABLE assistant_file_imports;
@@ -5466,6 +5841,7 @@ DROP INDEX workspaces_sort_order;
          DROP INDEX sessions_pin_order;
          DROP INDEX sessions_created_order;
          ALTER TABLE workspaces DROP COLUMN sort_order;
+         ALTER TABLE workspaces DROP COLUMN created_by_assistant_id;
          ALTER TABLE session_resources DROP COLUMN sort_order;
          ALTER TABLE sessions DROP COLUMN pin_order;
          CREATE INDEX session_resources_workspace ON session_resources(workspace_id,session_id);
@@ -5880,6 +6256,98 @@ fn startup_repairs_started_child_tool_exchange_inside_the_child_body_only() {
     );
 }
 
+/// 助理登记已有目录时不改主人的记录，也不恢复已移除的；删除助理后项目保留、创建者清空。
+#[test]
+fn assistant_workspaces_keep_existing_records_and_survive_assistant_deletion() {
+    let (home, mut engine) = contact_memory_engine("v0372-workspace-creator-");
+    let assistant_id = assistant_protocol::AssistantId::new("a").unwrap();
+    let directory = home.path().parent().unwrap().to_str().unwrap().to_owned();
+    let registration = |id: &str, label: &str, primary: Option<&String>, by_assistant: bool| {
+        NewWorkspaceRegistration {
+            workspace_id: workspace_id(id),
+            label: label.to_owned(),
+            requested_primary_directory: primary.cloned(),
+            requested_additional_directories: Vec::new(),
+            changed_at_ms: 100,
+            created_by: by_assistant.then(|| assistant_id.clone()),
+        }
+    };
+    let own = engine
+        .register_workspace(registration("w-own", "方屿", None, true))
+        .unwrap();
+    assert_eq!(own.created_by.as_ref(), Some(&assistant_id));
+    let owner = engine
+        .register_workspace(registration("w-owner", "主人的", Some(&directory), false))
+        .unwrap();
+    assert_eq!(
+        engine
+            .register_workspace(registration("w-again", "改名", Some(&directory), true))
+            .unwrap(),
+        owner
+    );
+    let removed = engine
+        .remove_workspace(assistant_runtime::WorkspaceRemoval {
+            workspace_id: owner.workspace_id.clone(),
+            changed_at_ms: 101,
+        })
+        .unwrap();
+    assert_eq!(
+        engine
+            .register_workspace(registration("w-again", "恢复", Some(&directory), true))
+            .unwrap(),
+        removed
+    );
+
+    engine
+        .mark_assistant_deleting(assistant_id.clone(), 5)
+        .unwrap();
+    engine.finish_assistant_deletion(assistant_id).unwrap();
+    let kept = engine.get_workspace(&own.workspace_id).unwrap();
+    assert_eq!((kept.label.as_str(), kept.created_by), ("方屿", None));
+}
+
+/// 闲置候选只含活动的工作会话，按最近活动升序翻页；协作、定时、已归档和删除中助理的会话不在其中。
+#[test]
+fn idle_work_sessions_page_by_activity_and_skip_other_sessions() {
+    let (_home, mut engine) = contact_memory_engine("v0372-idle-work-");
+    engine
+        .connection
+        .execute_batch(
+            "INSERT INTO sessions(session_id,title,system_prompt_json,skill_catalog_json,lifecycle,archived_at_ms,body_generation,message_count,created_at_ms,updated_at_ms,role,assistant_id,contact_id)
+             VALUES('work_2','t','[]','[]','active',NULL,1,0,1,20,'standard','a',NULL),
+                   ('work_1','t','[]','[]','active',NULL,1,0,1,20,'standard','a','c1'),
+                   ('work_0','t','[]','[]','active',NULL,1,0,1,10,'standard','a',NULL),
+                   ('work_new','t','[]','[]','active',NULL,1,0,1,30,'standard','a',NULL),
+                   ('work_archived','t','[]','[]','archived',5,1,0,1,10,'standard','a',NULL),
+                   ('work_deleting','t','[]','[]','active',NULL,1,0,1,10,'standard','b',NULL),
+                   ('schedule_run','t','[]','[]','active',NULL,1,0,1,10,'standard','a',NULL),
+                   ('work_plain','t','[]','[]','active',NULL,1,0,1,10,'standard',NULL,NULL);",
+        )
+        .unwrap();
+    engine
+        .mark_assistant_deleting(assistant_protocol::AssistantId::new("b").unwrap(), 5)
+        .unwrap();
+    let page = |after| {
+        engine
+            .idle_work_sessions(assistant_runtime::IdleWorkSessionQuery {
+                updated_before_ms: 30,
+                after,
+                limit: 2,
+            })
+            .unwrap()
+    };
+    let ids = |rows: &[assistant_runtime::IdleWorkSession]| {
+        rows.iter()
+            .map(|row| row.session_id.to_string())
+            .collect::<Vec<_>>()
+    };
+    let first = page(None);
+    assert_eq!(ids(&first), ["work_0", "work_1"]);
+    let second = page(first.last().cloned());
+    assert_eq!(ids(&second), ["work_2"]);
+    assert!(page(second.last().cloned()).is_empty());
+}
+
 #[test]
 fn workspaces_without_user_directories_are_distinct_and_restore_by_id() {
     let root = TempDir::new().expect("runtime home");
@@ -5891,6 +6359,7 @@ fn workspaces_without_user_directories_are_distinct_and_restore_by_id() {
             requested_primary_directory: None,
             requested_additional_directories: Vec::new(),
             changed_at_ms: 100,
+            created_by: None,
         })
         .expect("register first private workspace");
     let second = engine
@@ -5900,6 +6369,7 @@ fn workspaces_without_user_directories_are_distinct_and_restore_by_id() {
             requested_primary_directory: None,
             requested_additional_directories: Vec::new(),
             changed_at_ms: 101,
+            created_by: None,
         })
         .expect("register second private workspace");
     assert_ne!(first.workspace_id, second.workspace_id);
@@ -5949,6 +6419,7 @@ fn private_workspace_restore_rejects_unusable_original_directory_without_reactiv
             requested_primary_directory: None,
             requested_additional_directories: Vec::new(),
             changed_at_ms: 100,
+            created_by: None,
         })
         .expect("register private workspace");
     engine
@@ -5994,6 +6465,7 @@ fn workspace_registration_canonicalizes_soft_deletes_and_restores_the_original_i
             requested_primary_directory: Some(alias.to_string_lossy().into_owned()),
             requested_additional_directories: Vec::new(),
             changed_at_ms: 100,
+            created_by: None,
         })
         .expect("register workspace");
     assert_eq!(
@@ -6017,6 +6489,7 @@ fn workspace_registration_canonicalizes_soft_deletes_and_restores_the_original_i
             requested_primary_directory: Some(user_directory.path().to_string_lossy().into_owned()),
             requested_additional_directories: Vec::new(),
             changed_at_ms: 200,
+            created_by: None,
         })
         .expect("idempotent workspace");
     assert_eq!(duplicate.workspace_id, first.workspace_id);
@@ -6047,6 +6520,7 @@ fn workspace_registration_canonicalizes_soft_deletes_and_restores_the_original_i
             requested_primary_directory: Some(alias.to_string_lossy().into_owned()),
             requested_additional_directories: Vec::new(),
             changed_at_ms: 400,
+            created_by: None,
         })
         .expect("restore workspace");
     assert_eq!(restored.workspace_id, first.workspace_id);
@@ -6071,6 +6545,7 @@ fn workspace_update_canonicalizes_the_full_form_and_cannot_take_another_workspac
             requested_primary_directory: Some(first_primary.path().to_string_lossy().into_owned()),
             requested_additional_directories: Vec::new(),
             changed_at_ms: 100,
+            created_by: None,
         })
         .expect("register first workspace");
     let second = engine
@@ -6080,6 +6555,7 @@ fn workspace_update_canonicalizes_the_full_form_and_cannot_take_another_workspac
             requested_primary_directory: Some(second_primary.path().to_string_lossy().into_owned()),
             requested_additional_directories: Vec::new(),
             changed_at_ms: 100,
+            created_by: None,
         })
         .expect("register second workspace");
 
@@ -6135,6 +6611,7 @@ fn workspace_registration_preserves_an_existing_permission_file() {
             requested_primary_directory: Some(user_directory.path().to_string_lossy().into_owned()),
             requested_additional_directories: Vec::new(),
             changed_at_ms: 100,
+            created_by: None,
         })
         .expect("register workspace");
     let permission_path = Path::new(&workspace.agent_directory).join("permissions.json");
@@ -6149,6 +6626,7 @@ fn workspace_registration_preserves_an_existing_permission_file() {
             requested_primary_directory: Some(user_directory.path().to_string_lossy().into_owned()),
             requested_additional_directories: Vec::new(),
             changed_at_ms: 200,
+            created_by: None,
         })
         .expect("register existing workspace");
 
@@ -6175,6 +6653,7 @@ fn runtime_recovery_removes_only_the_exact_legacy_workspace_rule_set() {
             ),
             requested_additional_directories: Vec::new(),
             changed_at_ms: 100,
+            created_by: None,
         })
         .expect("register first workspace");
     let second = engine
@@ -6186,6 +6665,7 @@ fn runtime_recovery_removes_only_the_exact_legacy_workspace_rule_set() {
             ),
             requested_additional_directories: Vec::new(),
             changed_at_ms: 100,
+            created_by: None,
         })
         .expect("register second workspace");
     let third = engine
@@ -6197,6 +6677,7 @@ fn runtime_recovery_removes_only_the_exact_legacy_workspace_rule_set() {
             ),
             requested_additional_directories: Vec::new(),
             changed_at_ms: 100,
+            created_by: None,
         })
         .expect("register third workspace");
     let first_path = Path::new(&first.agent_directory).join("permissions.json");
@@ -6342,6 +6823,7 @@ fn session_workspace_binding_and_legacy_unbound_repair_are_persisted_without_pro
                 user_additional.path().to_string_lossy().into_owned(),
             ],
             changed_at_ms: 100,
+            created_by: None,
         })
         .expect("register workspace");
 
@@ -6679,6 +7161,7 @@ async fn permission_files_use_fixed_scopes_and_cas_does_not_overwrite_external_e
             requested_primary_directory: Some(user_directory.to_string_lossy().into_owned()),
             requested_additional_directories: Vec::new(),
             changed_at_ms: 1,
+            created_by: None,
         })
         .await
         .expect("register workspace");
@@ -7407,6 +7890,14 @@ fn check_publish_recovery(
             published
         );
     }
+    // 旧键只出现在 v0.34 前写入的消息里，那时正文存在 body_text；当前写入只填 parts_json。
+    engine
+        .connection
+        .execute(
+            "UPDATE assistant_chat_messages SET body_text='committed'",
+            [],
+        )
+        .unwrap();
     drop(engine);
     let mut reopened = open_engine(&root);
     reopened.load_runtime().unwrap();
@@ -10406,6 +10897,7 @@ fn recall_index_applies_session_workspace_and_global_scopes_to_main_and_child_co
             ),
             requested_additional_directories: Vec::new(),
             changed_at_ms: 100,
+            created_by: None,
         })
         .expect("register workspace");
 

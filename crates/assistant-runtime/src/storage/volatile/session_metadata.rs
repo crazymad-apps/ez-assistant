@@ -32,6 +32,43 @@ impl VolatileRuntimeStore {
         })
     }
 
+    pub(super) fn idle_work_sessions(
+        &self,
+        query: crate::IdleWorkSessionQuery,
+    ) -> StoreFuture<'_, Vec<crate::IdleWorkSession>> {
+        Box::pin(async move {
+            let state = self.lock()?;
+            let mut rows: Vec<_> = state
+                .sessions
+                .values()
+                .filter(|session| {
+                    session.lifecycle == StoredSessionLifecycle::Active
+                        && session.role == SessionRole::Standard
+                        && crate::runtime::is_work_session(&session.session_id)
+                        && session.assistant_id.as_ref().is_some_and(|id| {
+                            state.assistants.get(id).is_some_and(|(a, _)| !a.deleting)
+                        })
+                        && session.updated_at_ms < query.updated_before_ms
+                })
+                .map(|session| crate::IdleWorkSession {
+                    session_id: session.session_id.clone(),
+                    updated_at_ms: session.updated_at_ms,
+                })
+                .filter(|row| {
+                    query.after.as_ref().is_none_or(|after| {
+                        (row.updated_at_ms, &row.session_id)
+                            > (after.updated_at_ms, &after.session_id)
+                    })
+                })
+                .collect();
+            rows.sort_by(|a, b| {
+                (a.updated_at_ms, &a.session_id).cmp(&(b.updated_at_ms, &b.session_id))
+            });
+            rows.truncate(query.limit as usize);
+            Ok(rows)
+        })
+    }
+
     pub(super) fn set_session_proxy(&self, change: SessionProxyChange) -> StoreFuture<'_, ()> {
         Box::pin(async move {
             let mut state = self.lock()?;

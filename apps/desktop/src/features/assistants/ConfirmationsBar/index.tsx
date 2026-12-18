@@ -29,8 +29,32 @@ type ItemDraft = {
   reason: string;
 };
 
+/** 定时任务与订阅的新建、修改确认：正文只有这个标题之后的部分可以修改，修改后批准时只替换这一段。 */
+type EditablePart = { marker: string; noun: string; optional: boolean };
+const SCHEDULE_PART: EditablePart = { marker: '每次要做的事：\n', noun: '每次要做的事', optional: false };
+const SUBSCRIPTION_PART: EditablePart = { marker: '处理说明：\n', noun: '处理说明', optional: true };
+
+/** 订阅的事件消息（交付）与定时结果一样整段修改，不在此列。 */
+function editablePart(item: AssistantConfirmationSnapshot): EditablePart | null {
+  if (item.purpose === 'schedule') return SCHEDULE_PART;
+  return item.purpose === 'subscription' && item.kind === 'delegation' ? SUBSCRIPTION_PART : null;
+}
+
+function partText(message: string, { marker }: EditablePart) {
+  const at = message.indexOf(marker);
+  return at < 0 ? '' : message.slice(at + marker.length);
+}
+
+/** 可修改部分之前的名称等内容，编辑时保持只读展示。 */
+function partLead(message: string, { marker }: EditablePart) {
+  const at = message.indexOf(marker);
+  return (at < 0 ? message : message.slice(0, at)).trimEnd();
+}
+
 function emptyDraft(item: AssistantConfirmationSnapshot): ItemDraft {
-  return { note: '', editing: false, text: item.message, rejecting: false, reason: '' };
+  const part = editablePart(item);
+  const text = part ? partText(item.message, part) : item.message;
+  return { note: '', editing: false, text, rejecting: false, reason: '' };
 }
 
 function formatExpiry(ms: number) {
@@ -53,6 +77,10 @@ function tagLabel(item: AssistantConfirmationSnapshot) {
       return '后台工作';
     case 'owner_reply':
       return '你的答复';
+    case 'schedule':
+      return '定时任务';
+    case 'subscription':
+      return '订阅';
     default:
       return item.kind === 'delegation' ? '委托' : '交付';
   }
@@ -62,7 +90,11 @@ function summaryText(items: AssistantConfirmationSnapshot[]) {
   const first = items[0];
   if (!first) return '';
   const lead =
-    first.kind === 'delegation'
+    first.purpose === 'schedule'
+      ? `${first.contact_name}的定时任务`
+      : first.purpose === 'subscription'
+      ? `${first.contact_name}的订阅`
+      : first.kind === 'delegation'
       ? `${first.contact_name}的委托`
       : first.purpose === 'work_result'
         ? `${first.contact_name}的后台工作结果`
@@ -206,7 +238,8 @@ export const ConfirmationsBar = observer(function ConfirmationsBar({ assistant_i
               const draft = getDraft(item);
               const busy = busy_id === item.confirmation_id;
               const disabled = !client || busy_id !== null;
-              const is_delegation = item.kind === 'delegation';
+              const part = editablePart(item);
+              const is_delegation = item.kind === 'delegation' && !part;
               const edited_empty = draft.editing && !draft.text.trim() && item.files.length === 0;
               return (
                 <article key={item.confirmation_id} className={styles.card} data-kind={item.kind}>
@@ -222,7 +255,20 @@ export const ConfirmationsBar = observer(function ConfirmationsBar({ assistant_i
                     </span>
                   </header>
 
-                  {!is_delegation && draft.editing ? (
+                  {part && draft.editing ? (
+                    <>
+                      <p className={styles.message}>{partLead(item.message, part)}</p>
+                      <textarea
+                        className={styles.edit_area}
+                        aria-label={`修改${part.noun}`}
+                        placeholder={`请输入${part.noun}`}
+                        rows={3}
+                        disabled={disabled}
+                        value={draft.text}
+                        onChange={(event) => updateDraft(item, { text: event.target.value })}
+                      />
+                    </>
+                  ) : !is_delegation && draft.editing ? (
                     <textarea
                       className={styles.edit_area}
                       aria-label="修改交付内容"
@@ -250,7 +296,42 @@ export const ConfirmationsBar = observer(function ConfirmationsBar({ assistant_i
                     </ul>
                   )}
 
-                  {is_delegation ? (
+                  {part ? (
+                    <div className={styles.buttons}>
+                      <Button
+                        size="small"
+                        variant="primary"
+                        disabled={disabled || (draft.editing && !part.optional && !draft.text.trim())}
+                        onClick={() =>
+                          void resolve(
+                            item,
+                            draft.editing ? { type: 'send', text: draft.text.trim() } : { type: 'approve' },
+                          )
+                        }
+                      >
+                        {busy ? '处理中…' : draft.editing ? '修改后同意' : '同意'}
+                      </Button>
+                      <Button
+                        size="small"
+                        disabled={disabled}
+                        onClick={() =>
+                          updateDraft(item, {
+                            editing: !draft.editing,
+                            text: partText(item.message, part),
+                          })
+                        }
+                      >
+                        {draft.editing ? '取消修改' : '修改'}
+                      </Button>
+                      <Button
+                        size="small"
+                        disabled={disabled}
+                        onClick={() => void resolve(item, { type: 'reject' })}
+                      >
+                        拒绝
+                      </Button>
+                    </div>
+                  ) : is_delegation ? (
                     <div className={styles.controls}>
                       <TextInput
                         className={styles.note_input}

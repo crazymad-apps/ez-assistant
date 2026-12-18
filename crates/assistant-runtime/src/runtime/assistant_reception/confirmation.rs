@@ -19,7 +19,7 @@ use assistant_protocol::{
     AttachmentId, IdempotencyKey, InputId, ListAssistantConfirmationsRequest,
     ListAssistantConfirmationsResult, ResolveAssistantConfirmationRequest,
     ResolveAssistantConfirmationResult, RunId, RuntimeEvent, SessionId, SessionResourceLocator,
-    ToolCallId,
+    SubscriptionId, ToolCallId,
 };
 use sha2::{Digest, Sha256};
 use tokio::{sync::Notify, time::Instant};
@@ -91,6 +91,21 @@ pub(super) enum PendingRoute {
         input: Box<NewStoredInput>,
         request_id: String,
     },
+    /// 分身为联系人新建或修改的定时任务；放行时才写入，回执发给接待会话。
+    ScheduleChange {
+        change: Box<super::schedules::HeldScheduleChange>,
+    },
+    /// 联系人定时任务的一次执行结果；正文在登记时保存，放行时作为内部消息写入接待会话。
+    ScheduleReport,
+    /// 分身为联系人新建或修改的订阅；放行时才写入，回执发给接待会话（v0.37.2 F03）。
+    SubscriptionChange {
+        change: Box<super::subscriptions::HeldSubscriptionChange>,
+    },
+    /// 一批到期的订阅事件；放行前在 Store 中保持待送达。
+    SubscriptionEvents {
+        subscription_id: SubscriptionId,
+        content: Box<crate::runtime::subscriptions::SubscriptionBatchContent>,
+    },
 }
 
 /// 内存中一项等待主人确认的委托或交付。
@@ -114,6 +129,10 @@ pub(super) struct PendingConfirmation {
 }
 
 impl PendingConfirmation {
+    fn holds_events_of(&self, id: &SubscriptionId) -> bool {
+        matches!(&self.route, PendingRoute::SubscriptionEvents { subscription_id, .. } if subscription_id == id)
+    }
+
     fn snapshot(&self) -> AssistantConfirmationSnapshot {
         AssistantConfirmationSnapshot {
             confirmation_id: self.confirmation_id.clone(),
@@ -262,6 +281,34 @@ impl ContactConfirmationRegistry {
         Ok(count)
     }
 
+    /// 该订阅是否已有一批事件在等主人确认。
+    pub(in crate::runtime) fn holds_subscription_events(
+        &self,
+        id: &SubscriptionId,
+    ) -> RuntimeResult<bool> {
+        Ok(self
+            .lock_state()?
+            .entries
+            .values()
+            .any(|entry| entry.holds_events_of(id)))
+    }
+
+    /// 订阅暂停、删除、目标不可用或事件已处理后，撤下该订阅等待确认的事件，不发回执。
+    pub(in crate::runtime) fn withdraw_subscription_events(
+        &self,
+        id: &SubscriptionId,
+    ) -> RuntimeResult<bool> {
+        let mut state = self.lock_state()?;
+        let before = state.entries.len();
+        state.entries.retain(|_, entry| !entry.holds_events_of(id));
+        let RegistryState {
+            entries,
+            by_receipt,
+        } = &mut *state;
+        by_receipt.retain(|_, confirmation| entries.contains_key(confirmation));
+        Ok(entries.len() != before)
+    }
+
     fn peek_file(
         &self,
         assistant_id: &AssistantId,
@@ -303,6 +350,29 @@ impl ContactConfirmationRegistry {
                 }
             }
             (AssistantConfirmationKind::Delivery, AssistantConfirmationAction::Reject { .. }) => {}
+            // 定时任务修改后放行：只替换每次要做的事，不能为空。
+            (AssistantConfirmationKind::Delegation, AssistantConfirmationAction::Send { text })
+                if matches!(entry.route, PendingRoute::ScheduleChange { .. }) =>
+            {
+                if text.as_deref().is_some_and(|text| text.trim().is_empty()) {
+                    return Err(RuntimeError::InvalidRequest {
+                        reason: "每次要做的事不能为空",
+                    });
+                }
+            }
+            // 订阅修改后放行：只替换处理说明，可以为空。
+            (AssistantConfirmationKind::Delegation, AssistantConfirmationAction::Send { text })
+                if matches!(entry.route, PendingRoute::SubscriptionChange { .. }) =>
+            {
+                if text
+                    .as_deref()
+                    .is_some_and(|text| !crate::runtime::subscriptions::valid_instructions(text))
+                {
+                    return Err(RuntimeError::InvalidRequest {
+                        reason: "处理说明不能超过 2 KB",
+                    });
+                }
+            }
             (AssistantConfirmationKind::Delegation, AssistantConfirmationAction::Send { .. }) => {
                 return Err(RuntimeError::InvalidRequest {
                     reason: "委托待确认只能同意或拒绝",
@@ -759,6 +829,13 @@ impl AssistantRuntime {
         entry: PendingConfirmation,
         action: AssistantConfirmationAction,
     ) -> RuntimeResult<ResolveAssistantConfirmationResult> {
+        // 定时任务的写入自带生命周期与计划门禁，必须在取外部门禁之前完成。
+        if matches!(entry.route, PendingRoute::ScheduleChange { .. }) {
+            return self.resolve_schedule_change(entry, action).await;
+        }
+        if matches!(entry.route, PendingRoute::SubscriptionChange { .. }) {
+            return self.resolve_subscription_change(entry, action).await;
+        }
         let _operation = self.operation_gate.read().await;
         self.ensure_running()?;
         let _assistants = self.assistant_mutation_gate.lock().await;
@@ -807,6 +884,18 @@ impl AssistantRuntime {
                 };
                 let outcome = if let Some(input) = held {
                     self.deliver_held_locked(&entry, input, text).await?;
+                    AssistantConfirmationOutcome::Forwarded
+                } else if matches!(entry.route, PendingRoute::ScheduleReport) {
+                    self.release_schedule_report_locked(&entry, text).await?;
+                    AssistantConfirmationOutcome::Forwarded
+                } else if let PendingRoute::SubscriptionEvents {
+                    subscription_id,
+                    content,
+                } = &entry.route
+                {
+                    let edited = text.filter(|text| text.trim() != entry.message.trim());
+                    self.release_held_events(subscription_id, (**content).clone(), edited)
+                        .await?;
                     AssistantConfirmationOutcome::Forwarded
                 } else {
                     let body = text.unwrap_or_else(|| entry.message.clone());
@@ -861,6 +950,19 @@ impl AssistantRuntime {
         };
         source.ensure_healthy()?;
         target.ensure_healthy()?;
+        // 登记等待期间工作会话可能已归档，主人批准后才恢复。恢复不了时告知发出方，任务不能无声丢失。
+        if matches!(entry.route, PendingRoute::WorkTask { .. })
+            && let Err(error) = self.reactivate_work_session(&target).await
+        {
+            drop((_first_gate, _second_gate));
+            let reason = error.to_protocol_info().message;
+            self.deliver_receipt_locked(entry, ReceiptOutcome::SessionNotRestored { reason })
+                .await?;
+            self.publish(RuntimeEvent::AssistantConfirmationsChanged {
+                assistant_id: entry.assistant_id.clone(),
+            });
+            return Err(error);
+        }
 
         let imported = import_files(
             self,
@@ -988,6 +1090,27 @@ impl AssistantRuntime {
             return self
                 .decline_work_question(&entry.source_session_id, request_id)
                 .await;
+        }
+        let schedule = matches!(
+            entry.route,
+            PendingRoute::ScheduleChange { .. } | PendingRoute::ScheduleReport
+        );
+        let subscription = matches!(
+            entry.route,
+            PendingRoute::SubscriptionChange { .. } | PendingRoute::SubscriptionEvents { .. }
+        );
+        if schedule || subscription {
+            let (expired, reason) = match outcome {
+                ReceiptOutcome::Expired => (true, None),
+                ReceiptOutcome::Rejected { reason } => (false, reason),
+                _ => (false, None),
+            };
+            return if schedule {
+                self.decline_schedule_locked(entry, expired, reason).await
+            } else {
+                self.decline_subscription_locked(entry, expired, reason)
+                    .await
+            };
         }
         self.deliver_receipt_locked(entry, outcome).await
     }
@@ -1217,9 +1340,20 @@ impl AssistantRuntime {
                 "One or more attachments changed after submission, so the delivery was not sent. Verify the files and call deliver_to_contact again if you still want to send them.",
                 Some("附件已变更，请重新提交".to_owned()),
             ),
+            (
+                AssistantConfirmationKind::Delegation,
+                ReceiptOutcome::SessionNotRestored { reason },
+            ) => (
+                "session_not_restored",
+                "The owner approved this task, but its archived work session could not be restored, so the task is not running. Resolve the reason below (for a session limit, archive work sessions you no longer need), then send the task again with send_to_work_session.",
+                Some(reason),
+            ),
             // 非法组合（方向与动作已由 take_for_action 约束）。
             (AssistantConfirmationKind::Delegation, ReceiptOutcome::Sent)
-            | (AssistantConfirmationKind::Delivery, ReceiptOutcome::Approved) => {
+            | (
+                AssistantConfirmationKind::Delivery,
+                ReceiptOutcome::Approved | ReceiptOutcome::SessionNotRestored { .. },
+            ) => {
                 return Err(RuntimeError::InternalStateUnavailable {
                     component: "confirmation receipt outcome",
                 });
@@ -1258,9 +1392,15 @@ impl AssistantRuntime {
 enum ReceiptOutcome {
     Approved,
     Sent,
-    Rejected { reason: Option<String> },
+    Rejected {
+        reason: Option<String>,
+    },
     Expired,
     AttachmentChanged,
+    /// 主人已批准，但目标工作会话已归档且无法恢复。
+    SessionNotRestored {
+        reason: String,
+    },
 }
 
 fn normalize_optional_text(value: Option<String>) -> Option<String> {

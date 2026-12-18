@@ -1418,6 +1418,57 @@ impl RuntimeStore for LocalRuntimeStore {
         })
     }
 
+    fn subscriptions(
+        &self,
+        query: assistant_runtime::SubscriptionQuery,
+    ) -> StoreFuture<'_, Vec<assistant_runtime::SubscriptionState>> {
+        Box::pin(async move {
+            self.request(|reply| Command::Subscriptions { query, reply })
+                .await
+        })
+    }
+
+    fn save_subscription(
+        &self,
+        change: assistant_runtime::SubscriptionChange,
+    ) -> StoreFuture<'_, bool> {
+        Box::pin(async move {
+            self.request(|reply| Command::SaveSubscription { change, reply })
+                .await
+        })
+    }
+
+    fn accept_subscription_event(
+        &self,
+        event: assistant_runtime::NewSubscriptionEvent,
+    ) -> StoreFuture<'_, assistant_runtime::SubscriptionEventAdmission> {
+        Box::pin(async move {
+            self.request(|reply| Command::AcceptSubscriptionEvent { event, reply })
+                .await
+        })
+    }
+
+    fn pending_subscription_events(
+        &self,
+        id: assistant_protocol::SubscriptionId,
+        limit: u32,
+    ) -> StoreFuture<'_, Vec<assistant_runtime::PendingSubscriptionEvent>> {
+        Box::pin(async move {
+            self.request(|reply| Command::PendingSubscriptionEvents { id, limit, reply })
+                .await
+        })
+    }
+
+    fn commit_subscription_batch(
+        &self,
+        batch: assistant_runtime::SubscriptionBatch,
+    ) -> StoreFuture<'_, Option<assistant_runtime::AcceptedInput>> {
+        Box::pin(async move {
+            self.request(|reply| Command::CommitSubscriptionBatch { batch, reply })
+                .await
+        })
+    }
+
     fn load_pinned_collection(
         &self,
         scope: assistant_runtime::PinnedMemoryScope,
@@ -1437,6 +1488,56 @@ impl RuntimeStore for LocalRuntimeStore {
             self.request(|reply| Command::MutatePinnedMemory {
                 scope,
                 mutation,
+                reply,
+            })
+            .await
+        })
+    }
+
+    fn clear_pinned_memories(
+        &self,
+        scope: assistant_runtime::PinnedMemoryScope,
+    ) -> StoreFuture<'_, assistant_runtime::PinnedMemoryCollection> {
+        Box::pin(async move {
+            self.request(|reply| Command::ClearPinnedMemories { scope, reply })
+                .await
+        })
+    }
+
+    fn submit_memory_request(
+        &self,
+        request: assistant_runtime::StoredMemoryRequest,
+    ) -> StoreFuture<'_, assistant_runtime::MemoryRequestSubmission> {
+        Box::pin(async move {
+            self.request(|reply| Command::SubmitMemoryRequest { request, reply })
+                .await
+        })
+    }
+
+    fn list_memory_requests(
+        &self,
+        assistant_id: assistant_protocol::AssistantId,
+    ) -> StoreFuture<'_, Vec<assistant_runtime::StoredMemoryRequest>> {
+        Box::pin(async move {
+            self.request(|reply| Command::ListMemoryRequests {
+                assistant_id,
+                reply,
+            })
+            .await
+        })
+    }
+
+    fn resolve_memory_request(
+        &self,
+        assistant_id: assistant_protocol::AssistantId,
+        request_id: String,
+        resolution: assistant_runtime::MemoryRequestResolution,
+    ) -> StoreFuture<'_, Option<PinnedMemoryMutationResult>> {
+        Box::pin(async move {
+            self.request(|reply| Command::ResolveMemoryRequest {
+                assistant_id,
+                request_id,
+                resolution,
                 reply,
             })
             .await
@@ -2008,6 +2109,16 @@ impl RuntimeStore for LocalRuntimeStore {
     ) -> StoreFuture<'_, ConversationSearchPage> {
         Box::pin(async move {
             self.request(|reply| Command::SearchConversations { request, reply })
+                .await
+        })
+    }
+
+    fn idle_work_sessions(
+        &self,
+        query: assistant_runtime::IdleWorkSessionQuery,
+    ) -> StoreFuture<'_, Vec<assistant_runtime::IdleWorkSession>> {
+        Box::pin(async move {
+            self.request(|reply| Command::IdleWorkSessions { query, reply })
                 .await
         })
     }

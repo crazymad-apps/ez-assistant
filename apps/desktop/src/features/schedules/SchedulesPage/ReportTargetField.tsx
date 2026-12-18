@@ -13,6 +13,7 @@ function keyOf(target: ScheduleReportTarget): TargetKey {
     case "none": return "none";
     case "session": return "session:" + target.session_id;
     case "assistant": return "assistant:" + target.assistant_id;
+    case "contact": return "contact:" + target.assistant_id + ":" + target.contact_id;
   }
 }
 
@@ -26,6 +27,7 @@ const explanation: Record<ScheduleReportTarget["kind"], string> = {
   none: "结果只保存在定时任务页。",
   assistant: "结果交给该助理，由它判断是否继续处理或告诉你。",
   session: "结果会在该会话中整理成一条说明，不会执行工具。",
+  contact: "结果交给接待该联系人的助理，由它判断是否告诉联系人。",
 };
 
 /**

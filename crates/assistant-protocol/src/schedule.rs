@@ -4,8 +4,9 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    ApprovalMode, AssistantId, ContextPage, ContextPageRequest, CustomAgentSelection,
-    IdempotencyKey, ModelSelection, ScheduleExecutionId, ScheduleId, SessionId, WorkspaceId,
+    ApprovalMode, AssistantContactId, AssistantId, ContextPage, ContextPageRequest,
+    CustomAgentSelection, IdempotencyKey, ModelSelection, ScheduleExecutionId, ScheduleId,
+    SessionId, WorkspaceId,
 };
 
 /// 所有日历字段均使用执行设备的本地时间。日期格式为 YYYY-MM-DD，时间格式为 HH:MM。
@@ -97,6 +98,11 @@ pub enum ScheduleReportTarget {
     Session { session_id: SessionId },
     /// 助理主控；结果由主控继续办理。
     Assistant { assistant_id: AssistantId },
+    /// 联系人当前的接待会话（v0.37.2）；只用于联系人的计划，结果由分身整理后转告联系人。
+    Contact {
+        assistant_id: AssistantId,
+        contact_id: AssistantContactId,
+    },
 }
 
 /// 计划归属。创建时确定，之后不可修改。
@@ -109,6 +115,11 @@ pub enum ScheduleOwner {
     User,
     /// 助理主控建立的计划，只在该助理的私聊与右侧栏中管理。
     Assistant { assistant_id: AssistantId },
+    /// 分身为一位联系人（或一个群）建立的计划（v0.37.2），只在该联系人的接待会话与联系人详情中管理。
+    Contact {
+        assistant_id: AssistantId,
+        contact_id: AssistantContactId,
+    },
 }
 
 /// 可编辑的完整定义。更新时必须明确传入汇报目标。
@@ -261,6 +272,8 @@ pub enum ScheduleExecutionReason {
     BackgroundFailed,
     /// 计划所属助理已开启「禁止 Shell」，脚本型计划不再执行。
     ShellDenied,
+    /// 联系人的接待已关闭、改为仅答复、联系人不存在或渠道不可用，联系人的计划暂不执行（v0.37.2）。
+    ReceptionUnavailable,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize, TS)]

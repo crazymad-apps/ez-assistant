@@ -398,11 +398,37 @@ pub(super) enum Command {
         change: assistant_runtime::MatterChange,
         reply: oneshot::Sender<Result<assistant_runtime::StoredMatter, StoreError>>,
     },
+    IdleWorkSessions {
+        query: assistant_runtime::IdleWorkSessionQuery,
+        reply: oneshot::Sender<Result<Vec<assistant_runtime::IdleWorkSession>, StoreError>>,
+    },
     MatterDigestStates {
         reply: oneshot::Sender<Result<Vec<assistant_runtime::MatterDigestState>, StoreError>>,
     },
     CommitMatterDigest {
         commit: assistant_runtime::MatterDigestCommit,
+        reply: oneshot::Sender<Result<Option<assistant_runtime::AcceptedInput>, StoreError>>,
+    },
+    Subscriptions {
+        query: assistant_runtime::SubscriptionQuery,
+        reply: oneshot::Sender<Result<Vec<assistant_runtime::SubscriptionState>, StoreError>>,
+    },
+    SaveSubscription {
+        change: assistant_runtime::SubscriptionChange,
+        reply: oneshot::Sender<Result<bool, StoreError>>,
+    },
+    AcceptSubscriptionEvent {
+        event: assistant_runtime::NewSubscriptionEvent,
+        reply: oneshot::Sender<Result<assistant_runtime::SubscriptionEventAdmission, StoreError>>,
+    },
+    PendingSubscriptionEvents {
+        id: assistant_protocol::SubscriptionId,
+        limit: u32,
+        reply:
+            oneshot::Sender<Result<Vec<assistant_runtime::PendingSubscriptionEvent>, StoreError>>,
+    },
+    CommitSubscriptionBatch {
+        batch: assistant_runtime::SubscriptionBatch,
         reply: oneshot::Sender<Result<Option<assistant_runtime::AcceptedInput>, StoreError>>,
     },
     LoadPinnedCollection {
@@ -413,6 +439,24 @@ pub(super) enum Command {
         scope: assistant_runtime::PinnedMemoryScope,
         mutation: PinnedMemoryMutation,
         reply: oneshot::Sender<Result<PinnedMemoryMutationResult, StoreError>>,
+    },
+    ClearPinnedMemories {
+        scope: assistant_runtime::PinnedMemoryScope,
+        reply: oneshot::Sender<Result<assistant_runtime::PinnedMemoryCollection, StoreError>>,
+    },
+    SubmitMemoryRequest {
+        request: assistant_runtime::StoredMemoryRequest,
+        reply: oneshot::Sender<Result<assistant_runtime::MemoryRequestSubmission, StoreError>>,
+    },
+    ListMemoryRequests {
+        assistant_id: assistant_protocol::AssistantId,
+        reply: oneshot::Sender<Result<Vec<assistant_runtime::StoredMemoryRequest>, StoreError>>,
+    },
+    ResolveMemoryRequest {
+        assistant_id: assistant_protocol::AssistantId,
+        request_id: String,
+        resolution: assistant_runtime::MemoryRequestResolution,
+        reply: oneshot::Sender<Result<Option<PinnedMemoryMutationResult>, StoreError>>,
     },
     RegisterWorkspace {
         registration: NewWorkspaceRegistration,

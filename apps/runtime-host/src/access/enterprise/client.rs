@@ -100,15 +100,7 @@ impl Identity {
             &time::format_description::well_known::Rfc3339,
         )
         .map_err(|_| CenterError::Unavailable)?;
-        let now = time::OffsetDateTime::now_utc();
-        if expires <= now {
-            return Err(CenterError::InvalidCredentials);
-        }
-        if expires - now > time::Duration::days(7) {
-            return Err(CenterError::Unavailable);
-        }
-        u64::try_from(expires.unix_timestamp_nanos() / 1_000_000)
-            .map_err(|_| CenterError::Unavailable)
+        check_expiration(expires, time::OffsetDateTime::now_utc())
     }
 
     pub(super) fn projection(&self) -> Result<HostUserIdentity, CenterError> {
@@ -126,6 +118,24 @@ impl Identity {
             display_name: self.user.display_name.clone(),
         })
     }
+}
+
+/// 中心签发的登录有效期上限；本机与中心时钟可能有偏差，上限判断留出余量。
+const LOGIN_LIFETIME: time::Duration = time::Duration::days(7);
+const CLOCK_SKEW_ALLOWANCE: time::Duration = time::Duration::minutes(5);
+
+/// 已过期视为凭据失效；剩余有效期超过上限加时钟偏差余量才视为中心返回异常。
+fn check_expiration(
+    expires: time::OffsetDateTime,
+    now: time::OffsetDateTime,
+) -> Result<u64, CenterError> {
+    if expires <= now {
+        return Err(CenterError::InvalidCredentials);
+    }
+    if expires - now > LOGIN_LIFETIME + CLOCK_SKEW_ALLOWANCE {
+        return Err(CenterError::Unavailable);
+    }
+    u64::try_from(expires.unix_timestamp_nanos() / 1_000_000).map_err(|_| CenterError::Unavailable)
 }
 
 pub(super) fn valid_center_id(id: &str) -> bool {
@@ -410,6 +420,23 @@ mod tests {
         ] {
             assert_eq!(check_protocol_range(minimum, current), expected);
         }
+    }
+
+    #[test]
+    fn expiration_tolerates_a_local_clock_behind_the_center() {
+        let now = time::OffsetDateTime::now_utc();
+        let lifetime = time::Duration::days(7);
+        // 本机比中心慢约 1 秒：中心签发的 7 天有效期在本机看来略超 7 天。
+        assert!(check_expiration(now + lifetime + time::Duration::seconds(1), now).is_ok());
+        assert!(check_expiration(now + lifetime + time::Duration::minutes(5), now).is_ok());
+        assert_eq!(
+            check_expiration(now + lifetime + time::Duration::minutes(6), now),
+            Err(CenterError::Unavailable)
+        );
+        assert_eq!(
+            check_expiration(now, now),
+            Err(CenterError::InvalidCredentials)
+        );
     }
 
     #[test]

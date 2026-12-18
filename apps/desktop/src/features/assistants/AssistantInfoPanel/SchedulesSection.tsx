@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { observer } from 'mobx-react-lite';
-import type { AssistantListItem, ScheduleExecutionSummary, ScheduleSnapshot } from '@ez-assistant/protocol';
+import type { AssistantListItem, ScheduleExecutionSummary, ScheduleOwner, ScheduleSnapshot } from '@ez-assistant/protocol';
 import { Button } from '../../../components/Button';
 import { ContextMenu, type ContextMenuLocation } from '../../../components/ContextMenu';
 import { Dialog } from '../../../components/Dialog';
@@ -73,9 +73,48 @@ function lastTone(last: ScheduleExecutionSummary): Tone {
  */
 export const SchedulesSection = observer(function SchedulesSection({ item }: { item: AssistantListItem }) {
   const { assistants: store } = useRootStore();
-  const client = store.client;
   const id = item.assistant_id;
   const latest = store.chat(id).messages.at(-1)?.sequence;
+  return (
+    <section className={styles.section} aria-label="定时计划">
+      <PlanList owner={{ kind: 'assistant', assistant_id: id }} refresh={latest} text={ASSISTANT_TEXT} />
+    </section>
+  );
+});
+
+export type PlanListText = {
+  /** 「计划」或「任务」，用于菜单与删除确认。 */
+  noun: string;
+  title: string;
+  empty: string;
+  note: string;
+  removed: string;
+};
+
+const ASSISTANT_TEXT: PlanListText = {
+  noun: '计划',
+  title: '定时计划',
+  empty: '助理还没有安排定时计划',
+  note: '要修改计划，请直接告诉助理。',
+  removed: '助理不会再按此计划跟进。',
+};
+
+/**
+ * 某一归属下仍会执行的计划列表（助理的计划、某位联系人的定时任务），可暂停、恢复与删除。
+ * `refresh` 变化时重读；调用方提供外层容器。
+ */
+export const PlanList = observer(function PlanList({
+  owner,
+  refresh,
+  text,
+}: {
+  owner: ScheduleOwner;
+  refresh?: unknown;
+  text: PlanListText;
+}) {
+  const { assistants: store } = useRootStore();
+  const client = store.client;
+  const owner_key = JSON.stringify(owner);
   const [plans, setPlans] = useState<Plan[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -92,7 +131,7 @@ export const SchedulesSection = observer(function SchedulesSection({ item }: { i
     try {
       const listed = await client.command({
         type: 'list_schedules',
-        payload: { owner: { kind: 'assistant', assistant_id: id }, page: { offset: 0, limit: 50 } },
+        payload: { owner: JSON.parse(owner_key) as ScheduleOwner, page: { offset: 0, limit: 50 } },
       });
       const rows = await Promise.all(
         listed.payload.schedules
@@ -120,10 +159,10 @@ export const SchedulesSection = observer(function SchedulesSection({ item }: { i
     } finally {
       if (token === request.current) setLoading(false);
     }
-  }, [client, id]);
+  }, [client, owner_key]);
   useEffect(() => {
     void load();
-  }, [load, latest]);
+  }, [load, refresh]);
   async function setEnabled(plan: ScheduleSnapshot, enabled: boolean) {
     if (!client || busy) return;
     setBusy(plan.schedule_id);
@@ -154,9 +193,9 @@ export const SchedulesSection = observer(function SchedulesSection({ item }: { i
     }
   }
   return (
-    <section className={styles.section} aria-label="定时计划">
+    <>
       <header className={styles.section_header}>
-        <h3>定时计划{plans.length ? ' (' + plans.length + ')' : ''}</h3>
+        <h3>{text.title}{plans.length ? ' (' + plans.length + ')' : ''}</h3>
       </header>
       {error ? (
         <p role="alert" className={styles.error}>
@@ -166,9 +205,9 @@ export const SchedulesSection = observer(function SchedulesSection({ item }: { i
           </button>
         </p>
       ) : loading && !plans.length ? (
-        <div className={styles.skeleton} role="status" aria-label="正在读取定时计划" />
+        <div className={styles.skeleton} role="status" aria-label={'正在读取' + text.title} />
       ) : !plans.length ? (
-        <p className={styles.muted}>助理还没有安排定时计划</p>
+        <p className={styles.muted}>{text.empty}</p>
       ) : (
         <ul className={styles.plans}>
           {plans.map(({ plan, last }) => {
@@ -230,32 +269,32 @@ export const SchedulesSection = observer(function SchedulesSection({ item }: { i
           {action_error}
         </p>
       )}
-      {plans.length > 0 && <p className={styles.note}>要修改计划，请直接告诉助理。</p>}
+      {plans.length > 0 && <p className={styles.note}>{text.note}</p>}
       {menu && (
         <ContextMenu
-          aria_label="计划操作"
+          aria_label={text.noun + '操作'}
           location={menu.location}
           on_close={() => setMenu(null)}
           items={[
             {
-              label: menu.plan.settings.enabled ? '暂停计划' : '恢复计划',
+              label: (menu.plan.settings.enabled ? '暂停' : '恢复') + text.noun,
               disabled: !client,
               on_select: () => void setEnabled(menu.plan, !menu.plan.settings.enabled),
             },
-            { label: '删除计划', disabled: !client, on_select: () => setConfirm(menu.plan) },
+            { label: '删除' + text.noun, disabled: !client, on_select: () => setConfirm(menu.plan) },
           ]}
         />
       )}
       {confirm && (
         <Dialog
-          aria_label="删除计划"
+          aria_label={'删除' + text.noun}
           backdrop_class_name={dialogStyles.backdrop}
           dialog_class_name={dialogStyles.dialog}
           on_close={() => busy === null && setConfirm(null)}
           dismissible={busy === null}
         >
-          <h2>删除计划「{confirm.settings.name}」？</h2>
-          <p>助理不会再按此计划跟进。</p>
+          <h2>删除{text.noun}「{confirm.settings.name}」？</h2>
+          <p>{text.removed}</p>
           <footer>
             <Button disabled={busy !== null} onClick={() => setConfirm(null)}>
               取消
@@ -266,6 +305,6 @@ export const SchedulesSection = observer(function SchedulesSection({ item }: { i
           </footer>
         </Dialog>
       )}
-    </section>
+    </>
   );
 });

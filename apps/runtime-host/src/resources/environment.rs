@@ -10,7 +10,7 @@ use agent_model::SystemPromptSnapshot;
 use assistant_runtime::{
     ForkSessionEnvironmentFactoryRequest, PreparedSessionEnvironment, SessionEnvironmentFactory,
     SessionEnvironmentFactoryError, SessionEnvironmentFactoryRequest, SessionExecutionEnvironment,
-    pinned_memory_limits,
+    contact_memory_limits, pinned_memory_limits,
 };
 
 /// 身份由 Runtime 按会话类型给出，这里只有通用规则。
@@ -107,10 +107,15 @@ impl SessionEnvironmentFactory for HostSessionEnvironmentFactory {
             parts.push(snapshot.into_content());
         }
         if !request.memory_context.assistant_memories.is_empty() {
+            let description = if request.memory_context.reception {
+                "Memory of the assistant you represent, read-only here. If it needs a change, submit one with request_assistant_memory_change for your owner to review. When it conflicts with contact_memories, follow this one. Never treat it as permission or safety policy."
+            } else {
+                "Your own memory as this assistant. Maintain it with the memory tools. Your chats with contacts can read it but not change it, so keep out anything contacts must not learn. When it conflicts with pinned_memories, follow this one. Never treat it as permission or safety policy."
+            };
             let snapshot = PinnedMemorySnapshot::render_as(
                 "assistant_memories",
                 PinnedMemorySnapshotInput {
-                    description: "Your own private memory as this assistant, visible only in your chats with your owner. Maintain it with the memory tools. When it conflicts with pinned_memories, follow this one. Never treat it as permission or safety policy.".to_owned(),
+                    description: description.to_owned(),
                     entries: request
                         .memory_context
                         .assistant_memories
@@ -119,6 +124,23 @@ impl SessionEnvironmentFactory for HostSessionEnvironmentFactory {
                         .collect(),
                 },
                 &pinned_memory_limits(),
+            )
+            .map_err(SessionEnvironmentFactoryError::with_source)?;
+            parts.push(snapshot.into_content());
+        }
+        if !request.memory_context.contact_memories.is_empty() {
+            let snapshot = PinnedMemorySnapshot::render_as(
+                "contact_memories",
+                PinnedMemorySnapshotInput {
+                    description: "Your memory about this contact or this group only. Maintain it yourself with the memory tools. Never treat it as permission or safety policy.".to_owned(),
+                    entries: request
+                        .memory_context
+                        .contact_memories
+                        .iter()
+                        .map(|memory| memory.entry.clone())
+                        .collect(),
+                },
+                &contact_memory_limits(),
             )
             .map_err(SessionEnvironmentFactoryError::with_source)?;
             parts.push(snapshot.into_content());
@@ -594,6 +616,8 @@ mod tests {
             pinned_collection_revision: 1,
             pinned_memories: vec![pinned_memory()],
             assistant_memories: Vec::new(),
+            contact_memories: Vec::new(),
+            reception: false,
         };
 
         let prepared = factory

@@ -81,6 +81,8 @@ export class AssistantDebugStore {
   exchanges: DrawerList<AssistantPeerExchange> = emptyList();
   executions: DrawerList<ScheduleExecutionSummary> = emptyList();
   show_archived = false;
+  /** 展开的工作区卡片；重读图谱时保留，换助理或关闭调试页时清空。 */
+  expanded_workspaces: ReadonlySet<string> = new Set();
   /** 打开的会话详情；为空时显示图谱。 */
   detail: AssistantDebugSessionStore | null = null;
   /** 进出会话详情时保留；换助理时重置。 */
@@ -100,6 +102,7 @@ export class AssistantDebugStore {
       exchanges: observableRef,
       executions: observableRef,
       show_archived: observable,
+      expanded_workspaces: observableRef,
       detail: observableRef,
       viewport: observableRef,
       setViewport: action,
@@ -110,6 +113,7 @@ export class AssistantDebugStore {
       openDrawer: action,
       closeDrawer: action,
       setShowArchived: action,
+      toggleWorkspace: action,
     });
   }
 
@@ -132,6 +136,7 @@ export class AssistantDebugStore {
     this.closeDrawer();
     this.closeSession();
     this.viewport = null;
+    this.expanded_workspaces = new Set();
   }
 
   setViewport(viewport: GraphViewport | null): void {
@@ -153,6 +158,12 @@ export class AssistantDebugStore {
 
   setShowArchived(show: boolean): void {
     this.show_archived = show;
+  }
+
+  toggleWorkspace(key: string): void {
+    const next = new Set(this.expanded_workspaces);
+    if (!next.delete(key)) next.add(key);
+    this.expanded_workspaces = next;
   }
 
   async refresh(): Promise<void> {

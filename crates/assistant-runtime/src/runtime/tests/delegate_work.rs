@@ -204,9 +204,12 @@ async fn delegated_work_passes_both_gates_and_never_reaches_the_owner_chat() {
             "delegate_to_owner_assistant",
             "list_matters",
             "list_work_sessions",
+            "manage_contact_schedules",
+            "manage_subscriptions",
             "publish_message",
             "read_file",
             "record_matter",
+            "request_assistant_memory_change",
             "send_to_work_session",
         ]
     );
@@ -394,6 +397,8 @@ async fn gates_off_deliver_directly_and_work_follows_the_assistant_settings() {
     runtime
         .update_assistant(UpdateAssistantRequest {
             work_model_selection: None,
+            reasoning_effort: None,
+            work_reasoning_effort: None,
             work_instructions: None,
             digest_interval_minutes: None,
             assistant_id: assistant_id.clone(),

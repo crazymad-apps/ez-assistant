@@ -1,11 +1,13 @@
 //! 计划的调用方范围与归属规则。
 //!
 //! 公共命令（定时任务页、助理右侧栏）与会话内的计划工具看到的计划不同：协作会话只管理主人的
-//! 计划，助理主控只管理本助理的计划。范围不符的计划一律按「不存在」处理，不暴露其他归属。
+//! 计划，助理主控只管理本助理的计划，接待会话只管理本联系人的计划。范围不符的计划一律按
+//! 「不存在」处理，不暴露其他归属。
 
 use assistant_protocol::{
-    AssistantId, ScheduleAction, ScheduleExecutionReason, ScheduleOwner, ScheduleReportTarget,
-    ScheduleSettings, SessionId, SessionLifecycle,
+    AssistantContactId, AssistantId, AssistantReceptionMode, ScheduleAction,
+    ScheduleExecutionReason, ScheduleOwner, ScheduleReportTarget, ScheduleSettings, SessionId,
+    SessionLifecycle,
 };
 
 use super::super::{AssistantRuntime, assistant::lookup_assistant};
@@ -20,7 +22,12 @@ pub(in crate::runtime) enum ScheduleCaller {
     Session(SessionId),
     /// 助理主控中的计划工具：只管理本助理的计划，汇报目标固定为本助理。
     Assistant(AssistantId),
+    /// 接待会话中的计划工具：只管理本联系人的计划，汇报目标固定为本联系人的接待会话。
+    Contact(AssistantId, AssistantContactId),
 }
+
+/// 每位联系人（每个群）未结束的计划上限；已结束的一次性计划不计。
+pub(in crate::runtime) const MAX_CONTACT_SCHEDULES: usize = 10;
 
 impl ScheduleCaller {
     /// 列表的归属过滤。客户端使用请求中的筛选，缺省为主人的计划。
@@ -31,11 +38,15 @@ impl ScheduleCaller {
             Self::Assistant(id) => ScheduleOwner::Assistant {
                 assistant_id: id.clone(),
             },
+            Self::Contact(assistant_id, contact_id) => ScheduleOwner::Contact {
+                assistant_id: assistant_id.clone(),
+                contact_id: contact_id.clone(),
+            },
         }
     }
 
     /// 新建计划的归属。
-    pub(super) fn new_owner(&self) -> ScheduleOwner {
+    pub(in crate::runtime) fn new_owner(&self) -> ScheduleOwner {
         self.list_owner(None)
     }
 
@@ -55,6 +66,10 @@ impl ScheduleCaller {
             }),
             Self::Assistant(assistant_id) => ScheduleReportTarget::Assistant {
                 assistant_id: assistant_id.clone(),
+            },
+            Self::Contact(assistant_id, contact_id) => ScheduleReportTarget::Contact {
+                assistant_id: assistant_id.clone(),
+                contact_id: contact_id.clone(),
             },
         }
     }
@@ -80,8 +95,10 @@ impl AssistantRuntime {
         owner: &ScheduleOwner,
         settings: &ScheduleSettings,
     ) -> RuntimeResult<()> {
-        let ScheduleOwner::Assistant { assistant_id } = owner else {
-            return Ok(());
+        let assistant_id = match owner {
+            ScheduleOwner::User => return Ok(()),
+            ScheduleOwner::Assistant { assistant_id } => assistant_id,
+            ScheduleOwner::Contact { .. } => return contact_plan_rules(settings),
         };
         let assistant = lookup_assistant(
             self.store.as_ref(),
@@ -163,7 +180,90 @@ impl AssistantRuntime {
                     Err(other) => Err(other),
                 }
             }
+            ScheduleReportTarget::Contact {
+                assistant_id,
+                contact_id,
+            } => {
+                if self
+                    .contact_reception_session(assistant_id, contact_id)
+                    .await?
+                    .is_none()
+                {
+                    return Err(RuntimeError::InvalidRequest {
+                        reason: "汇报目标联系人不存在或没有接待会话",
+                    });
+                }
+                Ok(())
+            }
         }
+    }
+
+    /// 联系人当前的接待会话；联系人不存在或尚无接待会话时为空。
+    pub(in crate::runtime) async fn contact_reception_session(
+        &self,
+        assistant_id: &AssistantId,
+        contact_id: &AssistantContactId,
+    ) -> RuntimeResult<Option<SessionId>> {
+        Ok(self
+            .store
+            .assistant_contacts(assistant_id.clone())
+            .await
+            .map_err(|e| RuntimeError::from_store("read schedule contact", e))?
+            .into_iter()
+            .find(|contact| &contact.contact_id == contact_id)
+            .and_then(|contact| contact.reception_session_id))
+    }
+
+    /// 联系人的计划能否执行：接待开启且为委托办理或自行办理、渠道未停用时返回当前接待方式。
+    /// 网络暂时断开不算不可用，结果仍会送回接待会话，由渠道恢复后发出。
+    pub(in crate::runtime) async fn contact_schedule_mode(
+        &self,
+        assistant_id: &AssistantId,
+        contact_id: &AssistantContactId,
+    ) -> RuntimeResult<Option<AssistantReceptionMode>> {
+        let Some(contact) = self
+            .store
+            .assistant_contacts(assistant_id.clone())
+            .await
+            .map_err(|e| RuntimeError::from_store("read schedule contact", e))?
+            .into_iter()
+            .find(|contact| &contact.contact_id == contact_id)
+        else {
+            return Ok(None);
+        };
+        let Some(channel) = self
+            .store
+            .assistant_channels()
+            .await
+            .map_err(|e| RuntimeError::from_store("read schedule channel", e))?
+            .into_iter()
+            .find(|channel| channel.channel_id == contact.channel_id)
+        else {
+            return Ok(None);
+        };
+        let reception = contact.reception(&channel);
+        let usable = channel.stopped_at_ms.is_none()
+            && contact.reception_session_id.is_some()
+            && reception.enabled
+            && reception.mode != AssistantReceptionMode::ReplyOnly;
+        Ok(usable.then_some(reception.mode))
+    }
+
+    /// 本联系人未结束的计划数：排除删除中与已触发的一次性计划。
+    pub(in crate::runtime) async fn contact_schedule_count(
+        &self,
+        owner: &ScheduleOwner,
+    ) -> RuntimeResult<usize> {
+        let page = self
+            .store
+            .list_schedules(0, u32::MAX, Some(owner.clone()))
+            .await
+            .map_err(|error| RuntimeError::from_store("count contact schedules", error))?;
+        Ok(page
+            .schedules
+            .iter()
+            .filter(|plan| !plan.deleting && !plan.once_triggered)
+            .count())
     }
 
     /// 计划虽启用但不会执行的原因。只由当前状态推导，不持久化。
@@ -172,8 +272,19 @@ impl AssistantRuntime {
         owner: &ScheduleOwner,
         settings: &ScheduleSettings,
     ) -> RuntimeResult<Option<ScheduleExecutionReason>> {
-        let ScheduleOwner::Assistant { assistant_id } = owner else {
-            return Ok(None);
+        let assistant_id = match owner {
+            ScheduleOwner::User => return Ok(None),
+            ScheduleOwner::Assistant { assistant_id } => assistant_id,
+            ScheduleOwner::Contact {
+                assistant_id,
+                contact_id,
+            } => {
+                let ready = self
+                    .contact_schedule_mode(assistant_id, contact_id)
+                    .await?
+                    .is_some();
+                return Ok((!ready).then_some(ScheduleExecutionReason::ReceptionUnavailable));
+            }
         };
         if !matches!(settings.configuration.action, ScheduleAction::Script { .. }) {
             return Ok(None);
@@ -196,16 +307,14 @@ impl AssistantRuntime {
     pub(super) async fn schedule_owner_for_execution(
         &self,
         schedule_id: &assistant_protocol::ScheduleId,
-    ) -> RuntimeResult<Option<AssistantId>> {
+    ) -> RuntimeResult<ScheduleOwner> {
         Ok(self
             .store
             .get_schedule(schedule_id.clone())
             .await
             .map_err(|error| RuntimeError::from_store("read schedule owner", error))?
-            .and_then(|plan| match plan.owner {
-                ScheduleOwner::User => None,
-                ScheduleOwner::Assistant { assistant_id } => Some(assistant_id),
-            }))
+            .map(|plan| plan.owner)
+            .unwrap_or_default())
     }
 
     /// 脚本执行前按当前设置判定：助理已开启「禁止 Shell」时不启动进程。
@@ -235,75 +344,60 @@ impl AssistantRuntime {
         }
     }
 
-    /// 删除助理前展示的计划影响：名下计划数，以及以它为汇报目标的主人计划数。
+    /// 删除助理前展示的计划影响：名下计划数（含其联系人的任务），以及以它为汇报目标的主人计划数。
     pub(in crate::runtime) async fn assistant_schedule_impact(
         &self,
         id: &AssistantId,
     ) -> RuntimeResult<(u64, u64)> {
-        let owned = self
-            .store
-            .list_schedules(
-                0,
-                1,
-                Some(ScheduleOwner::Assistant {
-                    assistant_id: id.clone(),
-                }),
-            )
-            .await
-            .map_err(|error| RuntimeError::from_store("count assistant schedules", error))?
-            .page
-            .total;
         let target = ScheduleReportTarget::Assistant {
             assistant_id: id.clone(),
         };
-        let mut reporting = 0_u64;
-        let mut offset = 0;
+        let (mut owned, mut reporting) = (0, 0);
+        for plan in self.all_schedules().await? {
+            if owned_by_assistant(&plan.owner, id) {
+                owned += 1;
+            } else if plan.owner == ScheduleOwner::User
+                && !plan.deleting
+                && plan.settings.report_target == target
+            {
+                reporting += 1;
+            }
+        }
+        Ok((owned, reporting))
+    }
+
+    /// 全部归属的计划，逐页读完。
+    async fn all_schedules(&self) -> RuntimeResult<Vec<StoredSchedule>> {
+        let mut plans = Vec::new();
         loop {
             let page = self
                 .store
-                .list_schedules(offset, 200, Some(ScheduleOwner::User))
+                .list_schedules(plans.len() as u32, 200, None)
                 .await
-                .map_err(|error| RuntimeError::from_store("count reporting schedules", error))?;
-            let count = page.schedules.len() as u32;
-            reporting += page
-                .schedules
-                .iter()
-                .filter(|plan| !plan.deleting && plan.settings.report_target == target)
-                .count() as u64;
-            offset += count;
-            if count == 0 || offset >= page.page.total {
-                break;
+                .map_err(|error| RuntimeError::from_store("list all schedules", error))?;
+            let count = page.schedules.len();
+            plans.extend(page.schedules);
+            if count == 0 || plans.len() as u32 >= page.page.total {
+                return Ok(plans);
             }
         }
-        Ok((u64::from(owned), reporting))
     }
 
-    /// 删除助理时写入名下计划的删除标记并取消其监督者；返回这些计划，供调用方等待清理。
+    /// 删除助理时写入名下计划（含其联系人的任务）的删除标记并取消其监督者；返回这些计划，供调用方等待清理。
     ///
     /// 调用方已提交助理的删除标记并持有生命周期写门禁；这里只取计划变更门禁，不等待清理。
     pub(in crate::runtime) async fn stop_assistant_schedules(
         &self,
         id: &AssistantId,
     ) -> RuntimeResult<Vec<assistant_protocol::ScheduleId>> {
-        let owner = ScheduleOwner::Assistant {
-            assistant_id: id.clone(),
-        };
         let _mutation = self.schedule_mutation_gate.lock().await;
-        let mut plans = Vec::new();
-        let mut offset = 0;
-        loop {
-            let page = self
-                .store
-                .list_schedules(offset, 200, Some(owner.clone()))
-                .await
-                .map_err(|error| RuntimeError::from_store("list assistant schedules", error))?;
-            let count = page.schedules.len() as u32;
-            plans.extend(page.schedules.into_iter().map(|plan| plan.schedule_id));
-            offset += count;
-            if count == 0 || offset >= page.page.total {
-                break;
-            }
-        }
+        let plans: Vec<_> = self
+            .all_schedules()
+            .await?
+            .into_iter()
+            .filter(|plan| owned_by_assistant(&plan.owner, id))
+            .map(|plan| plan.schedule_id)
+            .collect();
         for plan in &plans {
             self.store
                 .mark_schedule_deleting(plan.clone())
@@ -317,5 +411,34 @@ impl AssistantRuntime {
             self.schedule_changed();
         }
         Ok(plans)
+    }
+}
+
+/// 计划是否随该助理一并删除：助理自己的计划与其联系人的任务。
+fn owned_by_assistant(owner: &ScheduleOwner, id: &AssistantId) -> bool {
+    match owner {
+        ScheduleOwner::User => false,
+        ScheduleOwner::Assistant { assistant_id } | ScheduleOwner::Contact { assistant_id, .. } => {
+            assistant_id == id
+        }
+    }
+}
+
+/// 联系人的计划只能是 Agent 型，模型与专业智能体跟随助理，不另行指定。
+fn contact_plan_rules(settings: &ScheduleSettings) -> RuntimeResult<()> {
+    match &settings.configuration.action {
+        ScheduleAction::Script { .. } => Err(RuntimeError::InvalidRequest {
+            reason: "联系人的定时任务不能使用脚本",
+        }),
+        ScheduleAction::Agent {
+            custom_agent,
+            model_selection,
+            ..
+        } if custom_agent.is_some() || model_selection.is_some() => {
+            Err(RuntimeError::InvalidRequest {
+                reason: "联系人的定时任务使用助理的工作模型，不能另行指定模型或专业智能体",
+            })
+        }
+        ScheduleAction::Agent { .. } => Ok(()),
     }
 }

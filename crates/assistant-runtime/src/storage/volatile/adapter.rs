@@ -779,6 +779,39 @@ impl RuntimeStore for VolatileRuntimeStore {
         VolatileRuntimeStore::commit_matter_digest(self, commit)
     }
 
+    fn subscriptions(
+        &self,
+        query: crate::SubscriptionQuery,
+    ) -> StoreFuture<'_, Vec<crate::SubscriptionState>> {
+        VolatileRuntimeStore::subscriptions(self, query)
+    }
+
+    fn save_subscription(&self, change: crate::SubscriptionChange) -> StoreFuture<'_, bool> {
+        VolatileRuntimeStore::save_subscription(self, change)
+    }
+
+    fn accept_subscription_event(
+        &self,
+        event: crate::NewSubscriptionEvent,
+    ) -> StoreFuture<'_, crate::SubscriptionEventAdmission> {
+        VolatileRuntimeStore::accept_subscription_event(self, event)
+    }
+
+    fn pending_subscription_events(
+        &self,
+        id: assistant_protocol::SubscriptionId,
+        limit: u32,
+    ) -> StoreFuture<'_, Vec<crate::PendingSubscriptionEvent>> {
+        VolatileRuntimeStore::pending_subscription_events(self, id, limit)
+    }
+
+    fn commit_subscription_batch(
+        &self,
+        batch: crate::SubscriptionBatch,
+    ) -> StoreFuture<'_, Option<crate::AcceptedInput>> {
+        VolatileRuntimeStore::commit_subscription_batch(self, batch)
+    }
+
     fn load_pinned_collection(
         &self,
         scope: crate::PinnedMemoryScope,
@@ -792,6 +825,36 @@ impl RuntimeStore for VolatileRuntimeStore {
         mutation: PinnedMemoryMutation,
     ) -> StoreFuture<'_, PinnedMemoryMutationResult> {
         VolatileRuntimeStore::mutate_pinned_memory(self, scope, mutation)
+    }
+
+    fn clear_pinned_memories(
+        &self,
+        scope: crate::PinnedMemoryScope,
+    ) -> StoreFuture<'_, crate::PinnedMemoryCollection> {
+        VolatileRuntimeStore::clear_pinned_memories(self, scope)
+    }
+
+    fn submit_memory_request(
+        &self,
+        request: crate::StoredMemoryRequest,
+    ) -> StoreFuture<'_, crate::MemoryRequestSubmission> {
+        VolatileRuntimeStore::submit_memory_request(self, request)
+    }
+
+    fn list_memory_requests(
+        &self,
+        assistant_id: assistant_protocol::AssistantId,
+    ) -> StoreFuture<'_, Vec<crate::StoredMemoryRequest>> {
+        VolatileRuntimeStore::list_memory_requests(self, assistant_id)
+    }
+
+    fn resolve_memory_request(
+        &self,
+        assistant_id: assistant_protocol::AssistantId,
+        request_id: String,
+        resolution: crate::MemoryRequestResolution,
+    ) -> StoreFuture<'_, Option<PinnedMemoryMutationResult>> {
+        VolatileRuntimeStore::resolve_memory_request(self, assistant_id, request_id, resolution)
     }
 
     fn register_workspace(
@@ -1189,6 +1252,13 @@ impl RuntimeStore for VolatileRuntimeStore {
 
     fn set_session_archive(&self, change: ArchiveChange) -> StoreFuture<'_, ()> {
         VolatileRuntimeStore::set_session_archive(self, change)
+    }
+
+    fn idle_work_sessions(
+        &self,
+        query: crate::IdleWorkSessionQuery,
+    ) -> StoreFuture<'_, Vec<crate::IdleWorkSession>> {
+        VolatileRuntimeStore::idle_work_sessions(self, query)
     }
 
     fn set_session_proxy(&self, change: SessionProxyChange) -> StoreFuture<'_, ()> {

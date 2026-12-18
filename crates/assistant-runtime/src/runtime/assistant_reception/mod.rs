@@ -9,12 +9,15 @@
 //!   预览、下载与放行时重新打开并校验哈希，被改写则拒绝送出并通知发送方重新提交。
 
 mod confirmation;
+mod schedules;
+mod subscriptions;
 mod tools;
 mod work_gate;
 
 pub(crate) use confirmation::ContactConfirmationRegistry;
 pub use confirmation::OpenedConfirmationAttachment;
+pub(super) use subscriptions::HeldSubscriptionChange;
 pub(super) use tools::{
     GroupSpeaker, ReceptionToolContext, group_speaker, owner_contact_tools, reception_tools,
 };
-pub(super) use work_gate::{HeldWorkResult, HeldWorkTask};
+pub(super) use work_gate::{DelegateGates, HeldWorkResult, HeldWorkTask};

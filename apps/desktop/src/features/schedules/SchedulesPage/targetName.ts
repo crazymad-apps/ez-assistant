@@ -10,6 +10,7 @@ export function useReportTargetName(): (target: ScheduleReportTarget | undefined
     if (target.kind === "assistant") {
       return store.assistants.items.find((item) => item.assistant_id === target.assistant_id)?.name ?? "助理";
     }
+    if (target.kind === "contact") return "联系人的接待";
     const title = store.projection.sessionSummary(target.session_id)?.title;
     return title ? "会话「" + title + "」" : "协作会话";
   };

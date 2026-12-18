@@ -282,7 +282,11 @@ async fn each_kind_of_session_gets_its_own_identity_and_model() {
         }))
         .unwrap()
     };
+    use assistant_protocol::ReasoningEffortKey::{High, Low};
     let mut saved = assistant.clone();
+    // 工作模型为空时，单独保存的工作强度不生效。
+    saved.reasoning_effort = Some(High);
+    saved.work_reasoning_effort = Some(Low);
     for work in [None, Some(selection("work"))] {
         saved.model_selection = Some(selection("chat"));
         saved.work_model_selection = work.clone();
@@ -303,7 +307,69 @@ async fn each_kind_of_session_gets_its_own_identity_and_model() {
             .await
             .unwrap()
             .unwrap();
+            let work_effort = role == SessionRole::Standard && work.is_some();
             assert_eq!(settings.model, Some(expected));
+            assert_eq!(
+                settings.reasoning_effort,
+                Some(if work_effort { Low } else { High })
+            );
         }
     }
+}
+
+/// v0.37.2 F01 验收 C8：记忆变化通知点名被删除或改写的旧条目，未变的条目不列出。
+#[test]
+fn memory_notice_names_entries_that_no_longer_apply() {
+    let memories = |entries: &[(&str, &str)]| {
+        let body: String = entries
+            .iter()
+            .map(|(id, content)| {
+                format!("<memory id=\"{id}\" category=\"偏好\">\n<content>{content}</content>\n</memory>\n")
+            })
+            .collect();
+        SystemPromptSnapshot::new(vec![format!(
+            "<contact_memories>\n<entries>\n{body}</entries>\n</contact_memories>"
+        )])
+    };
+    let prompt = memories(&[("pm-a", "回复一律用英文"), ("pm-b", "来自海外采购部")]);
+    let latest = memories(&[("pm-b", "来自海外采购部"), ("pm-c", "回复以“张工好”开头")]);
+    let notice = crate::runtime::system_prompt::updates(
+        &agent_types::ConversationSnapshot::default(),
+        &prompt,
+        &latest,
+    )
+    .unwrap()
+    .expect("changed memory is announced");
+    let text: String = notice
+        .parts
+        .iter()
+        .filter_map(|part| match part {
+            UserPart::InternalContext(part) => Some(part.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    let (_, withdrawn) = text
+        .split_once("no longer apply")
+        .expect("withdrawn entries are named");
+    assert!(withdrawn.contains("- 回复一律用英文"), "{text}");
+    assert!(!withdrawn.contains("来自海外采购部"), "{text}");
+    assert!(!withdrawn.contains("张工好"), "{text}");
+
+    // 只新增条目时不附加失效清单。
+    let added = memories(&[
+        ("pm-a", "回复一律用英文"),
+        ("pm-b", "来自海外采购部"),
+        ("pm-c", "回复以“张工好”开头"),
+    ]);
+    let notice = crate::runtime::system_prompt::updates(
+        &agent_types::ConversationSnapshot::default(),
+        &prompt,
+        &added,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(notice.parts.iter().all(|part| match part {
+        UserPart::InternalContext(part) => !part.text.contains("no longer apply"),
+        _ => true,
+    }));
 }

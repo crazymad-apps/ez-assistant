@@ -9,6 +9,7 @@ mod assistant_debug;
 mod assistant_deletion;
 pub(crate) mod assistant_group;
 mod assistant_matters;
+mod assistant_memory_requests;
 mod assistant_reception;
 mod assistant_work;
 mod legacy_controller;
@@ -52,6 +53,7 @@ mod shutdown;
 pub use shutdown::ShutdownWork;
 mod sidebar;
 mod skills;
+mod subscriptions;
 pub(crate) mod system_prompt;
 pub(crate) mod tasks;
 mod title;
@@ -66,6 +68,7 @@ pub use plugin_reception::{
     PluginReceptionReply, PluginReceptionRequest, PluginReceptionTarget, PluginReceptionTargets,
 };
 pub use schedule::{ScheduleScriptExecutor, ScheduleScriptFuture};
+pub use subscriptions::{SubscriptionPush, SubscriptionPushOutcome};
 
 pub use attachment::{StagedAttachmentUpload, StagedSessionAttachment};
 pub(crate) use background::tools::BackgroundManagementFacts;
@@ -155,6 +158,9 @@ pub struct AssistantRuntime {
     contact_confirmations: Arc<assistant_reception::ContactConfirmationRegistry>,
     /// 事项汇总监督者是否已启动。
     matter_digest_started: std::sync::atomic::AtomicBool,
+    /// 闲置工作会话检查是否已启动。
+    work_archiving_started: std::sync::atomic::AtomicBool,
+    subscriptions: subscriptions::Subscriptions,
     /// 每个助理一个外部投递者；值为运行中被再次唤醒的 dirty 位。
     /// 外部投递者，按（助理，收件人）各一个：联系人的慢投递不阻塞主人私聊，同一收件人保持顺序。
     outbound_workers: Mutex<
@@ -214,6 +220,7 @@ impl AssistantRuntime {
         self.tasks.has_work()
             || self.background_runs.needs_cleanup()
             || self.scheduler.has_deadline()
+            || self.subscriptions.has_enabled()
     }
 
     /// 仅提示宿主重新读取工作事实，覆盖队列驱动、Run、child 及标题等受管任务。
@@ -379,6 +386,8 @@ impl AssistantRuntime {
             reception_gate: tokio::sync::Mutex::new(()),
             contact_confirmations: Arc::default(),
             matter_digest_started: std::sync::atomic::AtomicBool::new(false),
+            work_archiving_started: std::sync::atomic::AtomicBool::new(false),
+            subscriptions: Default::default(),
             outbound_workers: Mutex::new(BTreeMap::new()),
             chat_channel_port: std::sync::OnceLock::new(),
             workspace_mutation_gate: AsyncMutex::new(()),
@@ -1062,7 +1071,8 @@ impl AssistantRuntime {
         run_id: &assistant_protocol::RunId,
     ) -> RuntimeResult<CancelRunResult> {
         self.cancel_run_approvals(session.id(), run_id).await?;
-        let (snapshot, cancellation) = {
+        // 与模型事件投影同序：先进入发布边界，再取会话锁。
+        let (snapshot, cancellation) = self.event_sender.publish_transition(|| {
             let mut state = session.lock_state()?;
             let existing = state
                 .runs
@@ -1101,14 +1111,12 @@ impl AssistantRuntime {
                 .ok_or(RuntimeError::InternalStateUnavailable {
                     component: "active run cancellation",
                 })?;
-            if first_request {
-                self.publish(RuntimeEvent::RunCancelling {
-                    session_id: session.id().clone(),
-                    run_id: run_id.clone(),
-                });
-            }
-            (snapshot, cancellation)
-        };
+            let event = first_request.then(|| RuntimeEvent::RunCancelling {
+                session_id: session.id().clone(),
+                run_id: run_id.clone(),
+            });
+            Ok(((snapshot, cancellation), event))
+        })?;
 
         cancellation.cancel();
         Ok(CancelRunResult { run: snapshot })

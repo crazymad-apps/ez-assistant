@@ -74,6 +74,19 @@ pub(super) async fn authorize_sandbox(
     authorize_page(State(state), request, next).await
 }
 
+/// 只供本机程序使用的入口：连接来源与访问地址都必须是本机，且不能来自网页。
+/// 不解析登录凭据，也不返回跨域许可。
+pub(super) fn require_local_program(
+    state: &HttpState,
+    request: &mut Request,
+) -> Result<(), HttpError> {
+    normalize_authority(request)?;
+    if request.headers().contains_key(ORIGIN) || !request_target(state, request)?.local {
+        return Err(HttpError::forbidden("该地址只接受本机程序的请求。"));
+    }
+    Ok(())
+}
+
 /// 所有 API 的最外层：包括错误响应在内统一补充 CORS，并在业务鉴权前结束合法预检。
 /// 这里允许缺少登录；是否必须登录由路由组的 `require_login` 决定。
 pub(super) async fn authorize(
@@ -286,14 +299,16 @@ fn normalize_authority(request: &mut Request) -> Result<(), HttpError> {
     Ok(())
 }
 
-/// 验证真实网络来源并解析凭据，供 HTTP 与终端首帧共用。
-/// 返回 None 表示没有有效登录，由具体入口决定拒绝还是允许重新登录／首帧认证。
-pub(super) fn authorize_request(
-    state: &HttpState,
-    request: &Request,
-) -> Result<(Option<String>, Option<AccessPermit>), HttpError> {
-    let headers = request.headers();
-    let host = headers
+struct RequestTarget {
+    host: String,
+    server_name: String,
+    local: bool,
+}
+
+/// 核对访问地址与监听端口，并按真实 TCP 来源判断是否为本机请求。
+fn request_target(state: &HttpState, request: &Request) -> Result<RequestTarget, HttpError> {
+    let host = request
+        .headers()
         .get(HOST)
         .and_then(|value| value.to_str().ok())
         .ok_or_else(|| HttpError::invalid_request("Host header is required"))?;
@@ -314,13 +329,31 @@ pub(super) fn authorize_request(
     let server_name = url
         .host_str()
         .ok_or_else(|| HttpError::forbidden("Host header is not allowed"))?;
-    let local = is_local_request(peer, server_name);
+    Ok(RequestTarget {
+        host: host.to_owned(),
+        server_name: server_name.to_owned(),
+        local: is_local_request(peer, server_name),
+    })
+}
+
+/// 验证真实网络来源并解析凭据，供 HTTP 与终端首帧共用。
+/// 返回 None 表示没有有效登录，由具体入口决定拒绝还是允许重新登录／首帧认证。
+pub(super) fn authorize_request(
+    state: &HttpState,
+    request: &Request,
+) -> Result<(Option<String>, Option<AccessPermit>), HttpError> {
+    let headers = request.headers();
+    let RequestTarget {
+        host,
+        server_name,
+        local,
+    } = request_target(state, request)?;
     let connections = if local {
         state.connections.clone()
     } else {
         state
             .access
-            .remote_connection(server_name)
+            .remote_connection(&server_name)
             .map_err(|_| HttpError::forbidden("非本地访问未开启或访问域名不被允许。"))?
     };
     let origin = headers

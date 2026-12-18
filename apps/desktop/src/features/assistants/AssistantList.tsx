@@ -1,10 +1,11 @@
 import { observer } from 'mobx-react-lite';
 import { useCallback, useEffect, useState } from 'react';
-import type { AssistantSnapshot, ModelSelection } from '@ez-assistant/protocol';
+import type { AssistantSnapshot, ModelSelection, ReasoningEffortKey } from '@ez-assistant/protocol';
 import { Icon } from '../../components/Icon';
 import { ContextMenu, type ContextMenuLocation } from '../../components/ContextMenu';
 import { useRootStore } from '../../stores/RootStoreContext';
 import { ModelPicker } from '../settings/ModelPicker';
+import { effortCategories, useModelEfforts } from '../settings/ModelPicker/reasoningEffort';
 import { assistantPath } from './AssistantStore';
 import styles from './assistant.module.scss';
 
@@ -180,9 +181,11 @@ export function shortTime(ms: number) {
 }
 export const AssistantModel = observer(function AssistantModel(props: {
   value: ModelSelection | null;
+  effort: ReasoningEffortKey | null;
   open: boolean;
   setOpen(open: boolean): void;
-  select(value: ModelSelection | null): Promise<boolean>;
+  /** 换模型时强度一并恢复默认，避免沿用上一个模型的档位。 */
+  select(value: ModelSelection | null, effort: ReasoningEffortKey | null): Promise<boolean>;
   disabled?: boolean;
   trigger_variant?: 'field';
   title?: string;
@@ -195,12 +198,25 @@ export const AssistantModel = observer(function AssistantModel(props: {
   const follow_default_label =
     props.unset_label ??
     '跟随默认模型（当前：' + (app?.model_settings.default_model?.model_id ?? '未设置') + '）';
+  // 有 unset_label 时空值跟随另一处设置，强度也在那里选择；否则空值就是默认模型。
+  const effective = props.value ?? (props.unset_label ? null : (app?.model_settings.default_model ?? null));
+  const efforts = useModelEfforts(effective, props.open, {
+    client,
+    connected: root.local_connection.state === 'connected',
+  });
+  async function select(value: ModelSelection | null, effort: ReasoningEffortKey | null) {
+    const ok = await props.select(value, effort);
+    if (ok) props.setOpen(false);
+    return ok;
+  }
+  const model_label = props.value?.model_id ?? props.unset_label ?? '跟随默认模型';
   return (
     <ModelPicker
       trigger_class_name={props.trigger_variant ? undefined : styles.model}
       trigger_variant={props.trigger_variant}
       title={props.title ?? '聊天模型'}
-      label={props.value?.model_id ?? props.unset_label ?? '跟随默认模型'}
+      label={props.effort && effective ? model_label + ' · ' + props.effort : model_label}
+      additional_categories={effortCategories(props.effort, efforts, (effort) => select(props.value, effort))}
       selection={props.value}
       providers={app?.providers ?? []}
       runtime_target={client ? { client, model_settings: app?.model_settings } : undefined}
@@ -210,11 +226,7 @@ export const AssistantModel = observer(function AssistantModel(props: {
       show_manage_providers={false}
       open={props.open}
       onOpenChange={props.setOpen}
-      onSelect={async (value) => {
-        const ok = await props.select(value);
-        if (ok) props.setOpen(false);
-        return ok;
-      }}
+      onSelect={(value) => select(value, null)}
     />
   );
 });

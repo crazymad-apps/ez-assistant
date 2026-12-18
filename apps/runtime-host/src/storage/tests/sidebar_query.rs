@@ -25,6 +25,7 @@ fn grouped_snapshot_pages_before_projection_and_keeps_pins_outside_project_prefi
                 requested_primary_directory: None,
                 requested_additional_directories: vec![],
                 changed_at_ms: index,
+                created_by: None,
             })
             .unwrap();
     }

@@ -8,15 +8,17 @@ use super::{
 };
 use crate::{
     AssistantLookup, MatterFilter, MatterQuery, PeerExchangeQuery, RuntimeError, RuntimeResult,
-    SessionSummaryQuery,
+    SessionSummaryQuery, StoredWorkspaceLifecycle,
 };
+use std::collections::BTreeSet;
+
 use assistant_protocol::{
     AssistantContactId, AssistantDebugContact, AssistantDebugGraph, AssistantDebugMatterStatus,
     AssistantDebugReadRequest, AssistantDebugReadResult, AssistantDebugSession,
-    AssistantDebugSessionKind, AssistantId, AssistantPeerExchangeCursor, AssistantPeerExchangePage,
-    ClearSessionRequest, ClearSessionResult, ContextPageRequest, FeedbackStatus,
-    GetAssistantDebugGraphRequest, ListAssistantPeerExchangesRequest, ListSchedulesRequest,
-    ScheduleOwner, SessionListFilter, SessionRoleSnapshot,
+    AssistantDebugSessionKind, AssistantDebugWorkspace, AssistantId, AssistantPeerExchangeCursor,
+    AssistantPeerExchangePage, ClearSessionRequest, ClearSessionResult, ContextPageRequest,
+    FeedbackStatus, GetAssistantDebugGraphRequest, ListAssistantPeerExchangesRequest,
+    ListSchedulesRequest, ScheduleOwner, SessionListFilter, SessionRoleSnapshot,
 };
 
 /// 每一侧（主人或一位联系人）最多列出的归档会话数；活动会话全部列出。
@@ -157,6 +159,7 @@ impl AssistantRuntime {
                 updated_at_ms: matter.updated_at_ms,
             })
             .collect();
+        let workspaces = self.debug_workspaces(&sessions)?;
         Ok(AssistantDebugGraph {
             assistant_id,
             sessions,
@@ -165,7 +168,34 @@ impl AssistantRuntime {
             groups,
             schedules,
             matters,
+            workspaces,
         })
+    }
+
+    /// 会话用到的工作区，含已移除的；记录已不存在的略过，由界面按缺名处理。
+    fn debug_workspaces(
+        &self,
+        sessions: &[AssistantDebugSession],
+    ) -> RuntimeResult<Vec<AssistantDebugWorkspace>> {
+        let ids: BTreeSet<_> = sessions
+            .iter()
+            .filter_map(|session| session.summary.workspace_id.as_ref())
+            .collect();
+        let registry =
+            self.workspaces
+                .read()
+                .map_err(|_| RuntimeError::InternalStateUnavailable {
+                    component: "workspace registry",
+                })?;
+        Ok(ids
+            .into_iter()
+            .filter_map(|id| registry.get(id))
+            .map(|workspace| AssistantDebugWorkspace {
+                workspace_id: workspace.workspace_id.clone(),
+                label: workspace.label.clone(),
+                removed: workspace.lifecycle == StoredWorkspaceLifecycle::Removed,
+            })
+            .collect())
     }
 
     /// 一侧的全部活动会话与最近的归档会话。定时执行会话不在 Store 摘要中。

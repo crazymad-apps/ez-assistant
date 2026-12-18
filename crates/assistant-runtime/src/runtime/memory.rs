@@ -16,7 +16,6 @@ use crate::{
     PersonaMutation, PinnedMemoryCreatedBy, PinnedMemoryMutation, PinnedMemoryScope, RuntimeError,
     RuntimeResult, StoreErrorKind, StoredPinnedMemory,
     memory::{MAX_PERSONA_BYTES, domain_attributes, protocol_attributes},
-    pinned_memory_limits,
 };
 
 impl AssistantRuntime {
@@ -84,7 +83,7 @@ impl AssistantRuntime {
     ) -> RuntimeResult<ListPinnedMemoriesResult> {
         let _operation = self.operation_gate.read().await;
         self.ensure_running()?;
-        let scope = memory_scope(request.assistant_id);
+        let scope = memory_scope(request.assistant_id, request.contact_id)?;
         Ok(ListPinnedMemoriesResult {
             collection: self.load_pinned_collection(&scope).await?,
         })
@@ -96,8 +95,8 @@ impl AssistantRuntime {
     ) -> RuntimeResult<MutationProjection> {
         let _operation = self.operation_gate.read().await;
         self.ensure_running()?;
-        let limits = pinned_memory_limits();
-        let scope = memory_scope(request.assistant_id);
+        let scope = memory_scope(request.assistant_id, request.contact_id)?;
+        let limits = scope.limits();
         let current = self.load_pinned_collection(&scope).await?;
         if current.items.len() >= limits.max_entries.get() {
             return Err(RuntimeError::InvalidRequest {
@@ -136,11 +135,12 @@ impl AssistantRuntime {
             content: request.content,
             attributes: domain_attributes(request.attributes).map_err(|_| invalid_memory())?,
         };
+        let scope = memory_scope(request.assistant_id, request.contact_id)?;
         entry
-            .validate(&pinned_memory_limits())
+            .validate(&scope.limits())
             .map_err(|_| invalid_memory())?;
         self.apply_pinned_mutation(
-            memory_scope(request.assistant_id),
+            scope,
             PinnedMemoryMutation::Replace {
                 entry,
                 expected_revision: request.expected_revision,
@@ -159,7 +159,7 @@ impl AssistantRuntime {
         self.ensure_running()?;
         let id = PinnedMemoryId::new(request.id).map_err(|_| invalid_memory())?;
         self.apply_pinned_mutation(
-            memory_scope(request.assistant_id),
+            memory_scope(request.assistant_id, request.contact_id)?,
             PinnedMemoryMutation::Delete {
                 id,
                 expected_revision: request.expected_revision,
@@ -204,6 +204,18 @@ impl AssistantRuntime {
         mutation: PinnedMemoryMutation,
         operation: &'static str,
     ) -> RuntimeResult<MutationProjection> {
+        if !matches!(mutation, PinnedMemoryMutation::Delete { .. }) {
+            let current = self
+                .store
+                .load_pinned_collection(scope.clone())
+                .await
+                .map_err(|source| memory_store_error(&scope, operation, source))?;
+            if !crate::memory::snapshot_fits(&scope.limits(), &current.memories, &mutation) {
+                return Err(RuntimeError::InvalidRequest {
+                    reason: "pinned memory size limit reached",
+                });
+            }
+        }
         match self
             .store
             .mutate_pinned_memory(scope.clone(), mutation)
@@ -226,7 +238,7 @@ impl AssistantRuntime {
         }
     }
 
-    async fn load_pinned_collection(
+    pub(super) async fn load_pinned_collection(
         &self,
         scope: &PinnedMemoryScope,
     ) -> RuntimeResult<PinnedMemoryCollectionSnapshot> {
@@ -242,13 +254,13 @@ impl AssistantRuntime {
                 .into_iter()
                 .map(project_memory)
                 .collect(),
-            capabilities: memory_capabilities(),
+            capabilities: scope_capabilities(scope),
         })
     }
 }
 
-/// Store 以 InvalidInput 拒绝不存在或正在删除的助理，这里转成稳定的“助理不存在”。
-fn memory_store_error(
+/// Store 以 InvalidInput 拒绝不存在或正在删除的助理（或不属于该助理的联系人），这里转成稳定错误。
+pub(super) fn memory_store_error(
     scope: &PinnedMemoryScope,
     operation: &'static str,
     source: crate::StoreError,
@@ -258,11 +270,32 @@ fn memory_store_error(
     {
         return RuntimeError::AssistantNotFound;
     }
+    if matches!(scope, PinnedMemoryScope::Contact { .. })
+        && source.kind() == StoreErrorKind::InvalidInput
+    {
+        return RuntimeError::InvalidRequest {
+            reason: "assistant contact does not exist",
+        };
+    }
     RuntimeError::from_store(operation, source)
 }
 
-fn memory_scope(assistant_id: Option<assistant_protocol::AssistantId>) -> PinnedMemoryScope {
-    assistant_id.map_or(PinnedMemoryScope::Global, PinnedMemoryScope::Assistant)
+/// 命令中的范围：联系人须同时给出所属助理。
+fn memory_scope(
+    assistant_id: Option<assistant_protocol::AssistantId>,
+    contact_id: Option<assistant_protocol::AssistantContactId>,
+) -> RuntimeResult<PinnedMemoryScope> {
+    match (assistant_id, contact_id) {
+        (None, None) => Ok(PinnedMemoryScope::Global),
+        (Some(assistant_id), None) => Ok(PinnedMemoryScope::Assistant(assistant_id)),
+        (Some(assistant_id), Some(contact_id)) => Ok(PinnedMemoryScope::Contact {
+            assistant_id,
+            contact_id,
+        }),
+        (None, Some(_)) => Err(RuntimeError::InvalidRequest {
+            reason: "contact memory requires its assistant",
+        }),
+    }
 }
 
 fn validate_persona(_enabled: bool, content: &str) -> RuntimeResult<()> {
@@ -287,13 +320,13 @@ pub(super) fn validate_prompt_bytes(
     Ok(())
 }
 
-fn invalid_memory() -> RuntimeError {
+pub(super) fn invalid_memory() -> RuntimeError {
     RuntimeError::InvalidRequest {
         reason: "pinned memory input is invalid or exceeds its capacity",
     }
 }
 
-fn allocate_memory_id() -> RuntimeResult<PinnedMemoryId> {
+pub(super) fn allocate_memory_id() -> RuntimeResult<PinnedMemoryId> {
     let value = crate::id::generate("pm").map_err(|_| RuntimeError::InternalStateUnavailable {
         component: "pinned memory id random source",
     })?;
@@ -303,7 +336,11 @@ fn allocate_memory_id() -> RuntimeResult<PinnedMemoryId> {
 }
 
 fn memory_capabilities() -> MemoryCapabilities {
-    let limits = pinned_memory_limits();
+    scope_capabilities(&PinnedMemoryScope::Global)
+}
+
+fn scope_capabilities(scope: &PinnedMemoryScope) -> MemoryCapabilities {
+    let limits = scope.limits();
     MemoryCapabilities {
         max_persona_bytes: MAX_PERSONA_BYTES as u32,
         max_pinned_entries: limits.max_entries.get() as u32,
@@ -324,7 +361,7 @@ fn project_persona(persona: crate::PersonaSnapshot) -> PersonaProjection {
     }
 }
 
-fn project_memory(memory: StoredPinnedMemory) -> PinnedMemorySnapshot {
+pub(super) fn project_memory(memory: StoredPinnedMemory) -> PinnedMemorySnapshot {
     let created_by = match memory.created_by {
         PinnedMemoryCreatedBy::User => CreatedByProjection::User,
         PinnedMemoryCreatedBy::AgentTool { session_id } => {

@@ -2,6 +2,7 @@
 use super::{
     StorageEngine, StorageResult, conflict, database_write_error, invalid_data,
     invalid_data_with_source,
+    mode::{parse_reasoning_effort, reasoning_effort_value},
 };
 use assistant_protocol::{
     AssistantCapabilities, AssistantChatSender, AssistantId, AssistantListItem,
@@ -16,8 +17,9 @@ pub(super) fn insert(tx: &Transaction<'_>, assistant: &NewAssistant) -> StorageR
         "INSERT INTO assistants(
              assistant_id, name, specialist_agents_json, capabilities_json, model_selection_json,
              create_idempotency_key, created_at_ms, updated_at_ms, work_model_selection_json,
-             work_instructions, digest_interval_minutes, default_channel
-         ) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+             work_instructions, digest_interval_minutes, default_channel, reasoning_effort,
+             work_reasoning_effort
+         ) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         params![
             snapshot.assistant_id.as_str(),
             snapshot.name,
@@ -35,6 +37,8 @@ pub(super) fn insert(tx: &Transaction<'_>, assistant: &NewAssistant) -> StorageR
             snapshot.work_instructions,
             snapshot.digest_interval_minutes,
             stored_default_channel(&snapshot.default_channel),
+            snapshot.reasoning_effort.map(reasoning_effort_value),
+            snapshot.work_reasoning_effort.map(reasoning_effort_value),
         ],
     )
     .map_err(|error| database_write_error("assistant could not be created", error))?;
@@ -100,7 +104,8 @@ impl StorageEngine {
             "UPDATE assistants SET name = ?2, specialist_agents_json = ?3, capabilities_json = ?4,
                  model_selection_json = ?5, updated_at_ms = ?6, avatar_blob_hash = ?7,
                  notifications_muted = ?8, work_model_selection_json = ?9,
-                 work_instructions = ?10, digest_interval_minutes = ?11, default_channel = ?12
+                 work_instructions = ?10, digest_interval_minutes = ?11, default_channel = ?12,
+                 reasoning_effort = ?13, work_reasoning_effort = ?14
              WHERE assistant_id = ?1 AND deleting_at_ms IS NULL",
             params![
                 snapshot.assistant_id.as_str(),
@@ -119,6 +124,8 @@ impl StorageEngine {
                 snapshot.work_instructions,
                 snapshot.digest_interval_minutes,
                 stored_default_channel(&snapshot.default_channel),
+                snapshot.reasoning_effort.map(reasoning_effort_value),
+                snapshot.work_reasoning_effort.map(reasoning_effort_value),
             ],
         ).map_err(|error| database_write_error("assistant could not be updated", error))?;
         if changed != 1 {
@@ -148,7 +155,8 @@ impl StorageEngine {
                         WHERE message_id=m.message_id ORDER BY position LIMIT 1
                     ), m.body_text) ELSE m.body_text END, 1, 160),
                     m.created_at_ms, a.notifications_muted, a.work_model_selection_json,
-                    a.work_instructions, a.digest_interval_minutes, a.default_channel
+                    a.work_instructions, a.digest_interval_minutes, a.default_channel,
+                    a.reasoning_effort, a.work_reasoning_effort
              FROM assistants a
              JOIN sessions s ON s.assistant_id = a.assistant_id AND s.role = 'controller'
                 AND s.contact_id IS NULL
@@ -215,6 +223,8 @@ fn read_assistant(row: &rusqlite::Row<'_>, id: &str) -> StorageResult<StoredAssi
                 work_model_selection: work_model
                     .map(|json| decode(json, "invalid assistant model selection"))
                     .transpose()?,
+                reasoning_effort: parse_reasoning_effort(row.get(18).map_err(read_error)?)?,
+                work_reasoning_effort: parse_reasoning_effort(row.get(19).map_err(read_error)?)?,
                 work_instructions: row.get(15).map_err(read_error)?,
                 digest_interval_minutes: row.get(16).map_err(read_error)?,
                 default_channel: read_default_channel(row.get(17).map_err(read_error)?),
@@ -393,8 +403,11 @@ impl StorageEngine {
             "DELETE FROM assistant_capability_backfill WHERE assistant_id=?1",
             "DELETE FROM pinned_memories WHERE assistant_id=?1",
             "DELETE FROM assistant_matters WHERE assistant_id=?1",
+            "DELETE FROM assistant_subscriptions WHERE assistant_id=?1",
             // 移出所在的群；它发过的群消息保留。
             "DELETE FROM assistant_group_members WHERE assistant_id=?1",
+            // 它新建的项目与文件保留，只去掉创建者标记。
+            "UPDATE workspaces SET created_by_assistant_id=NULL WHERE created_by_assistant_id=?1",
             // 归属它的终端回到未归属，仍保持配对。
             "UPDATE devices SET assistant_id=NULL WHERE assistant_id=?1",
             "DELETE FROM assistants WHERE assistant_id=?1 AND deleting_at_ms IS NOT NULL",

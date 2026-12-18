@@ -1478,6 +1478,9 @@ fn product_upgrade_removes_only_its_backup_after_verified_success() {
         "assistant_group_members",
         "assistant_group_messages",
         "assistant_group_files",
+        "assistant_memory_requests",
+        "assistant_subscriptions",
+        "assistant_subscription_events",
     ] {
         actual.tables.remove(table).unwrap();
         assert_eq!(

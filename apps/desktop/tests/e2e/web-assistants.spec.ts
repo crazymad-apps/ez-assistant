@@ -1421,12 +1421,12 @@ test('F03 复验：助理自建计划、暂停恢复删除、定时任务页隔�
   await expect(page.getByRole('button', { name: '展开助理信息' })).toBeFocused();
   await page.setViewportSize({ width: 1440, height: 900 });
 
-  // 设备设置显示暂停提示。
+  // 设备设置说明终端在助理的渠道中添加。
   await page.getByRole('button', { name: '账号与 Runtime', exact: true }).click();
   await page.getByRole('menuitem', { name: '设置', exact: true }).click();
   const settings = page.getByRole('dialog', { name: '设置' });
   await settings.getByRole('button', { name: '智能终端', exact: true }).click();
-  await expect(settings.getByRole('note')).toHaveText('设备暂不可用，将在后续版本接入助理。');
+  await expect(settings.getByRole('note')).toHaveText('在助理的「渠道」中添加终端，对终端说话就是和这个助理私聊。');
   await expect(settings.getByRole('button', { name: '智能终端', exact: true })).toHaveAttribute('aria-current', 'page');
   await page.screenshot({ path: info.outputPath('device-notice.png') });
 });

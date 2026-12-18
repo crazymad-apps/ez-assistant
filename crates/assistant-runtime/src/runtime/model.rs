@@ -972,7 +972,10 @@ impl AssistantRuntime {
             &compiled.provider,
             compiled.protocol,
             &compiled.capabilities,
-            session.reasoning_effort()?,
+            super::session_management::downgrade_effort(
+                session.reasoning_effort()?,
+                &compiled.capabilities,
+            ),
         )?;
         let request = agent_core::ModelRequestConfig {
             tool_choice: ToolChoice::None,
@@ -1040,22 +1043,34 @@ const RECEPTION_DELEGATE_TOOLS: &[&str] = &[
     "delegate_to_owner_assistant",
     "record_matter",
     "list_matters",
+    "list_pinned_memories",
+    "pin_memory",
+    "update_pinned_memory",
+    "unpin_memory",
+    "request_assistant_memory_change",
     "create_work_session",
     "list_work_sessions",
     "send_to_work_session",
     "archive_work_session",
     "answer_work_session_question",
+    "manage_contact_schedules",
+    "manage_subscriptions",
 ];
 
 /// 自行办理方式下接待会话可用的工具白名单：未列出的工具一律不装配，新增工具默认不可见。
 /// 文件、Shell、MCP、Skill 与卡片工具仍先按“助理 ∩ 接待权限”裁剪；不装配委托主控、助理间通信、
-/// 定时计划、MCP 管理、提问与主人全局记忆工具。
+/// 主人的计划工具、MCP 管理、提问与主人全局记忆工具；本联系人的定时任务与订阅工具可用（v0.37.2）。
 const RECEPTION_SELF_SERVICE_TOOLS: &[&str] = &[
     "publish_message",
     "read_file",
     "continue_in_chat",
     "record_matter",
     "list_matters",
+    "list_pinned_memories",
+    "pin_memory",
+    "update_pinned_memory",
+    "unpin_memory",
+    "request_assistant_memory_change",
     "read_image",
     "inspect_images",
     "list_directory",
@@ -1079,7 +1094,18 @@ const RECEPTION_SELF_SERVICE_TOOLS: &[&str] = &[
     "send_to_work_session",
     "archive_work_session",
     "answer_work_session_question",
+    "manage_contact_schedules",
+    "manage_subscriptions",
 ];
+
+/// 委托办理与自行办理的分身有分身记忆，仅答复没有。
+pub(super) fn reception_memory_enabled(mode: assistant_protocol::AssistantReceptionMode) -> bool {
+    matches!(
+        mode,
+        assistant_protocol::AssistantReceptionMode::Delegate
+            | assistant_protocol::AssistantReceptionMode::SelfService
+    )
+}
 
 /// 只保留白名单中的工具；新增工具默认不进入接待会话。
 fn retain_tools(
@@ -1114,6 +1140,8 @@ pub(super) async fn compile_run_agent(
     let reception_mode = resources
         .reception_mode
         .unwrap_or(assistant_protocol::AssistantReceptionMode::ReplyOnly);
+    // 委托办理与自行办理的分身自主维护本联系人的分身记忆。
+    let contact_memory = reception && reception_memory_enabled(reception_mode);
     // 助理会话只能加载白名单内的独立 Skill 与已放行插件的 Skill；系统提示中的目录随会话冻结，
     // 加载时以本次 Run 的收窄目录为准。
     if let Some(capabilities) = resources.capabilities {
@@ -1254,7 +1282,10 @@ pub(super) async fn compile_run_agent(
         )),
         Some(session.clone()),
     );
-    let requested_effort = session.reasoning_effort()?;
+    let requested_effort = super::session_management::downgrade_effort(
+        session.reasoning_effort()?,
+        &compiled.capabilities,
+    );
     let frozen_reasoning_effort = requested_effort.or_else(|| {
         compiled
             .capabilities
@@ -1278,13 +1309,17 @@ pub(super) async fn compile_run_agent(
     ));
     let has_auxiliary_vision = image_inspector.is_some();
     // 助理与主人的聊天只读写该助理的私有记忆；全局记忆经系统提示词只读可见。
-    // 其他会话绑定全局记忆，助理工作会话随后移除写入工具，联系人会话移除全部记忆工具。
-    let memory_scope = match &session.assistant_id {
-        Some(assistant_id)
-            if session.contact_id.is_none()
-                && session.role()? == crate::SessionRole::Controller =>
-        {
+    // 委托办理与自行办理的分身只读写本联系人的分身记忆，助理记忆经系统提示词只读可见。
+    // 其他会话绑定全局记忆，助理工作会话随后移除写入工具，其余联系人会话移除全部记忆工具。
+    let memory_scope = match (&session.assistant_id, &session.contact_id) {
+        (Some(assistant_id), None) if session.role()? == crate::SessionRole::Controller => {
             crate::PinnedMemoryScope::Assistant(assistant_id.clone())
+        }
+        (Some(assistant_id), Some(contact_id)) if contact_memory => {
+            crate::PinnedMemoryScope::Contact {
+                assistant_id: assistant_id.clone(),
+                contact_id: contact_id.clone(),
+            }
         }
         _ => crate::PinnedMemoryScope::Global,
     };
@@ -1351,7 +1386,9 @@ pub(super) async fn compile_run_agent(
         .scheduled
         .as_ref()
         .is_some_and(|scheduled| scheduled.external_contact);
-    let base_tools = if session.contact_id.is_some() || external_contact {
+    let base_tools = if contact_memory {
+        super::assistant_capability::strip_contact_recall(base_tools)
+    } else if session.contact_id.is_some() || external_contact {
         super::assistant_capability::strip_contact_unsafe_tools(base_tools)
     } else if work_session {
         super::assistant_capability::strip_memory_writes(base_tools)
@@ -1720,7 +1757,7 @@ pub(super) async fn compile_run_agent(
                             contact.clone(),
                             artifact_files.clone(),
                             deny_file_access,
-                            reception_mode == assistant_protocol::AssistantReceptionMode::Delegate,
+                            reception_mode,
                         )
                         .map_err(|_| {
                             RuntimeError::InternalStateUnavailable {
@@ -1736,6 +1773,19 @@ pub(super) async fn compile_run_agent(
                         .map_err(|_| {
                             RuntimeError::InternalStateUnavailable {
                                 component: "reception matter tools",
+                            }
+                        })?,
+                    ));
+                }
+                if contact_memory && let Some(runtime) = resources.assistant_runtime.clone() {
+                    tool_assembly.contribute(RunToolContribution::frozen(
+                        super::assistant_memory_requests::memory_request_tools(
+                            contact_tools(runtime),
+                            contact.clone(),
+                        )
+                        .map_err(|_| {
+                            RuntimeError::InternalStateUnavailable {
+                                component: "memory request tools",
                             }
                         })?,
                     ));

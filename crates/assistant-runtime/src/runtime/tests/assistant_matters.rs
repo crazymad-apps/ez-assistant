@@ -238,6 +238,8 @@ async fn digest_interval_follows_assistant_settings() {
         capabilities: None,
         model_selection: None,
         work_model_selection: None,
+        reasoning_effort: None,
+        work_reasoning_effort: None,
         work_instructions: None,
         digest_interval_minutes: Some(minutes),
         notifications_muted: None,

@@ -3,11 +3,13 @@
 use std::collections::BTreeMap;
 
 use agent_memory::{MemoryPropertyValue, PinnedMemoryCategory, PinnedMemoryEntry, PinnedMemoryId};
-use assistant_protocol::SessionId;
+use assistant_protocol::{AssistantContactId, AssistantId, SessionId};
 use assistant_runtime::{
-    MemoryContextSnapshot, PersonaMutation, PersonaSnapshot, PinnedMemoryCollection,
-    PinnedMemoryCreatedBy, PinnedMemoryMutation, PinnedMemoryMutationResult, PinnedMemoryScope,
-    StoreError, StoreErrorKind, StoredPinnedMemory,
+    MAX_PENDING_MEMORY_REQUESTS_PER_CONTACT, MemoryContextSnapshot, MemoryProposal,
+    MemoryRequestAction, MemoryRequestResolution, MemoryRequestSubmission, MemoryRequestTarget,
+    PersonaMutation, PersonaSnapshot, PinnedMemoryCollection, PinnedMemoryCreatedBy,
+    PinnedMemoryMutation, PinnedMemoryMutationResult, PinnedMemoryScope, StoreError,
+    StoreErrorKind, StoredMemoryRequest, StoredPinnedMemory,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
@@ -25,6 +27,8 @@ impl StorageEngine {
             pinned_collection_revision: global.revision,
             pinned_memories: global.memories,
             assistant_memories: Vec::new(),
+            contact_memories: Vec::new(),
+            reception: false,
         })
     }
 
@@ -103,13 +107,16 @@ impl StorageEngine {
             .prepare(
                 "SELECT id, category, content, attributes_json, created_by_kind,
                         created_by_session_id, revision, created_at_ms, updated_at_ms
-                 FROM pinned_memories WHERE assistant_id IS ?1 ORDER BY id",
+                 FROM pinned_memories WHERE assistant_id IS ?1 AND contact_id IS ?2 ORDER BY id",
             )
             .map_err(|source| {
                 invalid_data_with_source("pinned memories are unavailable", source)
             })?;
         let rows = statement
-            .query_map([scope_owner(scope)], decode_pinned_memory)
+            .query_map(
+                params![scope_owner(scope).0, scope_owner(scope).1],
+                decode_pinned_memory,
+            )
             .map_err(|source| {
                 invalid_data_with_source("pinned memories are unavailable", source)
             })?;
@@ -133,6 +140,234 @@ impl StorageEngine {
             .map_err(|source| {
                 database_write_error("pinned memory transaction could not be started", source)
             })?;
+        let result = apply_pinned_mutation(&transaction, scope, mutation)?;
+        transaction.commit().map_err(|source| {
+            database_write_error("pinned memory update could not be committed", source)
+        })?;
+        Ok(result)
+    }
+
+    /// 清空一个范围的条目并递增集合修订；只用于主人清空分身记忆。
+    pub(super) fn clear_pinned_memories(
+        &mut self,
+        scope: &PinnedMemoryScope,
+    ) -> StorageResult<PinnedMemoryCollection> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|source| {
+                database_write_error("pinned memory transaction could not be started", source)
+            })?;
+        scope_revision(&transaction, scope)?;
+        let (assistant_id, contact_id) = scope_owner(scope);
+        transaction
+            .execute(
+                "DELETE FROM pinned_memories WHERE assistant_id IS ?1 AND contact_id IS ?2",
+                params![assistant_id, contact_id],
+            )
+            .map_err(|source| {
+                database_write_error("pinned memories could not be cleared", source)
+            })?;
+        let revision = increment_scope_revision(&transaction, scope)?;
+        transaction.commit().map_err(|source| {
+            database_write_error("pinned memory clear could not be committed", source)
+        })?;
+        Ok(PinnedMemoryCollection {
+            revision,
+            memories: Vec::new(),
+        })
+    }
+
+    pub(super) fn submit_memory_request(
+        &mut self,
+        request: StoredMemoryRequest,
+    ) -> StorageResult<MemoryRequestSubmission> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|source| {
+                database_write_error("memory request transaction could not be started", source)
+            })?;
+        contact_revision(
+            &transaction,
+            request.assistant_id.as_str(),
+            request.contact_id.as_str(),
+        )?;
+        let pending = load_memory_requests(
+            &transaction,
+            "WHERE contact_id = ?1",
+            request.contact_id.as_str(),
+        )?;
+        if let Some(existing) = pending
+            .iter()
+            .find(|existing| existing.same_change(&request))
+        {
+            return Ok(MemoryRequestSubmission::Existing(existing.clone()));
+        }
+        if pending.len() >= MAX_PENDING_MEMORY_REQUESTS_PER_CONTACT {
+            return Ok(MemoryRequestSubmission::LimitReached);
+        }
+        let target = request.target.as_ref();
+        let original_revision = target
+            .map(|target| to_i64(target.original_revision, "memory revision is too large"))
+            .transpose()?;
+        transaction
+            .execute(
+                "INSERT INTO assistant_memory_requests (
+                    request_id, assistant_id, contact_id, source_session_id, action,
+                    target_memory_id, original_category, original_content, original_revision,
+                    proposed_category, proposed_content, reason, created_at_ms
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                params![
+                    request.request_id,
+                    request.assistant_id.as_str(),
+                    request.contact_id.as_str(),
+                    request.source_session_id.as_str(),
+                    request.action.as_str(),
+                    target.map(|target| target.memory_id.as_str()),
+                    target.map(|target| target.original_category.as_str()),
+                    target.map(|target| target.original_content.as_str()),
+                    original_revision,
+                    request.proposal.as_ref().map(|p| p.category.as_str()),
+                    request.proposal.as_ref().map(|p| p.content.as_str()),
+                    request.reason,
+                    request.created_at_ms,
+                ],
+            )
+            .map_err(|source| {
+                database_write_error("memory request could not be created", source)
+            })?;
+        transaction.commit().map_err(|source| {
+            database_write_error("memory request could not be committed", source)
+        })?;
+        Ok(MemoryRequestSubmission::Created(request))
+    }
+
+    pub(super) fn list_memory_requests(
+        &self,
+        assistant_id: &AssistantId,
+    ) -> StorageResult<Vec<StoredMemoryRequest>> {
+        load_memory_requests(
+            &self.connection,
+            "WHERE assistant_id = ?1",
+            assistant_id.as_str(),
+        )
+    }
+
+    pub(super) fn resolve_memory_request(
+        &mut self,
+        assistant_id: &AssistantId,
+        request_id: &str,
+        resolution: MemoryRequestResolution,
+    ) -> StorageResult<Option<PinnedMemoryMutationResult>> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|source| {
+                database_write_error("memory request transaction could not be started", source)
+            })?;
+        let removed = transaction
+            .execute(
+                "DELETE FROM assistant_memory_requests WHERE request_id = ?1 AND assistant_id = ?2",
+                params![request_id, assistant_id.as_str()],
+            )
+            .map_err(|source| {
+                database_write_error("memory request could not be removed", source)
+            })?;
+        if removed != 1 {
+            return Err(StoreError::new(
+                StoreErrorKind::InvalidInput,
+                "memory request does not exist",
+            ));
+        }
+        let result = match resolution {
+            MemoryRequestResolution::Reject => None,
+            MemoryRequestResolution::Apply(mutation) => Some(apply_pinned_mutation(
+                &transaction,
+                &PinnedMemoryScope::Assistant(assistant_id.clone()),
+                mutation,
+            )?),
+        };
+        transaction.commit().map_err(|source| {
+            database_write_error("memory request could not be committed", source)
+        })?;
+        Ok(result)
+    }
+}
+
+/// 按单个条件读取申请，按提出时间排序。
+fn load_memory_requests(
+    connection: &rusqlite::Connection,
+    filter: &str,
+    value: &str,
+) -> StorageResult<Vec<StoredMemoryRequest>> {
+    let sql = format!(
+        "SELECT request_id, assistant_id, contact_id, source_session_id, action,
+                target_memory_id, original_category, original_content, original_revision,
+                proposed_category, proposed_content, reason, created_at_ms
+         FROM assistant_memory_requests {filter} ORDER BY created_at_ms, request_id"
+    );
+    let mut statement = connection
+        .prepare(&sql)
+        .map_err(|source| invalid_data_with_source("memory requests are unavailable", source))?;
+    let rows = statement
+        .query_map([value], decode_memory_request)
+        .map_err(|source| invalid_data_with_source("memory requests are unavailable", source))?;
+    rows.map(|row| {
+        row.map_err(|source| invalid_data_with_source("memory request is invalid", source))
+    })
+    .collect()
+}
+
+fn decode_memory_request(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredMemoryRequest> {
+    let action = match row.get::<_, String>(4)?.as_str() {
+        "create" => MemoryRequestAction::Create,
+        "update" => MemoryRequestAction::Update,
+        "delete" => MemoryRequestAction::Delete,
+        _ => {
+            return Err(to_sql_decode_error(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "invalid memory request action",
+            )));
+        }
+    };
+    let target = match row.get::<_, Option<String>>(5)? {
+        Some(memory_id) => Some(MemoryRequestTarget {
+            memory_id: PinnedMemoryId::new(memory_id).map_err(to_sql_decode_error)?,
+            original_category: row.get::<_, Option<String>>(6)?.unwrap_or_default(),
+            original_content: row.get::<_, Option<String>>(7)?.unwrap_or_default(),
+            original_revision: decode_revision(row.get::<_, Option<i64>>(8)?.unwrap_or(0))?,
+        }),
+        None => None,
+    };
+    let proposal = match (
+        row.get::<_, Option<String>>(9)?,
+        row.get::<_, Option<String>>(10)?,
+    ) {
+        (Some(category), Some(content)) => Some(MemoryProposal { category, content }),
+        _ => None,
+    };
+    Ok(StoredMemoryRequest {
+        request_id: row.get(0)?,
+        assistant_id: AssistantId::new(row.get::<_, String>(1)?).map_err(to_sql_decode_error)?,
+        contact_id: AssistantContactId::new(row.get::<_, String>(2)?)
+            .map_err(to_sql_decode_error)?,
+        source_session_id: SessionId::new(row.get::<_, String>(3)?).map_err(to_sql_decode_error)?,
+        action,
+        target,
+        proposal,
+        reason: row.get(11)?,
+        created_at_ms: row.get(12)?,
+    })
+}
+
+/// 在调用方事务中执行一条 CAS 变更并递增范围修订。
+fn apply_pinned_mutation(
+    transaction: &Transaction<'_>,
+    scope: &PinnedMemoryScope,
+    mutation: PinnedMemoryMutation,
+) -> StorageResult<PinnedMemoryMutationResult> {
+    {
         let memory = match mutation {
             PinnedMemoryMutation::Create {
                 entry,
@@ -140,7 +375,7 @@ impl StorageEngine {
                 expected_collection_revision,
                 changed_at_ms,
             } => {
-                if scope_revision(&transaction, scope)? != expected_collection_revision {
+                if scope_revision(transaction, scope)? != expected_collection_revision {
                     return Err(conflict("pinned memory collection revision changed"));
                 }
                 let attributes = serde_json::to_string(&entry.attributes).map_err(|source| {
@@ -152,8 +387,8 @@ impl StorageEngine {
                         "INSERT INTO pinned_memories (
                             id, category, content, attributes_json, created_by_kind,
                             created_by_session_id, revision, created_at_ms, updated_at_ms,
-                            assistant_id
-                         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?7, ?8)",
+                            assistant_id, contact_id
+                         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?7, ?8, ?9)",
                         params![
                             entry.id.as_str(),
                             entry.category.as_str(),
@@ -162,7 +397,8 @@ impl StorageEngine {
                             created_by_kind,
                             created_by_session_id,
                             changed_at_ms,
-                            scope_owner(scope),
+                            scope_owner(scope).0,
+                            scope_owner(scope).1,
                         ],
                     )
                     .map_err(|source| {
@@ -181,7 +417,7 @@ impl StorageEngine {
                 expected_revision,
                 changed_at_ms,
             } => {
-                let existing = load_pinned_memory(&transaction, scope, entry.id.as_str())?
+                let existing = load_pinned_memory(transaction, scope, entry.id.as_str())?
                     .ok_or_else(|| conflict("pinned memory does not exist"))?;
                 let next_revision = expected_revision
                     .checked_add(1)
@@ -200,7 +436,8 @@ impl StorageEngine {
                         "UPDATE pinned_memories
                          SET category = ?1, content = ?2, attributes_json = ?3,
                              revision = ?4, updated_at_ms = ?5
-                         WHERE id = ?6 AND revision = ?7 AND assistant_id IS ?8",
+                         WHERE id = ?6 AND revision = ?7 AND assistant_id IS ?8
+                           AND contact_id IS ?9",
                         params![
                             entry.category.as_str(),
                             entry.content,
@@ -209,7 +446,8 @@ impl StorageEngine {
                             changed_at_ms,
                             entry.id.as_str(),
                             expected_revision_sql,
-                            scope_owner(scope),
+                            scope_owner(scope).0,
+                            scope_owner(scope).1,
                         ],
                     )
                     .map_err(|source| {
@@ -238,8 +476,14 @@ impl StorageEngine {
                 let changed = transaction
                     .execute(
                         "DELETE FROM pinned_memories
-                         WHERE id = ?1 AND revision = ?2 AND assistant_id IS ?3",
-                        params![id.as_str(), expected_revision_sql, scope_owner(scope)],
+                         WHERE id = ?1 AND revision = ?2 AND assistant_id IS ?3
+                           AND contact_id IS ?4",
+                        params![
+                            id.as_str(),
+                            expected_revision_sql,
+                            scope_owner(scope).0,
+                            scope_owner(scope).1
+                        ],
                     )
                     .map_err(|source| {
                         database_write_error("pinned memory could not be deleted", source)
@@ -250,10 +494,7 @@ impl StorageEngine {
                 None
             }
         };
-        let collection_revision = increment_scope_revision(&transaction, scope)?;
-        transaction.commit().map_err(|source| {
-            database_write_error("pinned memory update could not be committed", source)
-        })?;
+        let collection_revision = increment_scope_revision(transaction, scope)?;
         Ok(PinnedMemoryMutationResult {
             memory,
             collection_revision,
@@ -270,11 +511,16 @@ fn created_by_fields(created_by: &PinnedMemoryCreatedBy) -> (&'static str, Optio
     }
 }
 
-/// 范围在表中的归属值：全局为空，助理为其 ID。
-fn scope_owner(scope: &PinnedMemoryScope) -> Option<&str> {
+/// 范围在表中的归属值（助理、联系人）：全局都为空，助理只有助理，分身记忆两者都有。
+/// 查询必须同时限定两列，避免分身记忆混入助理记忆。
+fn scope_owner(scope: &PinnedMemoryScope) -> (Option<&str>, Option<&str>) {
     match scope {
-        PinnedMemoryScope::Global => None,
-        PinnedMemoryScope::Assistant(id) => Some(id.as_str()),
+        PinnedMemoryScope::Global => (None, None),
+        PinnedMemoryScope::Assistant(id) => (Some(id.as_str()), None),
+        PinnedMemoryScope::Contact {
+            assistant_id,
+            contact_id,
+        } => (Some(assistant_id.as_str()), Some(contact_id.as_str())),
     }
 }
 
@@ -307,6 +553,10 @@ fn scope_revision(
             .ok_or_else(|| {
                 StoreError::new(StoreErrorKind::InvalidInput, "assistant does not exist")
             })?,
+        PinnedMemoryScope::Contact {
+            assistant_id,
+            contact_id,
+        } => contact_revision(connection, assistant_id.as_str(), contact_id.as_str())?,
     };
     non_negative_u64(revision, "pinned memory collection revision is invalid")
 }
@@ -326,6 +576,14 @@ fn increment_scope_revision(
             "UPDATE assistants SET memory_revision = memory_revision + 1 WHERE assistant_id = ?1",
             [id.as_str()],
         ),
+        PinnedMemoryScope::Contact {
+            assistant_id,
+            contact_id,
+        } => transaction.execute(
+            "UPDATE assistant_contacts SET memory_revision = memory_revision + 1
+             WHERE contact_id = ?1 AND assistant_id = ?2",
+            [contact_id.as_str(), assistant_id.as_str()],
+        ),
     }
     .map_err(|source| {
         database_write_error("pinned memory revision could not be updated", source)
@@ -334,6 +592,30 @@ fn increment_scope_revision(
         return Err(conflict("pinned memory scope no longer exists"));
     }
     scope_revision(transaction, scope)
+}
+
+/// 联系人的集合修订；联系人不属于该助理或助理正在删除时拒绝。
+fn contact_revision(
+    connection: &rusqlite::Connection,
+    assistant_id: &str,
+    contact_id: &str,
+) -> StorageResult<i64> {
+    connection
+        .query_row(
+            "SELECT c.memory_revision FROM assistant_contacts c
+             JOIN assistants a ON a.assistant_id = c.assistant_id
+             WHERE c.contact_id = ?1 AND c.assistant_id = ?2 AND a.deleting_at_ms IS NULL",
+            [contact_id, assistant_id],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()
+        .map_err(|source| invalid_data_with_source("contact memory state is unavailable", source))?
+        .ok_or_else(|| {
+            StoreError::new(
+                StoreErrorKind::InvalidInput,
+                "assistant contact does not exist",
+            )
+        })
 }
 
 fn load_pinned_memory(
@@ -345,8 +627,8 @@ fn load_pinned_memory(
         .query_row(
             "SELECT id, category, content, attributes_json, created_by_kind,
                     created_by_session_id, revision, created_at_ms, updated_at_ms
-             FROM pinned_memories WHERE id = ?1 AND assistant_id IS ?2",
-            params![id, scope_owner(scope)],
+             FROM pinned_memories WHERE id = ?1 AND assistant_id IS ?2 AND contact_id IS ?3",
+            params![id, scope_owner(scope).0, scope_owner(scope).1],
             decode_pinned_memory,
         )
         .optional()

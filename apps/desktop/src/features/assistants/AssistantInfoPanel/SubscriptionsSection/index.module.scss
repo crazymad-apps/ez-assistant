@@ -1,0 +1,85 @@
+@use '../../../../styles/fields';
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+
+  > span {
+    font-weight: 500;
+  }
+
+  small {
+    color: var(--ez-text-muted);
+    font-size: var(--ez-font-small);
+  }
+}
+
+.interval {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+
+  > * {
+    flex: 1;
+    min-width: 0;
+  }
+
+  label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+  }
+}
+
+.instructions {
+  width: 100%;
+  min-height: 88px;
+  padding: 8px 10px;
+  border: 1px solid var(--ez-border-strong);
+  border-radius: var(--ez-radius-small);
+  background: var(--ez-surface);
+  color: var(--ez-text);
+  font: inherit;
+  line-height: 1.5;
+  resize: vertical;
+
+  &:focus {
+    @include fields.focus-border;
+  }
+}
+
+.error {
+  margin: 0;
+  color: var(--ez-danger);
+}
+
+.credential {
+  min-width: 0;
+
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-weight: 500;
+  }
+
+  pre {
+    margin: 4px 0 0;
+    padding: 8px 10px;
+    border-radius: var(--ez-radius-small);
+    background: var(--ez-surface-muted);
+    font-size: var(--ez-font-small);
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    user-select: text;
+  }
+}

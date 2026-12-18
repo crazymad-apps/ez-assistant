@@ -38,6 +38,12 @@ mod model_management;
 mod plugin;
 mod schedule;
 mod session;
+mod subscription;
+pub use subscription::{
+    MAX_PENDING_SUBSCRIPTION_EVENTS, NewSubscriptionEvent, PendingSubscriptionEvent,
+    SUBSCRIPTION_EVENT_ID_RETENTION_MS, StoredSubscription, SubscriptionBatch, SubscriptionChange,
+    SubscriptionEvent, SubscriptionEventAdmission, SubscriptionQuery, SubscriptionState,
+};
 mod usage;
 mod volatile;
 pub use usage::StoredConversationUsage;
@@ -106,13 +112,14 @@ pub use schedule::{
 };
 pub use session::{
     ApprovalModeChange, ArchiveChange, ForkedAttachmentReference, ForkedSessionCommand,
-    MessageFeedbackChange, ModelChange, NewStoredSession, ReasoningEffortChange, SessionDeletion,
-    SessionFork, SessionHistoryClear, SessionHistoryClearResult, SessionHistoryCompactionFinish,
-    SessionHistoryCompactionFinishKind, SessionHistoryCompactionPreparation,
-    SessionHistoryCompactionPreparationResult, SessionPinnedChange, SessionProxyChange,
-    SessionProxyState, SessionRole, SessionTitleChange, SessionTitleGenerationCommit,
-    SessionTitleGenerationCommitResult, StoredConversationState, StoredMessageFeedback,
-    StoredSession, StoredSessionFork, StoredSessionLifecycle, StoredSessionUsage, VariantChange,
+    IdleWorkSession, IdleWorkSessionQuery, MessageFeedbackChange, ModelChange, NewStoredSession,
+    ReasoningEffortChange, SessionDeletion, SessionFork, SessionHistoryClear,
+    SessionHistoryClearResult, SessionHistoryCompactionFinish, SessionHistoryCompactionFinishKind,
+    SessionHistoryCompactionPreparation, SessionHistoryCompactionPreparationResult,
+    SessionPinnedChange, SessionProxyChange, SessionProxyState, SessionRole, SessionTitleChange,
+    SessionTitleGenerationCommit, SessionTitleGenerationCommitResult, StoredConversationState,
+    StoredMessageFeedback, StoredSession, StoredSessionFork, StoredSessionLifecycle,
+    StoredSessionUsage, VariantChange,
 };
 pub(crate) use volatile::VolatileRuntimeStore;
 pub use work_plan::{

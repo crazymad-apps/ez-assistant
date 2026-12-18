@@ -261,6 +261,22 @@ pub struct ArchiveChange {
     pub changed_at_ms: i64,
 }
 
+/// 按最近活动时间升序取闲置工作会话的一页。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct IdleWorkSessionQuery {
+    pub updated_before_ms: i64,
+    /// 上一页的最后一项；首页为空。
+    pub after: Option<IdleWorkSession>,
+    pub limit: u32,
+}
+
+/// 一个活动但近期没有执行的工作会话；是否真正空闲由 Runtime 判断。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct IdleWorkSession {
+    pub session_id: SessionId,
+    pub updated_at_ms: i64,
+}
+
 /// 显式设置普通 Session 的代理终态；不使用 toggle 或修订号。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SessionProxyChange {

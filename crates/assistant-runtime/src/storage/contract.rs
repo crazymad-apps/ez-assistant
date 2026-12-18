@@ -577,6 +577,35 @@ pub trait RuntimeStore: Send + Sync {
         commit: crate::MatterDigestCommit,
     ) -> StoreFuture<'_, Option<crate::AcceptedInput>>;
 
+    /// 读取订阅及其待送达情况。
+    fn subscriptions(
+        &self,
+        query: crate::SubscriptionQuery,
+    ) -> StoreFuture<'_, Vec<crate::SubscriptionState>>;
+
+    /// 新建、修改或删除订阅；目标订阅不存在，或新建时助理已删除则返回 `false`。
+    fn save_subscription(&self, change: crate::SubscriptionChange) -> StoreFuture<'_, bool>;
+
+    /// 去重并保存一个事件，返回后事件已可靠落库。
+    fn accept_subscription_event(
+        &self,
+        event: crate::NewSubscriptionEvent,
+    ) -> StoreFuture<'_, crate::SubscriptionEventAdmission>;
+
+    /// 按收到的先后读取待送达事件。
+    fn pending_subscription_events(
+        &self,
+        id: assistant_protocol::SubscriptionId,
+        limit: u32,
+    ) -> StoreFuture<'_, Vec<crate::PendingSubscriptionEvent>>;
+
+    /// 在同一事务中写入合并消息并把所含事件标记为已送达。
+    /// 订阅已停用或删除、任一事件不再待送达时不写入，返回 `None`。
+    fn commit_subscription_batch(
+        &self,
+        batch: crate::SubscriptionBatch,
+    ) -> StoreFuture<'_, Option<crate::AcceptedInput>>;
+
     /// 按条件读取内置群；`All` 按最近消息倒序。
     fn assistant_groups(
         &self,
@@ -652,6 +681,34 @@ pub trait RuntimeStore: Send + Sync {
         scope: crate::PinnedMemoryScope,
         mutation: PinnedMemoryMutation,
     ) -> StoreFuture<'_, PinnedMemoryMutationResult>;
+
+    /// 原子清空一个范围的全部条目并递增其集合修订，返回清空后的集合。
+    fn clear_pinned_memories(
+        &self,
+        scope: crate::PinnedMemoryScope,
+    ) -> StoreFuture<'_, crate::PinnedMemoryCollection>;
+
+    /// 登记一条助理记忆变更申请：联系人须属于该助理；相同的待处理申请返回已有申请，
+    /// 该联系人待处理申请达到上限时不登记。
+    fn submit_memory_request(
+        &self,
+        request: crate::StoredMemoryRequest,
+    ) -> StoreFuture<'_, crate::MemoryRequestSubmission>;
+
+    /// 列出助理的待处理申请，按提出时间排序。
+    fn list_memory_requests(
+        &self,
+        assistant_id: assistant_protocol::AssistantId,
+    ) -> StoreFuture<'_, Vec<crate::StoredMemoryRequest>>;
+
+    /// 处理一条申请：应用时在助理范围执行变更并删除申请，同一事务；变更冲突时申请保留。
+    /// 申请不存在时返回 InvalidInput。
+    fn resolve_memory_request(
+        &self,
+        assistant_id: assistant_protocol::AssistantId,
+        request_id: String,
+        resolution: crate::MemoryRequestResolution,
+    ) -> StoreFuture<'_, Option<PinnedMemoryMutationResult>>;
 
     /// 按 canonical path 幂等登记或恢复 Workspace。
     fn register_workspace(
@@ -968,6 +1025,13 @@ pub trait RuntimeStore: Send + Sync {
 
     /// 原子切换 Session 归档状态；正文和运行历史保持不变。
     fn set_session_archive(&self, change: ArchiveChange) -> StoreFuture<'_, ()>;
+
+    /// 跨助理返回早于给定时间的活动工作会话，按（最近活动时间，ID）升序。
+    /// 不含定时执行会话、协作会话和删除中助理的会话。
+    fn idle_work_sessions(
+        &self,
+        query: crate::IdleWorkSessionQuery,
+    ) -> StoreFuture<'_, Vec<crate::IdleWorkSession>>;
 
     /// 显式设置普通 Session 的主控代理终态。
     fn set_session_proxy(&self, change: SessionProxyChange) -> StoreFuture<'_, ()>;

@@ -13,6 +13,8 @@ use assistant_protocol::{
 pub(super) struct ExecutionSettings {
     pub(super) model: Option<assistant_protocol::ModelSelection>,
     pub(super) capabilities: AssistantCapabilities,
+    /// 主人为该模型选择的思考强度，尚未按模型能力收窄。
+    pub(super) reasoning_effort: Option<assistant_protocol::ReasoningEffortKey>,
     pub(super) reception_mode: Option<AssistantReceptionMode>,
 }
 
@@ -57,18 +59,22 @@ pub(super) async fn for_session(
         .as_ref()
         .and_then(|scheduled| scheduled.capabilities_override.as_ref())
     {
-        let model = match session.assistant_id.as_ref() {
+        let (model, reasoning_effort) = match session.assistant_id.as_ref() {
             Some(id) => {
                 let assistant = lookup_assistant(store, AssistantLookup::Id(id.clone()))
                     .await?
                     .ok_or(RuntimeError::AssistantNotFound)?;
                 let settings = assistant.item.assistant;
-                settings.work_model_selection.or(settings.model_selection)
+                match settings.work_model_selection {
+                    Some(model) => (Some(model), settings.work_reasoning_effort),
+                    None => (settings.model_selection, settings.reasoning_effort),
+                }
             }
-            None => None,
+            None => (None, None),
         };
         return Ok(Some(ExecutionSettings {
             model,
+            reasoning_effort,
             capabilities: capabilities.clone(),
             reception_mode: None,
         }));
@@ -94,13 +100,16 @@ pub(super) async fn load(
         .ok_or(RuntimeError::AssistantNotFound)?;
     let settings = assistant.item.assistant;
     // 工作会话和助理的定时任务使用工作模型，聊天使用聊天模型。
-    let model = settings
-        .work_model_selection
-        .filter(|_| role != SessionRole::Controller)
-        .or(settings.model_selection);
+    let (model, reasoning_effort) = match settings.work_model_selection {
+        Some(model) if role != SessionRole::Controller => {
+            (Some(model), settings.work_reasoning_effort)
+        }
+        _ => (settings.model_selection, settings.reasoning_effort),
+    };
     let Some(contact_id) = contact_id else {
         return Ok(Some(ExecutionSettings {
             model,
+            reasoning_effort,
             capabilities: settings.capabilities,
             reception_mode: None,
         }));
@@ -142,6 +151,7 @@ pub(super) async fn load(
     };
     Ok(Some(ExecutionSettings {
         model,
+        reasoning_effort,
         capabilities,
         reception_mode: Some(reception_mode),
     }))
@@ -157,6 +167,14 @@ pub(super) fn strip_contact_unsafe_tools(mut tools: ToolSetSnapshot) -> ToolSetS
         "recall_memory",
         "submit_feedback",
     ] {
+        tools = tools.without_tool(name);
+    }
+    tools
+}
+
+/// 有分身记忆的接待会话：记忆工具绑定本联系人范围，仍移除历史召回与反馈。
+pub(super) fn strip_contact_recall(mut tools: ToolSetSnapshot) -> ToolSetSnapshot {
+    for name in ["recall_memory", "submit_feedback"] {
         tools = tools.without_tool(name);
     }
     tools

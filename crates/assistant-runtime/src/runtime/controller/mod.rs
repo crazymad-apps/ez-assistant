@@ -176,6 +176,9 @@ impl ControllerToolCoordinator {
                 status: "already_accepted",
             });
         }
+        if let Some(delivery) = &work {
+            delivery.runtime.reactivate_work_session(target).await?;
+        }
         target.ensure_active()?;
         let history = crate::runtime::load_identity_history(self.store.as_ref(), target).await?;
         let (variant, input_id) = {

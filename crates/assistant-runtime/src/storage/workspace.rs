@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use assistant_protocol::{AttachmentId, SessionId, WorkspaceId};
+use assistant_protocol::{AssistantId, AttachmentId, SessionId, WorkspaceId};
 
 use super::{AcceptedInput, NewStoredInput, NewStoredSession, StoredGoal, StoredSession};
 
@@ -40,6 +40,8 @@ pub struct StoredWorkspace {
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
     pub removed_at_ms: Option<i64>,
+    /// 新建它的助理；助理删除时置空。
+    pub created_by: Option<AssistantId>,
 }
 
 impl StoredWorkspace {
@@ -140,6 +142,9 @@ fn safe_attachment_display_name(name: &str) -> String {
 }
 
 /// Runtime 请求 Store 登记或按 canonical path 恢复 Workspace。
+///
+/// 主目录已登记时，主人的登记覆盖名称与附加目录并恢复已移除的记录；助理的登记
+/// （`created_by` 非空）原样返回已有记录，不修改也不恢复，由调用方按生命周期处理。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NewWorkspaceRegistration {
     pub workspace_id: WorkspaceId,
@@ -147,6 +152,7 @@ pub struct NewWorkspaceRegistration {
     pub requested_primary_directory: Option<String>,
     pub requested_additional_directories: Vec<String>,
     pub changed_at_ms: i64,
+    pub created_by: Option<AssistantId>,
 }
 
 /// Runtime 请求 Store 更新一条 Workspace 的完整当前元数据。

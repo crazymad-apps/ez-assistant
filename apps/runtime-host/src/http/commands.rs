@@ -617,6 +617,24 @@ async fn dispatch_runtime(
             ),
             false,
         ),
+        RuntimeCommand::ListAssistantMemoryRequests(request) => (
+            RuntimeCommandResult::ListAssistantMemoryRequests(
+                runtime.list_assistant_memory_requests(request).await?,
+            ),
+            false,
+        ),
+        RuntimeCommand::ResolveAssistantMemoryRequest(request) => (
+            RuntimeCommandResult::ResolveAssistantMemoryRequest(
+                runtime.resolve_assistant_memory_request(request).await?,
+            ),
+            false,
+        ),
+        RuntimeCommand::ClearContactMemories(request) => (
+            RuntimeCommandResult::ClearContactMemories(
+                runtime.clear_contact_memories(request).await?,
+            ),
+            false,
+        ),
         RuntimeCommand::ResolveAssistantConfirmation(request) => (
             RuntimeCommandResult::ResolveAssistantConfirmation(
                 services
@@ -1186,6 +1204,34 @@ async fn dispatch_runtime(
         ),
         RuntimeCommand::ListWorkspaces(request) => (
             RuntimeCommandResult::ListWorkspaces(runtime.list_workspaces(request).await?),
+            false,
+        ),
+        RuntimeCommand::ListSubscriptions(request) => (
+            RuntimeCommandResult::ListSubscriptions(runtime.list_subscriptions(request).await?),
+            false,
+        ),
+        RuntimeCommand::CreateSubscription(request) => (
+            RuntimeCommandResult::CreateSubscription(runtime.create_subscription(request).await?),
+            false,
+        ),
+        RuntimeCommand::UpdateSubscription(request) => (
+            RuntimeCommandResult::UpdateSubscription(runtime.update_subscription(request).await?),
+            false,
+        ),
+        RuntimeCommand::SetSubscriptionEnabled(request) => (
+            RuntimeCommandResult::SetSubscriptionEnabled(
+                runtime.set_subscription_enabled(request).await?,
+            ),
+            false,
+        ),
+        RuntimeCommand::ResetSubscriptionToken(request) => (
+            RuntimeCommandResult::ResetSubscriptionToken(
+                runtime.reset_subscription_token(request).await?,
+            ),
+            false,
+        ),
+        RuntimeCommand::DeleteSubscription(request) => (
+            RuntimeCommandResult::DeleteSubscription(runtime.delete_subscription(request).await?),
             false,
         ),
         RuntimeCommand::ListSchedules(request) => (

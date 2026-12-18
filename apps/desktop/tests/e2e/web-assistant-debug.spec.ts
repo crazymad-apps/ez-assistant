@@ -71,6 +71,11 @@ test('助理调试图谱显示主控、工作会话与助理间来往', async ({
   const view = page.getByRole('region', { name: '助理调试' });
   await expect(view.getByRole('heading', { name: '调试 · F02 采购' })).toBeVisible();
   await expect(view.getByRole('region', { name: '主控' }).getByText('F02 采购')).toBeVisible();
+  // v0.37.2 F04：工作会话按工作区收起，展开后才显示。
+  const group = view.getByRole('region', { name: '工作会话' }).getByRole('button', { name: /临时工作/ });
+  await expect(group).toHaveAttribute('aria-expanded', 'false');
+  await expect(view.getByText('F02 报价核对')).toHaveCount(0);
+  await group.click();
   await expect(view.getByRole('region', { name: '工作会话' }).getByText('F02 报价核对')).toBeVisible();
   const edge = view.getByRole('button', { name: /^请求 1\/0 · 答复 0\/1/ });
   await expect(edge).toBeVisible();
@@ -123,7 +128,8 @@ test('助理调试图谱显示主控、工作会话与助理间来往', async ({
   // M3：工作会话详情显示派工、工具调用与结果；空闲时可清空，清空后上下文为空、标题与归属保留。
   await view.getByRole('region', { name: '工作会话' }).getByRole('button', { name: /F02 报价核对/ }).click();
   await expect(detail.getByRole('heading', { name: 'F02 报价核对' })).toBeVisible();
-  await expect(detail.getByText('F02_PURCHASE 报价核对完成')).toBeVisible();
+  // 交付改由 report_to_controller 完成，正文不再重复结论；派工内容可直接看到。
+  await expect(detail.getByText('F02_PURCHASE 核对税率')).toBeVisible();
   await detail.getByRole('button', { name: '处理过程' }).last().click();
   await expect(detail.getByRole('button', { name: /^工具调用：/ }).first()).toBeVisible();
   await page.screenshot({ path: info.outputPath('debug-work.png'), animations: 'disabled' });
@@ -146,4 +152,67 @@ test('助理调试图谱显示主控、工作会话与助理间来往', async ({
 
   await view.getByRole('button', { name: '返回私聊', exact: true }).click();
   await expect(page.getByRole('region', { name: '助理私聊' })).toBeVisible();
+});
+
+/** v0.37.2 F04：助理创建的工作区在协作模式带标记，调试视图按工作区展开（C7、C8）。 */
+test('工作会话按工作区展开，助理创建的项目带标记', async ({ page }, info) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { assistant_id } = await command('create_assistant', { name: 'F04 编辑', idempotency_key: 'f04-editor' });
+  await page.addInitScript(() => localStorage.setItem('ez-assistant:assistant-debug', 'true'));
+  await login(page);
+  await page.getByRole('radio', { name: '助理模式' }).click();
+  await page.getByRole('navigation', { name: '助理列表' }).getByRole('button', { name: /F04 编辑/ }).click();
+  const input = page.getByRole('textbox', { name: '输入消息', exact: true });
+  await input.fill('F04_PROJECT 新项目');
+  await input.press('Enter');
+  const read = () => command('get_assistant_debug_graph', { assistant_id });
+  await expect.poll(async () => (await read()).workspaces.length, { timeout: 30_000 }).toBe(1);
+  const toggle = page.getByRole('button', { name: '展开助理信息' });
+  if (await toggle.count()) await toggle.click();
+  await page.locator('aside[aria-label="助理信息"]').getByRole('button', { name: '调试', exact: true }).click();
+
+  const view = page.getByRole('region', { name: '助理调试' });
+  const work = view.getByRole('region', { name: '工作会话' });
+  const card = work.getByRole('button', { name: /F04 方屿/ });
+  await expect(card).toHaveAttribute('aria-expanded', 'false');
+  await expect(work.getByText('F04 大纲')).toHaveCount(0);
+  await expect.poll(async () => (await read()).sessions.every((item: { summary: { active_run_id: string | null } }) => !item.summary.active_run_id)).toBe(true);
+  await view.getByRole('button', { name: '收起助理信息' }).click();
+  await page.screenshot({ path: info.outputPath('workspace-collapsed.png'), animations: 'disabled' });
+  const scale = await view.getByLabel('当前比例').textContent();
+  await card.click();
+  await expect(work.getByText('F04 大纲')).toBeVisible();
+  await expect(view.getByLabel('当前比例')).toHaveText(scale!);
+  await page.screenshot({ path: info.outputPath('workspace-expanded.png'), animations: 'disabled' });
+  await work.getByRole('button', { name: /F04 大纲/ }).click();
+  const detail = view.getByRole('region', { name: '会话详情' });
+  await expect(detail.getByRole('heading', { name: 'F04 大纲' })).toBeVisible();
+  await detail.getByRole('button', { name: '图谱' }).click();
+  await expect(card).toHaveAttribute('aria-expanded', 'true');
+
+  // 协作模式的项目列表带标记，悬停说明创建者；删除助理后项目保留、标记消失。
+  await page.getByRole('radio', { name: '协作模式' }).click();
+  const project = page.getByRole('button', { name: /F04 方屿 助理创建/ });
+  await expect(project).toBeVisible();
+  await expect(project.getByText('助理创建')).toHaveAttribute('title', '由助理“F04 编辑”创建');
+  await page.screenshot({ path: info.outputPath('workspace-marker.png'), animations: 'disabled' });
+
+  // 主人移除项目后，调试视图仍按原名称分组并标注。
+  const workspace_id = (await read()).workspaces[0].workspace_id;
+  await command('remove_workspace', { workspace_id });
+  await expect(project).toHaveCount(0);
+  await page.getByRole('radio', { name: '助理模式' }).click();
+  const reopened = page.getByRole('button', { name: '展开助理信息' });
+  if (await reopened.count()) await reopened.click();
+  await page.locator('aside[aria-label="助理信息"]').getByRole('button', { name: '调试', exact: true }).click();
+  await expect(card).toContainText('已移除');
+  await page.screenshot({ path: info.outputPath('workspace-removed.png'), animations: 'disabled' });
+
+  await command('restore_workspace', { workspace_id });
+  const { confirmation_token } = await command('prepare_delete_assistant', { assistant_id });
+  await command('delete_assistant', { assistant_id, confirmation_token });
+  await page.getByRole('radio', { name: '协作模式' }).click();
+  await expect(page.getByRole('button', { name: /F04 方屿/ }).first()).toBeVisible();
+  await expect(page.getByText('助理创建')).toHaveCount(0);
 });

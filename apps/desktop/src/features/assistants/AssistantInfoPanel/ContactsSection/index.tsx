@@ -11,6 +11,9 @@ import { InlineIconButton } from '../../../../components/InlineIconButton';
 import { useRootStore } from '../../../../stores/RootStoreContext';
 import { failureMessage } from '../../AssistantStore';
 import { platformName } from '../ChannelsSection/display';
+import { ContactMemoryView } from '../ContactMemoryView';
+import { PlanList, type PlanListText } from '../SchedulesSection';
+import { SubscriptionList } from '../SubscriptionsSection';
 import { GroupsSection } from '../GroupsSection';
 import panelStyles from '../index.module.scss';
 import styles from './index.module.scss';
@@ -150,6 +153,20 @@ function captureAnchor(el: HTMLDivElement): Pick<ScrollSnapshot, 'anchor' | 'off
   };
 }
 
+const TAB_LABELS = { records: '接待记录', memory: '分身记忆', schedules: '定时任务', subscriptions: '订阅' } as const;
+
+/** 分身为这位联系人（或这个群）建立的定时任务；主人只能暂停、恢复或删除（v0.37.2 F02）。 */
+function contactScheduleText(group: boolean): PlanListText {
+  const who = group ? '这个群' : '这位联系人';
+  return {
+    noun: '任务',
+    title: '定时任务',
+    empty: `分身还没有为${who}建立定时任务`,
+    note: `任务由${who}通过对话交给分身；修改内容需${who}重新提出。`,
+    removed: '分身不会再按此任务执行。',
+  };
+}
+
 /** 某位联系人或某个群的接待记录，只读；打开时滚到底部，上滑近顶懒加载更早分页。 */
 export const ContactChatView = observer(function ContactChatView({
   item,
@@ -168,6 +185,8 @@ export const ContactChatView = observer(function ContactChatView({
   const [loading_older, setLoadingOlder] = useState(false);
   const [error, setError] = useState('');
   const [older_error, setOlderError] = useState('');
+  // 接待记录、分身记忆、定时任务与订阅四页；记录区切走时只隐藏，保留滚动位置与已读分页。
+  const [tab, setTab] = useState<keyof typeof TAB_LABELS>('records');
   const scroller = useRef<HTMLDivElement>(null);
   const scope = useRef(0);
   const latest_req = useRef(0);
@@ -198,6 +217,7 @@ export const ContactChatView = observer(function ContactChatView({
     setLoadingOlder(false);
     setError('');
     setOlderError('');
+    setTab('records');
   }, [client, item.assistant_id, contact.contact_id]);
 
   const loadLatest = useCallback(async () => {
@@ -341,14 +361,64 @@ export const ContactChatView = observer(function ContactChatView({
     }
   };
 
+  const title =
+    tab === 'records'
+      ? `与「${contact.display_name}」的接待记录`
+      : tab === 'memory'
+        ? `「${contact.display_name}」的分身记忆`
+        : `「${contact.display_name}」的${TAB_LABELS[tab]}`;
   return (
     <div className={panelStyles.subview}>
       <header className={`${panelStyles.subview_header} ${styles.records_header}`}>
         <InlineIconButton icon="chevron-left" label="返回助理信息" onClick={back} />
-        <h2 title={`与「${contact.display_name}」的接待记录`}>与「{contact.display_name}」的接待记录</h2>
-        <span className={styles.readonly_badge}>只读</span>
+        <h2 title={title}>{title}</h2>
+        {tab === 'records' && <span className={styles.readonly_badge}>只读</span>}
       </header>
-      <div ref={scroller} className={`${panelStyles.scroll} ${styles.records_scroll}`} onScroll={handleScroll}>
+      <div className={panelStyles.segments} role="tablist" aria-label="联系人详情">
+        {(['records', 'memory', 'schedules', 'subscriptions'] as const).map((value) => (
+          <button
+            key={value}
+            type="button"
+            role="tab"
+            aria-selected={tab === value}
+            className={panelStyles.segment}
+            onClick={() => setTab(value)}
+          >
+            {TAB_LABELS[value]}
+          </button>
+        ))}
+      </div>
+      {tab === 'memory' && <ContactMemoryView key={contact.contact_id} item={item} contact={contact} />}
+      {tab === 'schedules' && (
+        <div className={panelStyles.scroll}>
+          <section className={panelStyles.section} aria-label="定时任务">
+            <PlanList
+              key={contact.contact_id}
+              owner={{ kind: 'contact', assistant_id: item.assistant_id, contact_id: contact.contact_id }}
+              refresh={revision}
+              text={contactScheduleText(!!contact.group_reception)}
+            />
+          </section>
+        </div>
+      )}
+      {tab === 'subscriptions' && (
+        <div className={panelStyles.scroll}>
+          <section className={panelStyles.section} aria-label="订阅">
+            <SubscriptionList
+              key={contact.contact_id}
+              assistant_id={item.assistant_id}
+              contact_id={contact.contact_id}
+              empty={`本机程序可以通过订阅把事件推送给${contact.group_reception ? '这个群' : '这位联系人'}的分身`}
+            />
+          </section>
+        </div>
+      )}
+      <div
+        ref={scroller}
+        hidden={tab !== 'records'}
+        className={`${panelStyles.scroll} ${styles.records_scroll}`}
+        onScroll={handleScroll}
+      >
         {error ? (
           <p role="alert" className={panelStyles.error}>
             {error}

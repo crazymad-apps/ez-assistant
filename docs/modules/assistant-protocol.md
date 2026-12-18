@@ -623,3 +623,8 @@ RuntimeHostHealth 增加可选 progress（completed／total），既有启动阶
   （改名、`add`、`remove`）、`delete_assistant_group`、`get_assistant_group_chat`（与私聊相同，按序号倒序分页）、
   `send_assistant_group_message`（M0 只收文字，M1 起可带 `POST /assistant-groups/{group_id}/files` 上传的文件）。事件：`AssistantGroupsChanged`、`AssistantGroupChatChanged`。
 - 群消息与私聊消息共用 `AssistantMessageId`，群消息 ID 以 `gim_` 开头。TS 由 Rust 导出器生成。
+
+## v0.37.2 F04 助理工作区
+
+- `WorkspaceSummary.created_by_assistant_id` 可选，主人创建或创建它的助理已删除时为空。
+- `AssistantDebugGraph.workspaces` 只列图谱会话用到的工作区（名称与是否已移除），`serde(default)`，旧 Host 缺省为空。

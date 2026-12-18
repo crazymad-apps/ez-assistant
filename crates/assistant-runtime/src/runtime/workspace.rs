@@ -1,10 +1,10 @@
 //! Workspace Registry 的业务命令与 Session 绑定查询。
 
 use assistant_protocol::{
-    GetWorkspaceRequest, GetWorkspaceResult, ListWorkspacesRequest, ListWorkspacesResult,
-    RegisterWorkspaceRequest, RegisterWorkspaceResult, RemoveWorkspaceRequest,
-    RemoveWorkspaceResult, RestoreWorkspaceRequest, RestoreWorkspaceResult, UpdateWorkspaceRequest,
-    UpdateWorkspaceResult, WorkspaceId,
+    AssistantId, GetWorkspaceRequest, GetWorkspaceResult, ListWorkspacesRequest,
+    ListWorkspacesResult, RegisterWorkspaceRequest, RegisterWorkspaceResult,
+    RemoveWorkspaceRequest, RemoveWorkspaceResult, RestoreWorkspaceRequest, RestoreWorkspaceResult,
+    UpdateWorkspaceRequest, UpdateWorkspaceResult, WorkspaceId,
 };
 
 use super::AssistantRuntime;
@@ -16,6 +16,8 @@ use crate::{
 
 const MAX_WORKSPACE_LABEL_CHARS: usize = 80;
 const MAX_WORKSPACE_DIRECTORIES: usize = 16;
+/// 每个助理新建且仍可用的工作区上限。
+const MAX_ASSISTANT_WORKSPACES: usize = 50;
 
 impl AssistantRuntime {
     /// 按 canonical path 幂等登记 Workspace；重新登记已移除路径会恢复原 ID。
@@ -31,16 +33,92 @@ impl AssistantRuntime {
             request.primary_directory,
             request.additional_directories,
         )?;
-        let workspace_id = self.allocate_workspace_id()?;
-        let stored = self
-            .store
-            .register_workspace(NewWorkspaceRegistration {
-                workspace_id: workspace_id.clone(),
+        let (stored, restored) = self
+            .commit_workspace_registration(NewWorkspaceRegistration {
+                workspace_id: self.allocate_workspace_id()?,
                 label,
                 requested_primary_directory: primary_directory,
                 requested_additional_directories: additional_directories,
                 changed_at_ms: super::now_ms()?,
+                created_by: None,
             })
+            .await?;
+        Ok(RegisterWorkspaceResult {
+            workspace: summary(&stored),
+            restored,
+        })
+    }
+
+    /// 助理新建工作区（v0.37.2 F04）：同一 ID 重放时返回原工作区；目录已登记时原样复用，
+    /// 主人移除过的不恢复。
+    pub(super) async fn register_assistant_workspace(
+        &self,
+        workspace_id: WorkspaceId,
+        owner: AssistantId,
+        label: String,
+        directory: Option<String>,
+    ) -> RuntimeResult<StoredWorkspace> {
+        let _mutation = self.workspace_mutation_gate.lock().await;
+        if let Ok(existing) = self.workspace(&workspace_id) {
+            return Ok(existing);
+        }
+        let (label, primary_directory, additional_directories) =
+            validate_workspace_form(label, directory, Vec::new())?;
+        let created = self
+            .workspaces
+            .read()
+            .map_err(|_| RuntimeError::InternalStateUnavailable {
+                component: "workspace registry",
+            })?
+            .values()
+            .filter(|workspace| {
+                workspace.created_by.as_ref() == Some(&owner)
+                    && workspace.lifecycle == StoredWorkspaceLifecycle::Active
+            })
+            .count();
+        if created >= MAX_ASSISTANT_WORKSPACES {
+            return Err(RuntimeError::InvalidRequest {
+                reason: "you already created 50 workspaces; reuse one from list_workspaces or ask your owner to remove unused ones",
+            });
+        }
+        Ok(self
+            .commit_workspace_registration(NewWorkspaceRegistration {
+                workspace_id,
+                label,
+                requested_primary_directory: primary_directory,
+                requested_additional_directories: additional_directories,
+                changed_at_ms: super::now_ms()?,
+                created_by: Some(owner),
+            })
+            .await?
+            .0)
+    }
+
+    /// 助理删除后，内存中的工作区随存储去掉创建者；项目与文件保留。
+    pub(super) fn clear_workspace_creator(&self, owner: &AssistantId) {
+        let mut changed = Vec::new();
+        if let Ok(mut workspaces) = self.workspaces.write() {
+            for workspace in workspaces.values_mut() {
+                if workspace.created_by.as_ref() == Some(owner) {
+                    workspace.created_by = None;
+                    changed.push(workspace.workspace_id.clone());
+                }
+            }
+        }
+        for workspace_id in changed {
+            self.publish(assistant_protocol::RuntimeEvent::WorkspaceChanged { workspace_id });
+        }
+    }
+
+    /// 写入登记并更新内存与权限范围，返回工作区及是否恢复了已移除的记录。调用方已持工作区变更锁。
+    async fn commit_workspace_registration(
+        &self,
+        registration: NewWorkspaceRegistration,
+    ) -> RuntimeResult<(StoredWorkspace, bool)> {
+        let workspace_id = registration.workspace_id.clone();
+        let stored = self
+            .store
+            .register_workspace(registration)
             .await
             .map_err(|source| {
                 if source.kind() == StoreErrorKind::ResourceUnavailable {
@@ -51,6 +129,12 @@ impl AssistantRuntime {
                     RuntimeError::from_store("register workspace", source)
                 }
             })?;
+        // 只有助理登记会原样得到已移除的记录。
+        if stored.lifecycle == StoredWorkspaceLifecycle::Removed {
+            return Err(RuntimeError::WorkspaceRemoved {
+                workspace_id: stored.workspace_id,
+            });
+        }
         let restored = self
             .workspaces
             .read()
@@ -62,25 +146,21 @@ impl AssistantRuntime {
         self.permission_coordinator
             .register_scope(PermissionFileScope::Workspace(stored.workspace_id.clone()))
             .await?;
-        let projection = summary(&stored);
         self.event_sender.publish_transition(|| {
             self.workspaces
                 .write()
                 .map_err(|_| RuntimeError::InternalStateUnavailable {
                     component: "workspace registry",
                 })?
-                .insert(stored.workspace_id.clone(), stored);
+                .insert(stored.workspace_id.clone(), stored.clone());
             Ok((
                 (),
                 Some(assistant_protocol::RuntimeEvent::WorkspaceChanged {
-                    workspace_id: projection.workspace_id.clone(),
+                    workspace_id: stored.workspace_id.clone(),
                 }),
             ))
         })?;
-        Ok(RegisterWorkspaceResult {
-            workspace: projection,
-            restored,
-        })
+        Ok((stored, restored))
     }
 
     /// 更新 Workspace 当前元数据；已创建 Session 的环境与 System Prompt 不参与此次变更。

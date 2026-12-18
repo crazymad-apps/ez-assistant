@@ -53,7 +53,11 @@ struct CreateInput {
 }
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct ListInput {}
+struct ListInput {
+    /// Also return the 20 most recently archived sessions.
+    #[serde(default)]
+    include_archived: bool,
+}
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ArchiveInput {
@@ -141,7 +145,7 @@ struct SendResolved {
     interrupt: bool,
 }
 
-fn facts<T: Serialize>(value: T) -> Result<ToolResolution<T>, ToolError> {
+pub(super) fn facts<T: Serialize>(value: T) -> Result<ToolResolution<T>, ToolError> {
     let semantic =
         serde_json::to_value(&value).map_err(|_| ToolError::invalid_input("invalid arguments"))?;
     Ok(ToolResolution::with_facts(
@@ -150,7 +154,7 @@ fn facts<T: Serialize>(value: T) -> Result<ToolResolution<T>, ToolError> {
         semantic,
     ))
 }
-fn tool_error(error: RuntimeError) -> ToolError {
+pub(super) fn tool_error(error: RuntimeError) -> ToolError {
     ToolError::execution(error.to_protocol_info().message)
 }
 fn call_id(context: &ToolContext) -> Result<ToolCallId, ToolError> {
@@ -159,7 +163,7 @@ fn call_id(context: &ToolContext) -> Result<ToolCallId, ToolError> {
         .ok_or_else(|| ToolError::execution("missing tool call identity"))?;
     ToolCallId::new(id.as_str()).map_err(|_| ToolError::invalid_input("invalid tool call identity"))
 }
-fn receipt(
+pub(super) fn receipt(
     controller: &WorkController,
     context: &ToolContext,
     tool: &str,
@@ -188,7 +192,7 @@ impl Tool for Create {
         ToolName::new("create_work_session").expect("static tool name")
     }
     fn description(&self) -> String {
-        "Create an empty work session for this assistant, only for a task unrelated to existing sessions or that must run in parallel; continue related work (revisions, follow-ups, next steps on its files) in the session that did it with send_to_work_session. Optionally select an equipped specialist by exact name and source. Send its first task separately.".into()
+        "Create an empty work session for this assistant, only for a task unrelated to existing sessions or that must run in parallel; continue related work (revisions, follow-ups, next steps on its files) in the session that did it with send_to_work_session. Without workspace_id the session gets its own private directory; sessions given the same workspace_id share that project's directory and AGENTS.md. Optionally select an equipped specialist by exact name and source. Send its first task separately.".into()
     }
     fn resolve(&self, input: CreateInput) -> Result<ToolResolution<CreateInput>, ToolError> {
         facts(input)
@@ -218,18 +222,27 @@ impl Tool for Create {
 impl Tool for List {
     type Input = ListInput;
     type ResolvedInput = ListInput;
-    type Output = Vec<super::WorkSummary>;
+    type Output = super::WorkList;
     fn name(&self) -> ToolName {
         ToolName::new("list_work_sessions").expect("static tool name")
     }
     fn description(&self) -> String {
-        "List this assistant's active work sessions, running flag, queue length and pending questions. A null field means that detail could not be read. An empty question list means there are no pending questions.".into()
+        "List this assistant's active work sessions, running flag, queue length and pending questions. A null field means that detail could not be read. An empty question list means there are no pending questions. Sessions idle for 7 days are archived automatically; archived_count says how many are archived (200 means at least that many), and include_archived also lists the 20 archived most recently, so you can continue earlier work there.".into()
     }
     fn resolve(&self, input: ListInput) -> Result<ToolResolution<ListInput>, ToolError> {
         facts(input)
     }
-    fn execute<'a>(&'a self, _: ListInput, _: ToolContext) -> ToolExecuteFuture<'a, Self::Output> {
-        Box::pin(async move { self.0.list().await.map_err(tool_error) })
+    fn execute<'a>(
+        &'a self,
+        input: ListInput,
+        _: ToolContext,
+    ) -> ToolExecuteFuture<'a, Self::Output> {
+        Box::pin(async move {
+            self.0
+                .list(input.include_archived)
+                .await
+                .map_err(tool_error)
+        })
     }
 }
 impl Tool for Archive {
@@ -240,7 +253,7 @@ impl Tool for Archive {
         ToolName::new("archive_work_session").expect("static tool name")
     }
     fn description(&self) -> String {
-        "Archive one of this assistant's work sessions and stop its ongoing work.".into()
+        "Archive one of this assistant's work sessions and stop its ongoing work. Use it for sessions you no longer need; their conversation and files are kept, and sending a task restores the session along with any tasks still queued in it.".into()
     }
     fn resolve(&self, input: ArchiveInput) -> Result<ToolResolution<SessionId>, ToolError> {
         facts(session_id(input.session_id)?)
@@ -272,7 +285,7 @@ impl Tool for SendTask {
         ToolName::new("send_to_work_session").expect("static tool name")
     }
     fn description(&self) -> String {
-        "Send a task to an owned work session, optionally with files. Prefer the session that did related earlier work: it keeps its files and context after finishing. The work session pursues each task as a goal on its own until it is done or blocked. A message sent while it is working takes effect at its next step; use interrupt to stop the current step and redirect at once.".into()
+        "Send a task to an owned work session, optionally with files. Prefer the session that did related earlier work: it keeps its files and context after finishing. The work session pursues each task as a goal on its own until it is done or blocked. A message sent while it is working takes effect at its next step; use interrupt to stop the current step and redirect at once. Sending to an archived session restores it.".into()
     }
     fn resolve(&self, input: SendInput) -> Result<ToolResolution<SendResolved>, ToolError> {
         let runtime = self.controller.runtime().map_err(tool_error)?;
@@ -387,14 +400,20 @@ pub(in crate::runtime) fn work_tool_set(
     resources: Option<Arc<dyn crate::ArtifactFiles>>,
     restricted: bool,
     restricted_requests: bool,
-    include_peers: bool,
+    main_assistant: bool,
 ) -> Result<ToolSetSnapshot, agent_tools::RegisterToolError> {
     let mut registry = ToolRegistry::new();
     registry.register(Create(controller.clone()))?;
     registry.register(List(controller.clone()))?;
     registry.register(Archive(controller.clone()))?;
     registry.register(Answer(controller.clone()))?;
-    if include_peers {
+    // 助理间通信与工作区只给助理主控，分身不可见。
+    if main_assistant {
+        registry.register(super::workspaces::List(controller.clone()))?;
+        registry.register(super::workspaces::Create {
+            controller: controller.clone(),
+            restricted,
+        })?;
         peers::register(
             &mut registry,
             &controller,

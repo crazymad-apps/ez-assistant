@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AssistantDebugGraph, AssistantDebugSession, RuntimeCommand, SessionSummary } from '@ez-assistant/protocol';
 import { AssistantStore } from '../../src/features/assistants/AssistantStore';
-import { buildGraphLayout } from '../../src/features/assistants/AssistantDebug/graphLayout';
+import { buildGraphLayout, type GraphLayout, type GraphNode } from '../../src/features/assistants/AssistantDebug/graphLayout';
+import { workspaceStatus } from '../../src/features/assistants/AssistantDebug/display';
 import { fitViewport, zoomAt } from '../../src/features/assistants/AssistantDebug/DebugGraph';
 import { NavigationStore } from '../../src/stores/NavigationStore';
 import { RuntimeClientError, type RuntimeClient } from '../../src/runtime-client/RuntimeClient';
@@ -86,22 +87,58 @@ afterEach(() => {
 });
 
 describe('助理调试图谱布局', () => {
-  it('工作会话按归属连线，归档默认收起', () => {
-    const layout = buildGraphLayout(graph(), false);
-    expect(layout.columns.map((column) => column.map((node) => node.key))).toEqual([
+  const column = (layout: GraphLayout) => layout.work.map((node) => node.key);
+
+  it('工作会话按归属和工作区收起，连线只到工作区卡片', () => {
+    const layout = buildGraphLayout(graph(), false, new Set());
+    const keys = (nodes: GraphNode[]) => nodes.map((node) => node.key);
+    expect([layout.related, layout.receptions, layout.controller, layout.work].map(keys)).toEqual([
       ['peer:B'],
-      ['controller'],
       ['contact:C1'],
-      ['session:work_owner', 'session:work_contact'],
+      ['controller'],
+      ['workspace:C1:', 'workspace::'],
     ]);
     expect(layout.archived_work_count).toBe(1);
     const edges = new Map(layout.edges.map((edge) => [edge.to, edge]));
-    expect(edges.get('session:work_owner')?.from).toBe('controller');
-    expect(edges.get('session:work_contact')?.from).toBe('contact:C1');
-    expect(edges.get('contact:C1')).toMatchObject({ label: '事项 2', drawer: { kind: 'matters', contact_id: 'C1' } });
+    expect(edges.get('workspace::')?.from).toBe('controller');
+    expect(edges.get('workspace:C1:')?.from).toBe('contact:C1');
+    expect(layout.edges.find((edge) => edge.from === 'contact:C1' && edge.to === 'controller')).toMatchObject({ route: 'vertical', label: '事项 2', drawer: { kind: 'matters', contact_id: 'C1' } });
     const peer = layout.edges.find((edge) => edge.from === 'peer:B');
     expect(peer).toMatchObject({ label: '请求 3/1 · 答复 1/2', paused: true, drawer: { kind: 'exchanges', peer_id: 'B' } });
-    expect(buildGraphLayout(graph(), true).columns[3]).toHaveLength(3);
+  });
+
+  it('展开的会话排在卡片之后且不连线；归档开关只影响会话与计数', () => {
+    const expanded = new Set(['workspace::']);
+    const closed = buildGraphLayout(graph(), false, expanded);
+    expect(column(closed)).toEqual(['workspace:C1:', 'workspace::', 'session:work_owner']);
+    expect(closed.edges.some((edge) => edge.to.startsWith('session:'))).toBe(false);
+    expect(closed.work[1]).toMatchObject({ label: '临时工作', active_count: 1, archived_count: 0 });
+    const opened = buildGraphLayout(graph(), true, expanded);
+    expect(column(opened)).toEqual(['workspace:C1:', 'workspace::', 'session:work_owner', 'session:work_old']);
+    expect(opened.work[1]).toMatchObject({ active_count: 1, archived_count: 1 });
+  });
+
+  it('同一归属内按最近活动排序、临时工作最后；汇总状态并标出已移除；旧 Host 缺少工作区名称时仍可用', () => {
+    const base = graph();
+    const inWorkspace = (id: string, workspace_id: string, updated_at_ms: number, extra: object = {}) => {
+      const item = session('work', id);
+      return { ...item, summary: { ...item.summary, workspace_id, updated_at_ms, ...extra } };
+    };
+    base.sessions.push(
+      inWorkspace('work_a', 'w_a', 10, { active_run_id: 'r' }),
+      { ...inWorkspace('work_b', 'w_b', 20), pending_question_count: 2 },
+    );
+    base.workspaces = [
+      { workspace_id: 'w_a', label: '方屿', removed: false },
+      { workspace_id: 'w_b', label: '旧项目', removed: true },
+    ];
+    const nodes = buildGraphLayout(base, false, new Set()).work;
+    expect(nodes.map((node) => node.key)).toEqual(['workspace:C1:', 'workspace::w_b', 'workspace::w_a', 'workspace::']);
+    expect(nodes[1]).toMatchObject({ label: '旧项目', removed: true });
+    expect(workspaceStatus(nodes[1] as never)).toEqual({ tone: 'waiting', text: '会话 1 · 待答 2' });
+    expect(workspaceStatus(nodes[2] as never)).toEqual({ tone: 'running', text: '会话 1 · 运行中 1' });
+    delete (base as Partial<AssistantDebugGraph>).workspaces;
+    expect(buildGraphLayout(base, false, new Set()).work[2]).toMatchObject({ label: '未知工作区', removed: false });
   });
 });
 
@@ -135,6 +172,18 @@ describe('助理调试页', () => {
     expect(store.debug_open).toBe(true);
     store.selectGroup('G');
     expect([store.debug_open, store.debug.assistant_id]).toEqual([false, null]);
+  });
+
+  it('重读图谱保留展开状态，换助理时清空', async () => {
+    const reads: string[] = [];
+    const store = storeWith(reads);
+    store.select('A');
+    store.openDebug();
+    store.debug.toggleWorkspace('workspace::');
+    await store.debug.refresh();
+    expect([...store.debug.expanded_workspaces]).toEqual(['workspace::']);
+    store.select('B');
+    expect(store.debug.expanded_workspaces.size).toBe(0);
   });
 
   it('相关事件合并后至少隔一秒重读，无关事件与流式增量忽略', async () => {

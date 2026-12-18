@@ -1173,6 +1173,8 @@ async fn assistant_creation_is_atomic_idempotent_and_separate_from_legacy_contro
     };
     let create = CreateAssistantRequest {
         work_model_selection: None,
+        reasoning_effort: None,
+        work_reasoning_effort: None,
         work_instructions: String::new(),
         digest_interval_minutes: None,
         name: "  助理  ".into(),

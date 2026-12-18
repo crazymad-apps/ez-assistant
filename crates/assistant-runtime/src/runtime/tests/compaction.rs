@@ -359,8 +359,15 @@ async fn manual_compaction_replaces_history_without_creating_a_run_and_is_idempo
     submit_completed_turn(&runtime, &session_id, "third turn").await;
     let requests = model.take_requests();
     assert_eq!(requests.len(), 4);
+    // 摘要请求按模型输出上限单独设预算；普通请求未配置预算时不带输出上限。
     assert_eq!(requests[2].generation.max_output_tokens, Some(4_096));
-    assert_eq!(requests[2].generation, requests[0].generation);
+    assert_eq!(requests[0].generation.max_output_tokens, None);
+    assert_eq!(
+        requests[2].generation.temperature,
+        requests[0].generation.temperature
+    );
+    assert_eq!(requests[2].generation.top_p, requests[0].generation.top_p);
+    assert_eq!(requests[2].generation.stop, requests[0].generation.stop);
     assert_eq!(requests[2].reasoning, requests[0].reasoning);
     assert_eq!(requests[2].provider_options, requests[0].provider_options);
     assert!(requests[2].tools.is_empty());

@@ -76,6 +76,13 @@
 .notice { color: var(--ez-success-text); background: var(--ez-success-soft); }
 .primary { border-color: transparent !important; color: var(--ez-on-primary) !important; background: var(--ez-primary) !important; }
 
+// 放在窄容器（例如助理右侧栏）中时，与窄窗口相同地改为上下排列。
+@container (max-width: 480px) {
+  .header { align-items: stretch; flex-direction: column; padding-block: 10px; }
+  .header > div:last-child { width: 100%; }
+  .search { width: auto; flex: 1; }
+}
+
 @media (max-width: 760px) {
   .header { align-items: stretch; flex-direction: column; padding-block: 10px; }
   .header > div:last-child { width: 100%; }

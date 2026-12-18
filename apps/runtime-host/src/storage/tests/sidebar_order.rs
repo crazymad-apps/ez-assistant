@@ -84,6 +84,7 @@ fn sidebar_order_workspaces_and_resource_repair_assign_orders() {
                 requested_primary_directory: None,
                 requested_additional_directories: vec![],
                 changed_at_ms: 100,
+                created_by: None,
             })
             .unwrap();
     }

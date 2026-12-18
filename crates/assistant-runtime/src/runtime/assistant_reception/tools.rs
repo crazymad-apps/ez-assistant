@@ -1031,9 +1031,20 @@ pub(in crate::runtime) fn reception_tools(
     contact_id: AssistantContactId,
     resources: Option<Arc<dyn ArtifactFiles>>,
     restricted_files: bool,
-    can_delegate: bool,
+    mode: assistant_protocol::AssistantReceptionMode,
 ) -> Result<ToolSetSnapshot, agent_tools::RegisterToolError> {
     let mut registry = ToolRegistry::new();
+    let can_delegate = mode == assistant_protocol::AssistantReceptionMode::Delegate;
+    if super::schedules::schedules_enabled(mode) {
+        registry.register(super::schedules::ContactScheduleTool {
+            context: context.clone(),
+            contact_id: contact_id.clone(),
+        })?;
+        registry.register(crate::runtime::subscriptions::tool::SubscriptionTool {
+            context: context.clone(),
+            contact_id: Some(contact_id.clone()),
+        })?;
+    }
     if can_delegate {
         registry.register(DelegateToOwnerTool {
             context: context.clone(),
@@ -1049,7 +1060,7 @@ pub(in crate::runtime) fn reception_tools(
     Ok(registry.snapshot())
 }
 
-/// 装配给主人的主控：`list_assistant_contacts` 与 `deliver_to_contact`。
+/// 装配给主人的主控：`list_assistant_contacts`、`deliver_to_contact` 与本助理的订阅工具。
 pub(in crate::runtime) fn owner_contact_tools(
     context: ReceptionToolContext,
     resources: Option<Arc<dyn ArtifactFiles>>,
@@ -1057,6 +1068,10 @@ pub(in crate::runtime) fn owner_contact_tools(
 ) -> Result<ToolSetSnapshot, agent_tools::RegisterToolError> {
     let mut registry = ToolRegistry::new();
     registry.register(ListAssistantContactsTool(context.clone()))?;
+    registry.register(crate::runtime::subscriptions::tool::SubscriptionTool {
+        context: context.clone(),
+        contact_id: None,
+    })?;
     registry.register(DeliverToContactTool {
         context,
         resources,

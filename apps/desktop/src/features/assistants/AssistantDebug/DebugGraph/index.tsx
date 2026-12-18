@@ -2,12 +2,13 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { observer } from 'mobx-react-lite';
 import type { AssistantListItem } from '@ez-assistant/protocol';
 import { Button } from '../../../../components/Button';
+import { Icon } from '../../../../components/Icon';
 import { Avatar } from '../../AssistantList';
 import { platformName } from '../../AssistantInfoPanel/ChannelsSection/display';
 import { planStatus, scheduledTime } from '../../../schedules/SchedulesPage/display';
 import type { DebugDrawer, GraphViewport } from '../AssistantDebugStore';
 import type { GraphEdge, GraphLayout, GraphNode } from '../graphLayout';
-import { formatTime, receptionModeLabel, sessionStatus } from '../display';
+import { formatTime, receptionModeLabel, sessionStatus, workspaceStatus } from '../display';
 import styles from './index.module.scss';
 
 type DebugGraphProps = Readonly<{
@@ -20,6 +21,7 @@ type DebugGraphProps = Readonly<{
   viewport: GraphViewport | null;
   onViewport(viewport: GraphViewport): void;
   onShowArchived(show: boolean): void;
+  onToggleWorkspace(key: string): void;
   onOpenDrawer(drawer: DebugDrawer): void;
   onOpenSession(session_id: string): void;
   onSelectAssistant(assistant_id: string): void;
@@ -28,7 +30,8 @@ type DebugGraphProps = Readonly<{
 
 type MeasuredEdge = GraphEdge & { d: string; x: number; y: number };
 
-const COLUMN_TITLES = ['其他助理 · 群 · 计划', '主控', '分身', '工作会话'] as const;
+/** 同列绕行的连线向右伸出的控制点距离。 */
+const SIDE_ROUTE_PX = 48;
 const MIN_SCALE = 0.3;
 const MAX_SCALE = 2;
 /** 指针移动超过该距离才算拖动，否则仍是点击。 */
@@ -66,6 +69,22 @@ function measureEdges(content: HTMLElement, nodes: Map<string, HTMLElement>, edg
     const from = nodes.get(edge.from)?.getBoundingClientRect();
     const to = nodes.get(edge.to)?.getBoundingClientRect();
     if (!from || !to) continue;
+    if (edge.route === 'vertical') {
+      const x = (from.left + from.width / 2 - origin.left) / scale;
+      const top = (from.bottom - origin.top) / scale;
+      const bottom = (to.top - origin.top) / scale;
+      measured.push({ ...edge, d: `M ${x} ${top} L ${x} ${bottom}`, x, y: (top + bottom) / 2 });
+      continue;
+    }
+    if (edge.route === 'side') {
+      const x = (from.right - origin.left) / scale;
+      const top = (from.top + from.height / 2 - origin.top) / scale;
+      const bottom = (to.top + to.height / 2 - origin.top) / scale;
+      const out = x + SIDE_ROUTE_PX;
+      // 标签靠近各自的分身，多条绕行线的标签不会叠在一起。
+      measured.push({ ...edge, d: `M ${x} ${top} C ${out} ${top}, ${out} ${bottom}, ${x} ${bottom}`, x: out, y: (from.bottom - origin.top) / scale });
+      continue;
+    }
     const x1 = (from.right - origin.left) / scale;
     const y1 = (from.top + from.height / 2 - origin.top) / scale;
     const x2 = (to.left - origin.left) / scale;
@@ -149,6 +168,19 @@ export const DebugGraph = observer(function DebugGraph(props: DebugGraphProps) {
     ? `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.scale})`
     : undefined;
 
+  const section = (title: string, nodes: GraphNode[], footer?: ReactNode) => (
+    <section className={styles.section} aria-label={title}>
+      <h3>{title}</h3>
+      {nodes.map((node) => (
+        <div key={node.key} ref={register(node.key)} className={styles.slot} data-nested={node.kind === 'work' || undefined}>
+          <NodeCard node={node} {...props} />
+        </div>
+      ))}
+      {footer}
+      {nodes.length === 0 && <p className={styles.column_empty}>无</p>}
+    </section>
+  );
+
   return (
     <div
       ref={viewport_ref}
@@ -203,15 +235,16 @@ export const DebugGraph = observer(function DebugGraph(props: DebugGraphProps) {
           ))}
         </svg>
         <div className={styles.columns}>
-          {layout.columns.map((column, index) => (
-            <section key={COLUMN_TITLES[index]} className={styles.column} aria-label={COLUMN_TITLES[index]}>
-              <h3>{COLUMN_TITLES[index]}</h3>
-              {column.map((node) => (
-                <div key={node.key} ref={register(node.key)} className={styles.slot}>
-                  <NodeCard node={node} {...props} />
-                </div>
-              ))}
-              {index === 3 && layout.archived_work_count > 0 && (
+          <div className={styles.column}>{section('其他助理 · 群 · 计划', layout.related)}</div>
+          <div className={styles.column}>
+            {layout.receptions.length > 0 && section('分身', layout.receptions)}
+            {section('主控', layout.controller)}
+          </div>
+          <div className={styles.column}>
+            {section(
+              '工作会话',
+              layout.work,
+              layout.archived_work_count > 0 && (
                 <button
                   type="button"
                   className={styles.archived_toggle}
@@ -219,10 +252,9 @@ export const DebugGraph = observer(function DebugGraph(props: DebugGraphProps) {
                 >
                   {props.show_archived ? '收起已归档' : `显示已归档（${layout.archived_work_count}）`}
                 </button>
-              )}
-              {column.length === 0 && <p className={styles.column_empty}>无</p>}
-            </section>
-          ))}
+              ),
+            )}
+          </div>
         </div>
         {edges
           .filter((edge) => edge.label)
@@ -289,6 +321,7 @@ function Card({
   lines,
   onOpen,
   icon,
+  expanded,
 }: Readonly<{
   kind: string;
   tone?: string;
@@ -296,6 +329,8 @@ function Card({
   lines: ReactNode[];
   onOpen?: () => void;
   icon?: ReactNode;
+  /** 可展开的卡片才有；点击切换而不是打开详情。 */
+  expanded?: boolean;
 }>) {
   const body = (
     <>
@@ -303,6 +338,7 @@ function Card({
       <span className={styles.card_title}>
         {icon}
         <strong title={title}>{title}</strong>
+        {expanded !== undefined && <Icon className={styles.card_chevron} name="chevron-down" size={14} />}
       </span>
       {lines.map((line, index) => (
         <span key={index} className={styles.card_line}>
@@ -313,7 +349,7 @@ function Card({
   );
   if (onOpen)
     return (
-      <button type="button" className={styles.card} data-tone={tone} onClick={onOpen}>
+      <button type="button" className={styles.card} data-tone={tone} aria-expanded={expanded} onClick={onOpen}>
         {body}
       </button>
     );
@@ -330,6 +366,7 @@ const NodeCard = observer(function NodeCard({
   assistants,
   onSelectAssistant,
   onOpenGroup,
+  onToggleWorkspace,
   onOpenDrawer,
   onOpenSession,
 }: Readonly<{ node: GraphNode }> & DebugGraphProps) {
@@ -395,6 +432,19 @@ const NodeCard = observer(function NodeCard({
           title={contact.contact.display_name}
           lines={lines}
           onOpen={session_id ? () => onOpenSession(session_id) : undefined}
+        />
+      );
+    }
+    case 'workspace': {
+      const status = workspaceStatus(node);
+      return (
+        <Card
+          kind={node.workspace_id ? `工作区${node.removed ? ' · 已移除' : ''}` : '未使用工作区'}
+          tone={status.tone}
+          title={node.label}
+          lines={[status.text, `最近 ${formatTime(node.updated_at_ms)}`]}
+          expanded={node.expanded}
+          onOpen={() => onToggleWorkspace(node.key)}
         />
       );
     }

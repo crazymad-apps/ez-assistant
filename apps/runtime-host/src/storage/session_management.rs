@@ -3,13 +3,13 @@
 use std::{collections::BTreeSet, fs};
 
 use assistant_protocol::{
-    ChildTaskId, MessageFeedback, MessageId, SessionTitleGenerationTriggerSnapshot,
+    ChildTaskId, MessageFeedback, MessageId, SessionId, SessionTitleGenerationTriggerSnapshot,
     SessionTitleOrigin,
 };
 use assistant_runtime::{
-    ApprovalModeChange, ArchiveChange, ConversationRewrite, MessageFeedbackChange, ModelChange,
-    ReasoningEffortChange, RewriteResult, SessionCommandCommit, SessionPinnedChange,
-    SessionProxyChange, SessionTitleChange, SessionTitleGenerationCommit,
+    ApprovalModeChange, ArchiveChange, ConversationRewrite, IdleWorkSession, IdleWorkSessionQuery,
+    MessageFeedbackChange, ModelChange, ReasoningEffortChange, RewriteResult, SessionCommandCommit,
+    SessionPinnedChange, SessionProxyChange, SessionTitleChange, SessionTitleGenerationCommit,
     SessionTitleGenerationCommitResult, StoredInput, StoredInputState, StoredMessageFeedback,
     StoredRun, StoredSessionCommand, StoredSessionCommandState, VariantChange,
 };
@@ -237,6 +237,46 @@ impl StorageEngine {
             return Err(conflict("session lifecycle cannot be changed"));
         }
         Ok(())
+    }
+
+    pub(super) fn idle_work_sessions(
+        &self,
+        query: IdleWorkSessionQuery,
+    ) -> StorageResult<Vec<IdleWorkSession>> {
+        let mut statement = self
+            .connection
+            .prepare(
+                "SELECT s.session_id, s.updated_at_ms
+                 FROM sessions s
+                 JOIN assistants a ON a.assistant_id = s.assistant_id
+                   AND a.deleting_at_ms IS NULL
+                 WHERE s.lifecycle = 'active' AND s.role = 'standard'
+                   AND s.session_id GLOB 'work_*' AND s.updated_at_ms < ?1
+                   AND (?2 IS NULL OR (s.updated_at_ms, s.session_id) > (?2, ?3))
+                 ORDER BY s.updated_at_ms, s.session_id LIMIT ?4",
+            )
+            .map_err(|source| internal_error("idle work sessions could not be queried", source))?;
+        let rows = statement
+            .query_map(
+                params![
+                    query.updated_before_ms,
+                    query.after.as_ref().map(|after| after.updated_at_ms),
+                    query.after.as_ref().map(|after| after.session_id.as_str()),
+                    query.limit,
+                ],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+            )
+            .map_err(|source| internal_error("idle work sessions could not be read", source))?;
+        rows.map(|row| {
+            let (id, updated_at_ms) = row
+                .map_err(|source| internal_error("idle work session could not be read", source))?;
+            Ok(IdleWorkSession {
+                session_id: SessionId::new(id)
+                    .map_err(|_| invalid_data("work session identity is invalid"))?,
+                updated_at_ms,
+            })
+        })
+        .collect()
     }
 
     pub(super) fn set_session_proxy(&mut self, change: SessionProxyChange) -> StorageResult<()> {

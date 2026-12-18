@@ -228,13 +228,15 @@ fn owner_messages_keep_order_media_quotes_and_reach_the_controller_once() {
             move |Json(request): Json<Value>| {
                 let requests = requests.clone();
                 async move {
-                    requests
-                        .lock()
-                        .unwrap()
-                        .push(request["messages"].to_string());
+                    // 真实模型的响应 ID 各不相同；重复会让被打断的回复无法一并写入历史。
+                    let response_id = {
+                        let mut requests = requests.lock().unwrap();
+                        requests.push(request["messages"].to_string());
+                        format!("inbound-reply-{}", requests.len())
+                    };
                     (
                         [("content-type", "text/event-stream")],
-                        support::chat_text_response("inbound-reply", "NO_REPLY"),
+                        support::chat_text_response(&response_id, "NO_REPLY"),
                     )
                 }
             }

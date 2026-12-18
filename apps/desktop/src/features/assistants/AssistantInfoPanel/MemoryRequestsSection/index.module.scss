@@ -1,0 +1,150 @@
+@use "../../../../styles/fields";
+
+.count {
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--ez-primary);
+  color: var(--ez-on-primary);
+  font-size: var(--ez-font-small);
+  font-weight: 600;
+}
+
+.feedback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: var(--ez-radius-small);
+  background: var(--ez-warning-soft);
+  color: var(--ez-warning-text);
+  font-size: var(--ez-font-small);
+}
+
+.requests {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.request {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--ez-border);
+  border-radius: var(--ez-radius-medium);
+}
+
+.meta {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  color: var(--ez-text-muted);
+  font-size: var(--ez-font-small);
+
+  time {
+    flex: none;
+    margin-left: auto;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.action {
+  flex: none;
+  padding: 0 6px;
+  border-radius: var(--ez-radius-small);
+  background: var(--ez-surface-muted);
+  color: var(--ez-text-secondary);
+  font-weight: 600;
+
+  &[data-action="delete"] {
+    background: var(--ez-danger-soft);
+    color: var(--ez-danger);
+  }
+}
+
+.source {
+  overflow: hidden;
+  color: var(--ez-text-secondary);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: var(--ez-radius-small);
+  background: var(--ez-surface-muted);
+
+  small {
+    color: var(--ez-text-muted);
+    font-size: var(--ez-font-small);
+  }
+
+  p {
+    margin: 0;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    line-height: 1.5;
+  }
+
+  &[data-state="changed"] {
+    background: var(--ez-warning-soft);
+
+    small {
+      color: var(--ez-warning-text);
+    }
+  }
+
+  &[data-state="proposed"] {
+    background: color-mix(in srgb, var(--ez-primary) 9%, var(--ez-surface));
+  }
+}
+
+.reason {
+  margin: 0;
+  color: var(--ez-text-secondary);
+  font-size: var(--ez-font-small);
+  overflow-wrap: anywhere;
+}
+
+.editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+
+  textarea {
+    width: 100%;
+    min-height: 80px;
+    padding: 6px 8px;
+    border: 1px solid var(--ez-border-strong);
+    border-radius: var(--ez-radius-small);
+    outline: 0;
+    background: var(--ez-surface);
+    color: var(--ez-text);
+    font: inherit;
+    line-height: 1.5;
+    resize: vertical;
+
+    &:focus {
+      @include fields.focus-border;
+    }
+  }
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}

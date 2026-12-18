@@ -12,8 +12,8 @@ use assistant_runtime::{
 use rusqlite::{Connection, OptionalExtension as _, Row, TransactionBehavior, params};
 
 use super::{
-    StorageEngine, StorageResult, database_write_error, decode, encode, internal_error,
-    invalid_data_with_source,
+    StorageEngine, StorageResult, database_write_error, decode, decode_owner, encode,
+    internal_error, invalid_data_with_source,
 };
 
 const SUMMARY: &str =
@@ -26,8 +26,8 @@ impl StorageEngine {
         let raw = self
             .connection
             .query_row(
-                "SELECT schedule_id,settings_json,next_due_at_ms,owner_assistant_id FROM schedules
-             WHERE deleting=0 AND next_due_at_ms IS NOT NULL ORDER BY next_due_at_ms,schedule_id LIMIT 1",
+                "SELECT schedule_id,settings_json,next_due_at_ms,owner_assistant_id,owner_contact_id
+             FROM schedules WHERE deleting=0 AND next_due_at_ms IS NOT NULL ORDER BY next_due_at_ms,schedule_id LIMIT 1",
                 [],
                 |row| {
                     Ok((
@@ -35,15 +35,22 @@ impl StorageEngine {
                         row.get::<_, String>(1)?,
                         row.get(2)?,
                         row.get::<_, Option<String>>(3)?,
+                        row.get::<_, Option<String>>(4)?,
                     ))
                 },
             )
             .optional()
             .map_err(read_error)?;
-        raw.map(|(id, settings, next_due_at_ms, owner)| {
+        raw.map(|(id, settings, next_due_at_ms, owner, contact)| {
             let id = ScheduleId::new(id)
                 .map_err(|error| invalid_data_with_source("invalid schedule id", error))?;
-            decode(id, &settings, next_due_at_ms, false, owner)
+            decode(
+                id,
+                &settings,
+                next_due_at_ms,
+                false,
+                decode_owner(owner, contact)?,
+            )
         })
         .transpose()
     }
@@ -61,20 +68,21 @@ impl StorageEngine {
         let schedule_id = command.schedule_id.as_str();
         let raw = tx
             .query_row(
-                "SELECT settings_json,next_due_at_ms,owner_assistant_id FROM schedules
-                 WHERE schedule_id=?1 AND deleting=0",
+                "SELECT settings_json,next_due_at_ms,owner_assistant_id,owner_contact_id
+                 FROM schedules WHERE schedule_id=?1 AND deleting=0",
                 [schedule_id],
                 |row| {
                     Ok((
                         row.get::<_, String>(0)?,
                         row.get::<_, Option<i64>>(1)?,
                         row.get::<_, Option<String>>(2)?,
+                        row.get::<_, Option<String>>(3)?,
                     ))
                 },
             )
             .optional()
             .map_err(read_error)?;
-        let Some((settings, expected_due, owner)) = raw else {
+        let Some((settings, expected_due, owner, contact)) = raw else {
             return Ok(ScheduleAdmitted::Missing);
         };
         let (key, due) = match &command.trigger {
@@ -99,7 +107,7 @@ impl StorageEngine {
             &settings,
             expected_due,
             false,
-            owner,
+            decode_owner(owner, contact)?,
         )?;
         if let ScheduleTrigger::Due {
             at_ms,
@@ -242,7 +250,7 @@ impl StorageEngine {
             |(summary, settings, result, session_id, files, result_finalized)| {
                 let settings =
                     // 执行快照只取冻结的定义；归属不在快照中，读取计划行时另行取得。
-                    decode(summary.schedule_id.clone(), &settings, None, false, None)?.settings;
+                    decode(summary.schedule_id.clone(), &settings, None, false, Default::default())?.settings;
                 let mut execution = ScheduleExecution {
                     summary,
                     settings,

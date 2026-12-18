@@ -369,20 +369,21 @@ impl AssistantRuntime {
                 continue;
             };
             self.cancel_run_approvals(session.id(), &run_id).await?;
-            let mut state = session.lock_state()?;
-            let first_request = state
-                .runs
-                .get_mut(&run_id)
-                .ok_or(RuntimeError::InternalStateUnavailable {
-                    component: "active run record",
-                })?
-                .mark_cancelling();
-            if first_request {
-                self.publish(RuntimeEvent::RunCancelling {
+            self.event_sender.publish_transition(|| {
+                let first_request = session
+                    .lock_state()?
+                    .runs
+                    .get_mut(&run_id)
+                    .ok_or(RuntimeError::InternalStateUnavailable {
+                        component: "active run record",
+                    })?
+                    .mark_cancelling();
+                let event = first_request.then(|| RuntimeEvent::RunCancelling {
                     session_id: session.id().clone(),
-                    run_id,
+                    run_id: run_id.clone(),
                 });
-            }
+                Ok(((), event))
+            })?;
             cancellations.push(cancellation);
         }
         Ok(cancellations)

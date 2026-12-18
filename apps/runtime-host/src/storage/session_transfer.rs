@@ -730,13 +730,16 @@ super::agent_shell::encode_environment(fork.session.agent_shell_environment.as_r
         sync_directory(&self.sessions_directory)?;
         sync_directory(&self.deletion_staging_directory)?;
 
-        let deleted = (|| -> StorageResult<()> {
+        let deleted = (|| -> StorageResult<Vec<String>> {
             let transaction = self
                 .connection
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(|source| {
                     database_write_error("delete transaction could not begin", source)
                 })?;
+            // 收到过定时结果的会话带有投递回执，回执不级联，先移除。
+            let orphaned =
+                super::schedule::delivery::release_session_deliveries(&transaction, session_id)?;
             let changed = transaction
                 .execute(
                     "DELETE FROM sessions WHERE session_id = ?1",
@@ -748,18 +751,23 @@ super::agent_shell::encode_environment(fork.session.agent_shell_environment.as_r
             }
             transaction.commit().map_err(|source| {
                 database_write_error("delete transaction could not commit", source)
-            })
+            })?;
+            Ok(orphaned)
         })();
-        if let Err(error) = deleted {
-            if fs::rename(&staged, &source).is_err() {
-                return Err(invalid_data(
-                    "failed delete could not restore session directory",
-                ));
+        let orphaned = match deleted {
+            Ok(orphaned) => orphaned,
+            Err(error) => {
+                if fs::rename(&staged, &source).is_err() {
+                    return Err(invalid_data(
+                        "failed delete could not restore session directory",
+                    ));
+                }
+                let _ = sync_directory(&self.sessions_directory);
+                let _ = sync_directory(&self.deletion_staging_directory);
+                return Err(error);
             }
-            let _ = sync_directory(&self.sessions_directory);
-            let _ = sync_directory(&self.deletion_staging_directory);
-            return Err(error);
-        }
+        };
+        self.remove_orphaned_results(&orphaned);
         self.unavailable_sessions.remove(session_id.as_str());
         if fs::remove_dir_all(&staged).is_ok() {
             let _ = sync_directory(&self.deletion_staging_directory);

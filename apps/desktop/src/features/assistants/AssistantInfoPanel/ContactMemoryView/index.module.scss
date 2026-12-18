@@ -1,0 +1,11 @@
+// 右侧栏宽度有限，记忆列表按容器宽度换行（见 PinnedMemoryList 的容器查询）。
+.memory {
+  container-type: inline-size;
+  padding: 0 16px 16px;
+}
+
+.footer {
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ez-border);
+}

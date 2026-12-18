@@ -855,7 +855,8 @@ async fn oversized_protected_tool_tail_stops_without_summarizing_the_same_input_
     ));
     let tool = ScriptedTool::succeed(
         "large_result_tool",
-        json!({"payload": "x".repeat(30_000)}),
+        // 受保护的工具结果本身就超出 8K 窗口，压缩无法让它放下。
+        json!({"payload": "x".repeat(40_000)}),
         OrderLog::new(),
     );
     let mut tools = ToolRegistry::new();
@@ -916,7 +917,7 @@ async fn oversized_protected_tool_tail_stops_without_summarizing_the_same_input_
                 .as_single_json()
                 .and_then(|value| value.get("payload"))
                 .and_then(serde_json::Value::as_str)
-                .is_some_and(|payload| payload.len() == 30_000)
+                .is_some_and(|payload| payload.len() == 40_000)
     )));
     let effective = crate::execution_context_from_product_history(&history);
     assert_eq!(
@@ -1707,6 +1708,8 @@ async fn volatile_work_proxy_report_with_delivery_succeeds_when_queue_is_non_emp
                     avatar_hash: None,
                     model_selection: None,
                     work_model_selection: None,
+                    reasoning_effort: None,
+                    work_reasoning_effort: None,
                     work_instructions: String::new(),
                     digest_interval_minutes: 0,
                     default_channel: Default::default(),

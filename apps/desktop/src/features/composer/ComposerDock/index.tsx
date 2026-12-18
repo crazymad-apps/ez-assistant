@@ -32,7 +32,7 @@ import { draftKeyForWorkspace, type NewSessionDraft, type NewSessionDraftKey } f
 import { useRootStore } from '../../../stores/RootStoreContext';
 import type { HistoryEditDraft, HistoryEditStore } from '../../../stores/HistoryEditStore';
 import { FeedbackPanel } from '../../feedback/FeedbackPanel';
-import { modelSelectionIssue, modelSelectionLabel } from '../../settings';
+import { modelSelectionIssue, modelSelectionLabel, useModelEfforts } from '../../settings';
 import { ApprovalWorkspace, isAllowDecision } from './ApprovalWorkspace';
 import { ComposerNotice } from './ComposerNotice';
 import { AttachmentDetailDialog } from './AttachmentDetailDialog';
@@ -41,7 +41,6 @@ import { formatCompact, SLASH_COMMANDS, type SlashCommandItem } from './composer
 import { ExecutionSettingsPopover } from './ExecutionSettingsPopover';
 import { GoalStatusRow } from './GoalStatusRow';
 import { ModelSettingsPopover } from './ModelSettingsPopover';
-import { useDraftModelEfforts } from './useDraftModelEfforts';
 import { QueueDrawer } from './QueueDrawer';
 import { queuePresentation } from './queuePresentation';
 import { parseSessionCommand } from './sessionCommand';
@@ -1171,7 +1170,7 @@ const NewSessionDraftComposer = observer(function NewSessionDraftComposer({
   const model_issue = management && draft_model
     ? modelSelectionIssue(draft_model, application.providers, application.model_settings)
     : management?.unavailable_reason;
-  const effort_options = useDraftModelEfforts(draft_model, active_overlay === 'model');
+  const effort_options = useModelEfforts(draft_model, active_overlay === 'model');
 
   if (!draft) return null;
   const current_draft = draft;

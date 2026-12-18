@@ -248,6 +248,14 @@ pub enum RuntimeEvent {
     AssistantConfirmationsChanged {
         assistant_id: crate::AssistantId,
     },
+    /// 分身提交或主人处理了助理记忆变更申请，客户端重读申请列表。
+    AssistantMemoryRequestsChanged {
+        assistant_id: crate::AssistantId,
+    },
+    /// 订阅的定义、状态、最近事件时间或待送达数量变化，客户端重读订阅列表。
+    SubscriptionsChanged {
+        assistant_id: crate::AssistantId,
+    },
     /// 删除标记已可靠保存，客户端立即移除该助理。
     AssistantDeleted {
         assistant_id: crate::AssistantId,

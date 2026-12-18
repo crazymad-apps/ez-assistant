@@ -314,6 +314,8 @@ async fn reception_modes_enforce_tool_whitelists_intersection_and_mcp_management
     let assistant = runtime
         .create_assistant(CreateAssistantRequest {
             work_model_selection: None,
+            reasoning_effort: None,
+            work_reasoning_effort: None,
             work_instructions: String::new(),
             digest_interval_minutes: None,
             name: "客服".into(),
@@ -403,6 +405,12 @@ async fn reception_modes_enforce_tool_whitelists_intersection_and_mcp_management
         "send_to_work_session",
         "archive_work_session",
         "answer_work_session_question",
+        // v0.37.2 F01：分身记忆与助理记忆变更申请。
+        "list_pinned_memories",
+        "pin_memory",
+        "update_pinned_memory",
+        "unpin_memory",
+        "request_assistant_memory_change",
     ] {
         assert!(
             first_tools.iter().any(|t| t == expected),
@@ -424,10 +432,6 @@ async fn reception_modes_enforce_tool_whitelists_intersection_and_mcp_management
         "refresh_mcp",
         "ask_user",
         "speak",
-        "list_pinned_memories",
-        "pin_memory",
-        "update_pinned_memory",
-        "unpin_memory",
         "recall_memory",
         "submit_feedback",
         "future_unlisted_tool",
@@ -442,6 +446,8 @@ async fn reception_modes_enforce_tool_whitelists_intersection_and_mcp_management
     runtime
         .update_assistant(UpdateAssistantRequest {
             work_model_selection: None,
+            reasoning_effort: None,
+            work_reasoning_effort: None,
             work_instructions: None,
             digest_interval_minutes: None,
             assistant_id: assistant.assistant_id.clone(),
@@ -506,11 +512,18 @@ async fn reception_modes_enforce_tool_whitelists_intersection_and_mcp_management
             "create_work_session".to_owned(),
             "delegate_to_owner_assistant".to_owned(),
             "list_matters".to_owned(),
+            "list_pinned_memories".to_owned(),
             "list_work_sessions".to_owned(),
+            "manage_contact_schedules".to_owned(),
+            "manage_subscriptions".to_owned(),
+            "pin_memory".to_owned(),
             "publish_message".to_owned(),
             "read_file".to_owned(),
             "record_matter".to_owned(),
+            "request_assistant_memory_change".to_owned(),
             "send_to_work_session".to_owned(),
+            "unpin_memory".to_owned(),
+            "update_pinned_memory".to_owned(),
         ]
     );
 
@@ -602,6 +615,8 @@ async fn controller_permission_grants_are_never_consumed_by_reception_sessions()
     let assistant = runtime
         .create_assistant(CreateAssistantRequest {
             work_model_selection: None,
+            reasoning_effort: None,
+            work_reasoning_effort: None,
             work_instructions: String::new(),
             digest_interval_minutes: None,
             name: "有授权".into(),
@@ -799,6 +814,8 @@ async fn volatile_store_isolates_contact_work_sessions_and_enforces_independent_
             Some(crate::NewAssistant {
                 snapshot: assistant_protocol::AssistantSnapshot {
                     work_model_selection: None,
+                    reasoning_effort: None,
+                    work_reasoning_effort: None,
                     work_instructions: String::new(),
                     digest_interval_minutes: 60,
                     default_channel: Default::default(),
@@ -1063,4 +1080,129 @@ async fn volatile_store_isolates_contact_work_sessions_and_enforces_independent_
         cross_delivery.is_err(),
         "owner controller must not deliver to contact B work session"
     );
+}
+
+/// v0.37.2 F01：委托办理的分身经工具登记助理记忆变更申请，重复提交不重复登记。
+#[tokio::test]
+async fn delegate_reception_submits_assistant_memory_requests() {
+    let seen: SeenModelRequests = Arc::new(Mutex::new(Vec::new()));
+    let model = Arc::new(DynamicModel {
+        capabilities: model_capabilities(true),
+        seen: seen.clone(),
+        responder: Arc::new(|idx, _tools, last| {
+            if last.contains("Tool") {
+                return no_reply_events(&format!("done-{idx}"));
+            }
+            tool_call_events(
+                &format!("req-{idx}"),
+                "request_assistant_memory_change",
+                json!({
+                    "action": "create",
+                    "category": "fact",
+                    "content": "Invoices go to finance@example.com",
+                    "reason": "Colleagues keep asking where invoices go",
+                }),
+            )
+        }),
+    });
+    let runtime = build_runtime(model, rich_base_tools(), false);
+    runtime.start_assistant_chat().await.expect("start chat");
+    let assistant = runtime
+        .create_assistant(CreateAssistantRequest {
+            work_model_selection: None,
+            reasoning_effort: None,
+            work_reasoning_effort: None,
+            work_instructions: String::new(),
+            digest_interval_minutes: None,
+            name: "客服".into(),
+            model_selection: None,
+            specialist_agents: vec![],
+            capabilities: AssistantCapabilities::default(),
+            idempotency_key: IdempotencyKey::new("asst-memory-request").unwrap(),
+        })
+        .await
+        .expect("create assistant");
+    let channel = runtime
+        .add_assistant_channel(
+            assistant.assistant_id.clone(),
+            AssistantChannelPlatform::DingTalk,
+            "ding-memory".into(),
+            SecretValue::new("secret".into()),
+        )
+        .await
+        .expect("add channel");
+    runtime
+        .bind_channel_owner(channel.channel_id.clone(), "owner-1".into(), "主人".into())
+        .await
+        .expect("bind owner");
+    runtime
+        .update_channel_reception(
+            channel.channel_id.clone(),
+            AssistantChannelReception {
+                enabled: true,
+                mode: AssistantReceptionMode::Delegate,
+                confirm_delegation: true,
+                confirm_delivery: true,
+                permissions: AssistantCapabilities::default(),
+            },
+        )
+        .await
+        .expect("set delegate");
+    let mut events = runtime.subscribe_events();
+    for (id, text) in [("m-1", "发票寄哪"), ("m-2", "再问一次发票")] {
+        runtime
+            .accept_channel_message(crate::ChannelInbound {
+                channel_id: channel.channel_id.clone(),
+                remote_message_id: id.into(),
+                sender_account: "zhang-1".into(),
+                sender_name: "张三".into(),
+                group_account: None,
+                parts: vec![assistant_protocol::AssistantChatInputPart::Text { text: text.into() }],
+                quote: None,
+            })
+            .await
+            .expect("accept contact message");
+        wait_for("request tool result", || {
+            seen.lock()
+                .expect("seen")
+                .iter()
+                .filter(|(_, last)| last.contains("Tool"))
+                .count()
+                .checked_sub(if id == "m-1" { 1 } else { 2 })
+        })
+        .await;
+    }
+    let requests = runtime
+        .list_assistant_memory_requests(assistant_protocol::ListAssistantMemoryRequestsRequest {
+            assistant_id: assistant.assistant_id.clone(),
+        })
+        .await
+        .expect("list requests")
+        .requests;
+    assert_eq!(requests.len(), 1, "duplicate submissions are merged");
+    assert_eq!(requests[0].contact_name, "张三");
+    assert_eq!(
+        requests[0].proposed_content.as_deref(),
+        Some("Invoices go to finance@example.com")
+    );
+    let mut changed = false;
+    while let Ok(event) = events.try_recv() {
+        if matches!(
+            event,
+            assistant_protocol::RuntimeEvent::AssistantMemoryRequestsChanged { .. }
+        ) {
+            changed = true;
+        }
+    }
+    assert!(changed, "submission notifies clients");
+    // 申请未经主人处理，助理记忆不变。
+    let owned = runtime
+        .list_pinned_memories(assistant_protocol::ListPinnedMemoriesRequest {
+            assistant_id: Some(assistant.assistant_id),
+            contact_id: None,
+        })
+        .await
+        .unwrap()
+        .collection;
+    assert!(owned.items.is_empty());
 }

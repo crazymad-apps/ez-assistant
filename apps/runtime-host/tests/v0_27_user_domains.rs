@@ -212,6 +212,17 @@ async fn real_process_has_no_personal_fallback_and_routes_events_to_its_user() {
     })
     .await
     .unwrap();
+    // 事件推送不能替未登录的用户加载数据（v0.37.2 F03 C8）。
+    let pushed = client
+        .post(format!(
+            "{url}/subscriptions/0123456789abcdef01234567/sub_x/events"
+        ))
+        .bearer_auth("ezs_x")
+        .json(&json!({"text":"x"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(pushed.status(), 503);
     assert!(
         !home.path().join("users").exists(),
         "unauthenticated enterprise Host must not open any user database"

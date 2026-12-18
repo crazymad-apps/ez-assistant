@@ -11,6 +11,8 @@ type MemorySettingsDependencies = Readonly<{
   get_client: () => RuntimeClient | null;
   /** 设置后只管理该助理的私有记忆，不读写全局身份；缺省为全局记忆。 */
   assistant_id?: string;
+  /** 与 `assistant_id` 同时设置时管理该联系人或群的分身记忆（v0.37.2）。 */
+  contact_id?: string;
 }>;
 
 export class MemorySettingsStore {
@@ -38,6 +40,7 @@ export class MemorySettingsStore {
       createPinnedMemory: action,
       updatePinnedMemory: action,
       deletePinnedMemory: action,
+      clearContactMemories: action,
       clearMessages: action,
       showError: action,
     });
@@ -175,10 +178,26 @@ export class MemorySettingsStore {
     });
   }
 
+  /** 清空该联系人或群的全部分身记忆；只用于分身记忆范围。 */
+  async clearContactMemories(): Promise<boolean> {
+    const client = this.requireClient();
+    const { assistant_id, contact_id } = this.dependencies;
+    if (!client || assistant_id === undefined || contact_id === undefined) return false;
+    return this.runAction("pinned:clear", async () => {
+      const result = await client.command({
+        type: "clear_contact_memories",
+        payload: { assistant_id, contact_id },
+      });
+      this.collection = result.payload.collection;
+      this.notice_message = "分身记忆已清空。";
+    });
+  }
+
   /** 命令中的记忆范围；全局记忆不带助理，旧 Host 也能识别。 */
-  private scope(): { assistant_id?: string } {
-    const { assistant_id } = this.dependencies;
-    return assistant_id === undefined ? {} : { assistant_id };
+  private scope(): { assistant_id?: string; contact_id?: string } {
+    const { assistant_id, contact_id } = this.dependencies;
+    if (assistant_id === undefined) return {};
+    return contact_id === undefined ? { assistant_id } : { assistant_id, contact_id };
   }
 
   private requireClient(): RuntimeClient | null {
@@ -207,5 +226,9 @@ export class MemorySettingsStore {
 }
 
 function displayError(error: unknown): string {
-  return error instanceof Error ? error.message : "操作失败，请重试。";
+  if (!(error instanceof Error)) return "操作失败，请重试。";
+  // 条数与总大小上限由 Runtime 判定，这里只换成主人能看懂的说明。
+  if (error.message.includes("entry limit reached")) return "记忆条数已达上限，请先合并或删除旧条目。";
+  if (error.message.includes("size limit reached")) return "记忆总量已达上限，请先精简或删除旧条目。";
+  return error.message;
 }

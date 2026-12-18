@@ -152,6 +152,7 @@ impl AssistantRuntime {
                 },
             )?
             .ok_or(RuntimeError::AssistantChannelNotFound)?;
+        self.subscriptions.wake();
         self.publish(RuntimeEvent::AssistantChannelsChanged {
             assistant_id: updated.assistant_id.clone(),
         });
@@ -301,6 +302,7 @@ impl AssistantRuntime {
             .map_err(|source| RuntimeError::from_store("set channel reception", source))?
             .ok_or(RuntimeError::AssistantChannelNotFound)?;
         drop(_binding);
+        self.subscriptions.wake();
         self.publish(RuntimeEvent::AssistantChannelsChanged {
             assistant_id: stored.assistant_id.clone(),
         });
@@ -411,6 +413,7 @@ impl AssistantRuntime {
                 reason: "group does not exist",
             })?;
         drop(binding);
+        self.subscriptions.wake();
         self.publish(RuntimeEvent::AssistantContactsChanged {
             assistant_id: group.assistant_id.clone(),
         });

@@ -32,6 +32,24 @@ use tokio_util::sync::CancellationToken;
 type Key = Option<UserKey>;
 type Slot = Arc<DomainSlot>;
 
+/// 个人用户在推送地址中的用户域段。
+pub(crate) const PERSONAL_SEGMENT: &str = "personal";
+
+/// 推送地址中的用户域段。企业用户只给出摘要前缀，不含账号信息，也不是凭据。
+fn domain_segment(key: Option<&UserKey>) -> String {
+    use sha2::{Digest as _, Sha256};
+    let Some(key) = key else {
+        return PERSONAL_SEGMENT.to_owned();
+    };
+    let identity = format!(
+        "{}\0{}\0{}",
+        key.center_id, key.organization_id, key.user_id
+    );
+    let mut digest = format!("{:x}", Sha256::digest(identity.as_bytes()));
+    digest.truncate(24);
+    digest
+}
+
 /// 同一用户的加载锁和启动投影共用槽位；健康查询不取得初始化锁，不打开第二个 Runtime。
 struct DomainSlot {
     loaded: Arc<AsyncMutex<Option<Arc<LoadedDomain>>>>,
@@ -114,6 +132,23 @@ impl UserDomains {
             .expect("user domains poisoned")
             .get(&permit.user_key().cloned())
             .map(|slot| slot.startup.health()))
+    }
+    /// 按推送地址中的用户域段查找已就绪的服务；未加载、正在加载或已退出时为空，不触发初始化。
+    pub(crate) fn loaded(&self, segment: &str) -> Option<Arc<ReadyServices>> {
+        let slot = self
+            .slots
+            .lock()
+            .expect("user domains poisoned")
+            .iter()
+            .find(|(key, _)| domain_segment(key.as_ref()) == segment)
+            .map(|(_, slot)| slot.clone())?;
+        if slot.switching.load(Ordering::Acquire) {
+            return None;
+        }
+        slot.startup
+            .services()
+            .ok()
+            .filter(|services| !services.cancellation.is_cancelled())
     }
     /// 登录只排队预热，不等待存储或中心网络；初始化仍由用户域 owner 收尾。
     pub(crate) fn warm_up(&self, permit: &AccessPermit) {
@@ -224,6 +259,8 @@ impl UserDomains {
 #[derive(Clone, Default)]
 pub(crate) struct SharedResources {
     pub(crate) host_boot: Option<(String, i64)>,
+    /// 本 Host 的本机访问地址，用于生成订阅的推送地址。
+    pub(crate) base_url: String,
     pub(crate) protected_files: Arc<std::sync::RwLock<Vec<std::path::PathBuf>>>,
     pub(crate) plugin_bridge: crate::http::PluginBridgeRegistry,
     speech_slots: crate::speech::SpeechSlots,
@@ -462,6 +499,11 @@ async fn run_domain(
         shared.channel_apps,
         shared.plugin_bridge,
         shared.host_boot,
+        format!(
+            "{}/subscriptions/{}",
+            shared.base_url,
+            domain_segment(key.as_ref())
+        ),
     );
     if let Some(key) = &key {
         let domain = match credentials.domain_access(key) {

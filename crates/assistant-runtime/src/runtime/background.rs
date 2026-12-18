@@ -386,6 +386,26 @@ impl BackgroundRuns {
         }
     }
 
+    /// 登记一个不启动进程的后台运行，供其他模块测试会话占用。
+    #[cfg(test)]
+    pub(super) fn hold_for_test(&self, origin: BackgroundRunOrigin) {
+        let request = StartBackgroundShell {
+            shell: agent_tools::BackgroundShellRequest {
+                command: "held".into(),
+                workdir: agent_tools::AbsolutePath::new(std::env::temp_dir()).expect("temp dir"),
+            },
+            wait: None,
+            timeout: None,
+        };
+        self.reserve(origin, None, &request, None)
+            .expect("reserve test entry");
+    }
+
+    #[cfg(test)]
+    pub(super) fn release_for_test(&self) {
+        self.entries().clear();
+    }
+
     fn reserve(
         &self,
         origin: BackgroundRunOrigin,

@@ -241,7 +241,14 @@
 }
 
 .workspace_toggle {
+  grid-template-columns: 18px minmax(0, 1fr) auto;
   color: var(--ez-text-secondary);
+
+  > small {
+    color: var(--ez-text-muted);
+    font-size: 11px;
+    white-space: nowrap;
+  }
 
   span {
     overflow: hidden;

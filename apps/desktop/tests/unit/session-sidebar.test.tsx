@@ -460,7 +460,8 @@ describe("SessionSidebar grouping", () => {
       visible_sessions: 500,
       render_ms: Number(elapsed_ms.toFixed(2)),
     }));
-  });
+    // 500 行完整渲染在并行全量测试或后端测试同时运行时可能超过默认 5 秒；这里只记录基线，不作性能门槛。
+  }, 30_000);
 });
 
 function connectedStore(): RootStore {

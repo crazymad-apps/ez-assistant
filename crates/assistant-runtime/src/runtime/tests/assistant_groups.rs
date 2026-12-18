@@ -37,6 +37,8 @@ async fn create(runtime: &Arc<AssistantRuntime>, name: &str) -> AssistantId {
     runtime
         .create_assistant(CreateAssistantRequest {
             work_model_selection: None,
+            reasoning_effort: None,
+            work_reasoning_effort: None,
             work_instructions: String::new(),
             digest_interval_minutes: None,
             name: name.into(),
@@ -360,6 +362,8 @@ async fn group_files_reach_members_and_assistants_mention_each_other_within_limi
     let bing = runtime
         .create_assistant(CreateAssistantRequest {
             work_model_selection: None,
+            reasoning_effort: None,
+            work_reasoning_effort: None,
             work_instructions: String::new(),
             digest_interval_minutes: None,
             name: "丙".into(),

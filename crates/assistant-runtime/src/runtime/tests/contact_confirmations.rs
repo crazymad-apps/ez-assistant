@@ -162,6 +162,8 @@ pub(super) async fn setup_assistant_and_channel(
     let created = runtime
         .create_assistant(CreateAssistantRequest {
             work_model_selection: None,
+            reasoning_effort: None,
+            work_reasoning_effort: None,
             work_instructions: String::new(),
             digest_interval_minutes: None,
             name: "采购".into(),
@@ -291,9 +293,12 @@ async fn confirmation_single_take_wrong_action_setting_change_and_deletion_clean
             "delegate_to_owner_assistant",
             "list_matters",
             "list_work_sessions",
+            "manage_contact_schedules",
+            "manage_subscriptions",
             "publish_message",
             "read_file",
             "record_matter",
+            "request_assistant_memory_change",
             "send_to_work_session"
         ]
     );

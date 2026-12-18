@@ -56,10 +56,11 @@ export const AssistantView = observer(function AssistantView() {
             )}
             <AssistantModel
               value={item.model_selection}
+              effort={item.reasoning_effort}
               open={model_open}
               setOpen={setModelOpen}
               disabled={saving}
-              select={async (model_selection) => {
+              select={async (model_selection, reasoning_effort) => {
                 const client = store.client;
                 if (!client) return false;
                 setSaving(true);
@@ -67,7 +68,7 @@ export const AssistantView = observer(function AssistantView() {
                 try {
                   await client.command({
                     type: 'update_assistant',
-                    payload: { assistant_id: item.assistant_id, model_selection },
+                    payload: { assistant_id: item.assistant_id, model_selection, reasoning_effort },
                   });
                   await store.list();
                   return true;

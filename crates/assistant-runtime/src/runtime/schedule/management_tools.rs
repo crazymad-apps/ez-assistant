@@ -59,7 +59,7 @@ pub(in crate::runtime) struct Page {
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
-enum Weekday {
+pub(in crate::runtime) enum Weekday {
     Monday,
     Tuesday,
     Wednesday,
@@ -71,7 +71,7 @@ enum Weekday {
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-enum Rule {
+pub(in crate::runtime) enum Rule {
     Once {
         date: String,
         time: String,
@@ -210,7 +210,9 @@ pub(in crate::runtime) enum Request {
     GetExecution(protocol::ScheduleExecutionTarget),
 }
 
-fn convert<T: DeserializeOwned>(value: impl Serialize) -> Result<T, ToolError> {
+pub(in crate::runtime) fn convert<T: DeserializeOwned>(
+    value: impl Serialize,
+) -> Result<T, ToolError> {
     serde_json::to_value(value)
         .and_then(serde_json::from_value)
         .map_err(|error| ToolError::invalid_input(error.to_string()))

@@ -9,6 +9,7 @@ import type {
   InstalledPluginSnapshot,
   McpServerOptionSnapshot,
   ModelSelection,
+  ReasoningEffortKey,
   SkillSummarySnapshot,
 } from '@ez-assistant/protocol';
 import { Button } from '../../../components/Button';
@@ -80,6 +81,8 @@ export const AssistantSettingsPage = observer(function AssistantSettingsPage({
   const [name, setName] = useState(original?.name ?? agent?.name ?? '');
   const [model, setModel] = useState<ModelSelection | null>(original?.model_selection ?? null);
   const [work_model, setWorkModel] = useState<ModelSelection | null>(original?.work_model_selection ?? null);
+  const [effort, setEffort] = useState<ReasoningEffortKey | null>(original?.reasoning_effort ?? null);
+  const [work_effort, setWorkEffort] = useState<ReasoningEffortKey | null>(original?.work_reasoning_effort ?? null);
   const [instructions, setInstructions] = useState(original?.work_instructions ?? '');
   const [instructions_limit, setInstructionsLimit] = useState(Infinity);
   const [digest, setDigest] = useState(original?.digest_interval_minutes ?? DEFAULT_DIGEST);
@@ -120,6 +123,8 @@ export const AssistantSettingsPage = observer(function AssistantSettingsPage({
     name !== (original?.name ?? agent?.name ?? '') ||
     model !== (original?.model_selection ?? null) ||
     work_model !== (original?.work_model_selection ?? null) ||
+    effort !== (original?.reasoning_effort ?? null) ||
+    work_effort !== (original?.work_reasoning_effort ?? null) ||
     instructions !== (original?.work_instructions ?? '') ||
     digest !== (original?.digest_interval_minutes ?? DEFAULT_DIGEST) ||
     specialists !== initial.specialists ||
@@ -233,6 +238,8 @@ export const AssistantSettingsPage = observer(function AssistantSettingsPage({
       name: name.trim(),
       model_selection: model,
       work_model_selection: work_model,
+      reasoning_effort: effort,
+      work_reasoning_effort: work_effort,
       work_instructions: instructions,
       digest_interval_minutes: digest,
       specialist_agents: specialists,
@@ -248,6 +255,8 @@ export const AssistantSettingsPage = observer(function AssistantSettingsPage({
                 name: payload.name !== original.name ? payload.name : undefined,
                 model_selection: model === original.model_selection ? undefined : model,
                 work_model_selection: work_model === original.work_model_selection ? undefined : work_model,
+                reasoning_effort: effort === original.reasoning_effort ? undefined : effort,
+                work_reasoning_effort: work_effort === original.work_reasoning_effort ? undefined : work_effort,
                 work_instructions: instructions === original.work_instructions ? undefined : instructions,
                 digest_interval_minutes: digest === original.digest_interval_minutes ? undefined : digest,
                 specialist_agents: specialists === original.specialist_agents ? undefined : specialists,
@@ -372,10 +381,12 @@ export const AssistantSettingsPage = observer(function AssistantSettingsPage({
                   <AssistantModel
                     trigger_variant="field"
                     value={model}
+                    effort={effort}
                     open={picker === 'chat'}
                     setOpen={(open) => setPicker(open ? 'chat' : null)}
-                    select={async (value) => {
+                    select={async (value, next_effort) => {
                       setModel(value);
+                      setEffort(next_effort);
                       return true;
                     }}
                   />
@@ -387,10 +398,12 @@ export const AssistantSettingsPage = observer(function AssistantSettingsPage({
                     title="工作模型"
                     unset_label="与聊天模型相同"
                     value={work_model}
+                    effort={work_effort}
                     open={picker === 'work'}
                     setOpen={(open) => setPicker(open ? 'work' : null)}
-                    select={async (value) => {
+                    select={async (value, next_effort) => {
                       setWorkModel(value);
+                      setWorkEffort(next_effort);
                       return true;
                     }}
                   />
@@ -522,7 +535,7 @@ export const AssistantSettingsPage = observer(function AssistantSettingsPage({
             </section>
             <section data-section="memory" tabIndex={-1} aria-label="记忆">
               <h3>记忆</h3>
-              <p>只有这个助理在与你聊天时能看到。同事聊天和工作会话看不到。</p>
+              <p>这个助理与你聊天时可读写；接待联系人时只读，修改会提交申请给你。同事聊天和工作会话看不到。</p>
               {memory ? <PinnedMemoryList store={memory} /> : <p className={page.placeholder}>创建后可以添加记忆</p>}
             </section>
             {catalog_error && (

@@ -27,7 +27,7 @@ use crate::{
 };
 
 /// 主人修改后放行时，替换原文并说明来源。
-const OWNER_EDITED: &str = "Reviewed and edited by the owner before reaching you:";
+pub(super) const OWNER_EDITED: &str = "Reviewed and edited by the owner before reaching you:";
 
 /// 未获确认的提问交给工作会话的答复。
 const QUESTION_DECLINED: &str = "This question was not confirmed by the owner, so no answer is available. Continue with your best judgment, or finish and report what is still missing.";

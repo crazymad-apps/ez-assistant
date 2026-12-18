@@ -1801,6 +1801,22 @@ pub(super) fn apply_input_acceptance(
                 return Err(conflict("work notification is no longer eligible"));
             }
         }
+        Some(CrossSessionInputBinding::SubscriptionEvents { subscription_id }) => {
+            let valid: bool = transaction
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM assistant_subscriptions s
+                       JOIN assistants a ON a.assistant_id=s.assistant_id
+                       JOIN sessions c ON c.assistant_id=s.assistant_id AND c.contact_id IS s.contact_id
+                     WHERE s.subscription_id=?2 AND s.enabled=1 AND a.deleting_at_ms IS NULL
+                       AND c.session_id=?1 AND c.role='controller' AND c.lifecycle='active')",
+                    params![input.session_id.as_str(), subscription_id.as_str()],
+                    |r| r.get(0),
+                )
+                .map_err(|e| internal_error("subscription target unavailable", e))?;
+            if !valid {
+                return Err(conflict("subscription target is unavailable"));
+            }
+        }
         Some(CrossSessionInputBinding::ScheduleReport { execution_id }) => {
             let message = assistant_protocol::MessageId::new(input.message.id.as_str())
                 .map_err(|_| invalid_data("schedule report message identity is invalid"))?;

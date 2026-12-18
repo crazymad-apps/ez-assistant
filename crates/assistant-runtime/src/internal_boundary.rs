@@ -49,6 +49,7 @@ pub(crate) enum InternalBoundarySource {
     ContactConfirmationReceipt,
     HostRestart,
     MatterDigest,
+    SubscriptionEvents,
     /// 主人确认后交给接待会话的后台工作汇报（v0.36.0 F05）。
     WorkResultConfirmed,
     SpeechDeliveryReminder,
@@ -89,6 +90,7 @@ impl InternalBoundarySource {
             Self::WorkSessionQuestion => "work_session_question",
             Self::HostRestart => "assistant_host_restart",
             Self::MatterDigest => "assistant_matter_digest",
+            Self::SubscriptionEvents => "subscription_events",
             Self::WorkResultConfirmed => "work_result_confirmed",
             Self::ProxyReport => "proxy_report",
             Self::AssistantChatPublicationReminder => "assistant_chat_publication_reminder",

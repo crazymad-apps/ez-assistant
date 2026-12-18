@@ -163,6 +163,10 @@
           "file": "manual/scheduled-tasks.md"
         },
         {
+          "id": "event-subscriptions",
+          "file": "manual/event-subscriptions.md"
+        },
+        {
           "id": "assistant-channels",
           "file": "manual/assistant-channels.md"
         },

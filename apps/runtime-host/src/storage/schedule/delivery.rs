@@ -79,7 +79,9 @@ impl StorageEngine {
         target: assistant_protocol::ScheduleReportTarget,
     ) -> StorageResult<u32> {
         let (kind, field, id) = match &target {
-            assistant_protocol::ScheduleReportTarget::None => return Ok(0),
+            // 联系人的计划随助理删除，不单独失效。
+            assistant_protocol::ScheduleReportTarget::None
+            | assistant_protocol::ScheduleReportTarget::Contact { .. } => return Ok(0),
             assistant_protocol::ScheduleReportTarget::Session { session_id } => {
                 ("session", "$.report_target.session_id", session_id.as_str())
             }
@@ -394,9 +396,43 @@ impl StorageEngine {
             .expect("blobs are below the data directory")
     }
 
+    /// 清理不再有计划与回执引用的结果目录；失败只留下孤立文件，不影响已提交的删除。
+    pub(in crate::storage) fn remove_orphaned_results(&self, executions: &[String]) {
+        for execution in executions {
+            if let Err(error) = files::remove_owned_directory(&self.result_directory(), execution) {
+                eprintln!(
+                    "event=schedule_result_cleanup_failed execution_id={execution} error={error}"
+                );
+            }
+        }
+    }
+
     fn result_directory(&self) -> std::path::PathBuf {
         self.data_directory().join("scheduled-runs")
     }
+}
+
+/// 会话删除时移除它的投递回执。返回计划已删除、结果文件只靠这些回执保留的执行。
+pub(in crate::storage) fn release_session_deliveries(
+    tx: &Transaction<'_>,
+    session: &SessionId,
+) -> StorageResult<Vec<String>> {
+    let orphaned = tx
+        .prepare(
+            "SELECT d.execution_id FROM schedule_deliveries d WHERE d.session_id=?1
+             AND NOT EXISTS(SELECT 1 FROM schedule_executions e WHERE e.execution_id=d.execution_id)",
+        )
+        .map_err(sql_error)?
+        .query_map([session.as_str()], |row| row.get(0))
+        .map_err(sql_error)?
+        .collect::<rusqlite::Result<Vec<String>>>()
+        .map_err(sql_error)?;
+    tx.execute(
+        "DELETE FROM schedule_deliveries WHERE session_id=?1",
+        [session.as_str()],
+    )
+    .map_err(sql_error)?;
+    Ok(orphaned)
 }
 
 pub(in crate::storage) fn apply_schedule_report(
@@ -415,6 +451,12 @@ pub(in crate::storage) fn apply_schedule_report(
              OR (json_extract(e.settings_json,'$.report_target.kind')='assistant'
                 AND target.role='controller' AND target.contact_id IS NULL
                 AND target.assistant_id=json_extract(e.settings_json,'$.report_target.assistant_id')
+                AND EXISTS(SELECT 1 FROM assistants a
+                           WHERE a.assistant_id=target.assistant_id AND a.deleting_at_ms IS NULL))
+             OR (json_extract(e.settings_json,'$.report_target.kind')='contact'
+                AND target.role='controller' AND target.lifecycle='active'
+                AND target.assistant_id=json_extract(e.settings_json,'$.report_target.assistant_id')
+                AND target.contact_id=json_extract(e.settings_json,'$.report_target.contact_id')
                 AND EXISTS(SELECT 1 FROM assistants a
                            WHERE a.assistant_id=target.assistant_id AND a.deleting_at_ms IS NULL)))
          WHERE e.execution_id=?1 AND s.deleting=0 AND e.status NOT IN ('running','skipped')

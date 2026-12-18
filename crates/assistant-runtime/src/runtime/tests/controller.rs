@@ -148,6 +148,8 @@ async fn assistant_fixture(runtime: &AssistantRuntime, name: &str) -> crate::Sto
     let a = runtime
         .create_assistant(assistant_protocol::CreateAssistantRequest {
             work_model_selection: None,
+            reasoning_effort: None,
+            work_reasoning_effort: None,
             work_instructions: String::new(),
             digest_interval_minutes: None,
             name: name.into(),

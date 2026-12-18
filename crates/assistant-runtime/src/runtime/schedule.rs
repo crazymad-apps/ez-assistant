@@ -7,7 +7,7 @@ mod delivery;
 pub(in crate::runtime) mod management_tools;
 mod scheduler;
 
-pub(in crate::runtime) use access::ScheduleCaller;
+pub(in crate::runtime) use access::{MAX_CONTACT_SCHEDULES, ScheduleCaller};
 pub(super) use agent::{MATERIALIZATION_KEY_PREFIX, agent_visibility, final_report};
 pub(crate) use agent::{ScheduledSession, is_scheduled_session};
 pub(super) use delivery::report_source;
@@ -129,6 +129,14 @@ impl AssistantRuntime {
         self.validate_schedule_workspace(settings.configuration.workspace_id.as_ref())?;
         self.check_plan_owner_rules(&owner, &settings).await?;
         self.validate_report_target(&settings.report_target).await?;
+        // 计数与插入同在计划门禁内，并发新建不会越过上限。
+        if matches!(owner, ScheduleOwner::Contact { .. })
+            && self.contact_schedule_count(&owner).await? >= MAX_CONTACT_SCHEDULES
+        {
+            return Err(RuntimeError::InvalidRequest {
+                reason: "这位联系人的定时任务已达 10 个，请先删除不用的任务",
+            });
+        }
         let (settings, next_run_at) = validate_settings(settings, None, Utc::now())?;
         let blocked_reason = self.schedule_blocked_reason(&owner, &settings).await?;
         let next_due_at_ms = next_run_at.as_ref().map(DateTime::timestamp_millis);
@@ -199,7 +207,13 @@ impl AssistantRuntime {
                     reason: "助理的计划请通过聊天修改",
                 });
             }
-            (ScheduleCaller::Assistant(_), _) => {
+            // 联系人的计划由分身按联系人的要求维护；主人只能暂停、恢复或删除。
+            (ScheduleCaller::Client, ScheduleOwner::Contact { .. }) => {
+                return Err(RuntimeError::InvalidRequest {
+                    reason: "联系人的定时任务不能在这里修改，可以暂停或删除",
+                });
+            }
+            (ScheduleCaller::Assistant(_) | ScheduleCaller::Contact(..), _) => {
                 request.settings.report_target = caller.report_target(None);
             }
             _ => {}

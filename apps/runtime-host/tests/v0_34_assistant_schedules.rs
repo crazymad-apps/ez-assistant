@@ -482,3 +482,189 @@ fn interrupted_assistant_deletion_cleans_plans_on_restart() {
         .unwrap();
     assert!(!left);
 }
+
+/// 计划正在执行时也能删除助理：执行被取消，计划、执行记录与执行会话一并清理（v0.37.2 F02 验收）。
+#[test]
+fn deleting_an_assistant_cancels_its_running_plan() {
+    // 模型列表正常应答；对话请求接受后从不响应，让执行停在模型请求上。
+    let provider = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/v1", provider.local_addr().unwrap());
+    thread::spawn(move || {
+        use std::io::{Read, Write};
+        let mut held = Vec::new();
+        for stream in provider.incoming().flatten() {
+            let mut stream = stream;
+            let mut head = [0_u8; 2048];
+            let read = stream.read(&mut head).unwrap_or(0);
+            if String::from_utf8_lossy(&head[..read]).contains("/chat/completions") {
+                held.push(stream);
+                continue;
+            }
+            let body = r#"{"object":"list","data":[{"id":"fixture-model","object":"model"}]}"#;
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    let home = support::test_directory();
+    support::write_model_fixture(
+        home.path(),
+        vec![support::provider_fixture(
+            &endpoint,
+            "fixture-key",
+            "openai",
+            "chat_completions",
+            vec![json!({
+                "model_id":"fixture-model",
+                "parameters":support::model_parameters(false, false, "unsupported"),
+                "purpose":"default",
+            })],
+        )],
+    );
+    let host = HostProcess::start(home.path());
+    let mut client = host.connect();
+    client.runtime("reload_config", json!({}));
+    let assistant = client.runtime(
+        "create_assistant",
+        json!({"name":"执行中删除","idempotency_key":"delete-running-plan"}),
+    )["assistant_id"]
+        .clone();
+    let plan = client.runtime(
+        "create_schedule",
+        json!({
+            "name":"running plan","enabled":true,"report_target":{"kind":"none"},
+            "rule":{"type":"daily","time":"09:00"},
+            "action":{"type":"agent","instructions":"hang","approval_mode":"auto"},
+        }),
+    )["schedule_id"]
+        .clone();
+    let database = home.path().join("users/_personal/data/runtime.sqlite3");
+    Connection::open(&database)
+        .unwrap()
+        .execute(
+            "UPDATE schedules SET owner_assistant_id=?1 WHERE schedule_id=?2",
+            [assistant.as_str().unwrap(), plan.as_str().unwrap()],
+        )
+        .unwrap();
+    client.runtime(
+        "run_schedule_now",
+        json!({"schedule_id":plan,"idempotency_key":"running-delete"}),
+    );
+    let count = |sql: &str| {
+        Connection::open(&database)
+            .unwrap()
+            .query_row(sql, [], |row| row.get::<_, i64>(0))
+            .unwrap()
+    };
+    let running = "SELECT COUNT(*) FROM runs WHERE status='running'";
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while count(running) == 0 {
+        assert!(Instant::now() < deadline, "plan did not start running");
+        thread::sleep(Duration::from_millis(50));
+    }
+    let prepared = client.runtime(
+        "prepare_delete_assistant",
+        json!({"assistant_id":assistant}),
+    );
+    assert_eq!(prepared["impact"]["has_active_work"], true);
+    let deleted = client.try_request(json!({
+        "scope":"runtime",
+        "payload":{"type":"delete_assistant","payload":{
+            "assistant_id":assistant,"confirmation_token":prepared["confirmation_token"]}},
+    }));
+    if let Err((status, body)) = deleted {
+        let output = host.kill();
+        panic!(
+            "delete failed ({status}): {body}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let left =
+        "SELECT (SELECT COUNT(*) FROM schedules) + (SELECT COUNT(*) FROM schedule_executions)
+        + (SELECT COUNT(*) FROM sessions) + (SELECT COUNT(*) FROM assistants)";
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while count(left) != 0 {
+        assert!(Instant::now() < deadline, "assistant data is still present");
+        thread::sleep(Duration::from_millis(80));
+    }
+}
+
+/// 收到过定时结果的会话与助理都能删除：投递回执随会话移除，只靠回执保留的结果文件一并清理
+/// （v0.37.2 F02 验收）。
+#[test]
+fn sessions_and_assistants_that_received_reports_can_be_deleted() {
+    let home = support::test_directory();
+    let host = HostProcess::start(home.path());
+    let mut client = host.connect();
+    let session =
+        client.runtime("create_session", json!({"title":"收到汇报"}))["session"]["session_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+    let data = home.path().join("users/_personal/data");
+    let db = Connection::open(data.join("runtime.sqlite3")).unwrap();
+    // 计划已删除、会话仍保留结果的状态：只剩回执与结果目录。
+    let orphan = |execution: &str, session: &str| {
+        db.execute(
+            "INSERT INTO schedule_deliveries(execution_id,session_id,message_id,files_json)
+             VALUES(?1,?2,?1,'[]')",
+            [execution, session],
+        )
+        .unwrap();
+        let results = data.join("scheduled-runs").join(execution);
+        std::fs::create_dir_all(&results).unwrap();
+        results
+    };
+    let results = orphan("scheduled_session_report", &session);
+    client.runtime("archive_session", json!({"session_id":session}));
+    let prepared = client.runtime("prepare_delete_session", json!({"session_id":session}));
+    client.runtime(
+        "delete_session",
+        json!({"session_id":session,"confirmation_token":prepared["confirmation_token"]}),
+    );
+    assert!(!results.exists());
+
+    let assistant = client.runtime(
+        "create_assistant",
+        json!({"name":"收到汇报","idempotency_key":"delete-reported"}),
+    )["assistant_id"]
+        .clone();
+    let controller =
+        client.runtime("create_session", json!({"title":"主控"}))["session"]["session_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+    // 主控在首次来信时建立；这里把普通会话改写为它的工作会话来模拟。
+    db.execute(
+        "UPDATE sessions SET assistant_id=?1 WHERE session_id=?2",
+        [assistant.as_str().unwrap(), &controller],
+    )
+    .unwrap();
+    let results = orphan("scheduled_assistant_report", &controller);
+    let prepared = client.runtime(
+        "prepare_delete_assistant",
+        json!({"assistant_id":assistant}),
+    );
+    client.runtime(
+        "delete_assistant",
+        json!({"assistant_id":assistant,"confirmation_token":prepared["confirmation_token"]}),
+    );
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while results.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "report results are still present"
+        );
+        thread::sleep(Duration::from_millis(80));
+    }
+    let left: i64 = db
+        .query_row(
+            "SELECT (SELECT COUNT(*) FROM schedule_deliveries) + (SELECT COUNT(*) FROM assistants)",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(left, 0);
+}

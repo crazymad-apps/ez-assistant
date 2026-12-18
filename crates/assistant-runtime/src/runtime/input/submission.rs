@@ -408,6 +408,7 @@ impl AssistantRuntime {
                 .feedback
                 .insert(feedback.request_id.clone(), feedback.clone());
             state.resume_required = false;
+            drop(state);
             self.publish(assistant_protocol::RuntimeEvent::FeedbackChanged { request: feedback });
         }
         let goal_snapshot = prepared_goal

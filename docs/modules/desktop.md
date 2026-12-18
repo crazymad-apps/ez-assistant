@@ -883,4 +883,23 @@ Markdown 正文与表格的 HTTP／HTTPS 链接在普通 Web 中使用标准 `ta
 
 - 「状态与诊断」页的「助理调试」开关只控制入口，存于本机 `localStorage`（`ez-assistant:assistant-debug`），不是安全边界；隐藏会话的读写放宽由 Runtime 的调试命令执行。
 - `AssistantStore.debug_open` 决定中栏显示调试图谱；切换助理时图谱跟随，进入群聊、切到协作模式或关闭开关时关闭。图谱与抽屉状态在 `AssistantDebug/AssistantDebugStore`，只保存 Runtime 查询结果，相关产品事件合并后至少隔一秒重读，流式增量不触发重读。
-- 图谱按固定四列排布，卡片为普通 DOM，连线为按卡片实际位置绘制的 SVG，不引入图形库。画布整体用 transform 缩放平移，测量连线时屏幕距离除以缩放比例；视角保存在 `AssistantDebugStore.viewport`。界面其他位置仍不出现“主控”，调试页作为开发者视图按会话职责标注。
+- 图谱分左中右三列：其他助理／群／计划、分身在上主控在下（v0.37.2 起，避免主控到工作区的连线从分身卡片后穿过）、工作会话。卡片为普通 DOM，连线为按卡片实际位置绘制的 SVG，不引入图形库。画布整体用 transform 缩放平移，测量连线时屏幕距离除以缩放比例；视角保存在 `AssistantDebugStore.viewport`。界面其他位置仍不出现“主控”，调试页作为开发者视图按会话职责标注。
+
+## v0.37.2 助理思考强度
+
+- 会话、草稿与助理共用 `ModelPicker/reasoningEffort` 的档位读取和“推理强度”菜单。助理固定读取本机 Runtime；换模型时强度恢复默认。
+- 聊天模型跟随默认时按默认模型提供档位；工作模型“与聊天模型相同”时不单独显示强度。
+
+## v0.37.2 F03 订阅
+
+- `SubscriptionsSection/SubscriptionList` 由助理右侧栏与联系人（群）详情的「订阅」页共用，目标由所在位置决定。列表按
+  `AssistantStore.subscription_revisions` 重读，渠道或联系人变化时也重读，以更新“接待不可用”。
+- 令牌只存在于新建或重置后的 `CredentialsDialog` 组件状态，关闭即清除；弹窗只能用按钮关闭。不得写入 Store、日志或本机存储。
+- `ConfirmationsBar` 中 `subscription` 用途按 `kind` 区分：新建与修改只能改“处理说明”（可清空），事件消息与其他交付一样整段编辑。
+
+## v0.37.2 F04 工作区分组
+
+- 调试图谱的工作会话列按“归属（主控或分身）＋工作区”分组，分组、排序与连线都在 `graphLayout.ts` 内计算；没有工作区的归入“临时工作”。
+  连线只到工作区卡片，展开的会话紧跟卡片缩进显示。工作区名称取自 `AssistantDebugGraph.workspaces`，旧 Host 缺少时显示“未知工作区”。
+- 展开状态在 `AssistantDebugStore.expanded_workspaces`，重读图谱时保留，换助理或关闭调试页时清空；展开收起不改变画布视角。
+- 项目列表按 `WorkspaceSummary.created_by_assistant_id` 显示“助理创建”，助理名称只从本机助理列表解析，解析不到时只显示标记。

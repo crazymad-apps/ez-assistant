@@ -110,6 +110,16 @@ fn two_hosts_isolate_tokens_and_passwords_and_restrict_native_bootstrap() {
     );
     assert_eq!(status(&http, &a)["listener_state"], "listening");
     let token = login(&http, &external, "test A password");
+    // 开启非本地访问后，事件推送仍只接受本机地址（v0.37.2 F03 C6）。
+    assert_eq!(
+        http.post(format!("{external}/subscriptions/personal/sub_x/events"))
+            .bearer_auth(&token)
+            .json(&json!({"text":"x"}))
+            .send()
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
     for base in [&external, a.base_url()] {
         assert_eq!(
             http.get(format!("{base}/health")).send().unwrap().status(),

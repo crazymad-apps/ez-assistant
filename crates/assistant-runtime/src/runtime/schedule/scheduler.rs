@@ -15,7 +15,8 @@ use assistant_protocol::{
     ListBackgroundRunsRequest, ListScheduleExecutionsRequest, ListScheduleExecutionsResult,
     RunScheduleNowRequest, RunScheduleNowResult, ScheduleAction, ScheduleAgentResult,
     ScheduleExecution, ScheduleExecutionId, ScheduleExecutionReason, ScheduleExecutionStatus,
-    ScheduleExecutionSummary, ScheduleExecutionTarget, ScheduleId, ScheduleScriptResult,
+    ScheduleExecutionSummary, ScheduleExecutionTarget, ScheduleId, ScheduleOwner,
+    ScheduleScriptResult,
 };
 use chrono::{DateTime, Utc};
 use tokio::{sync::watch, time::Instant};
@@ -486,9 +487,33 @@ impl AssistantRuntime {
                         return;
                     }
                 };
+                let owner_assistant = match &owner {
+                    ScheduleOwner::User => None,
+                    ScheduleOwner::Assistant { assistant_id }
+                    | ScheduleOwner::Contact { assistant_id, .. } => Some(assistant_id.clone()),
+                };
+                // 联系人的计划在执行开始时按当前接待设置判定；判定失败同样跳过，不在限制未知时执行。
+                let reception_unavailable = match &owner {
+                    ScheduleOwner::Contact {
+                        assistant_id,
+                        contact_id,
+                    } => !matches!(
+                        runtime.contact_schedule_mode(assistant_id, contact_id).await,
+                        Ok(Some(_))
+                    ),
+                    _ => false,
+                };
                 let (status, result) = match &settings.configuration.action {
+                    ScheduleAction::Agent { .. } if reception_unavailable => (
+                        ScheduleExecutionStatus::Skipped,
+                        ScheduleResult::Agent(ScheduleAgentResult {
+                            reason: Some(ScheduleExecutionReason::ReceptionUnavailable),
+                            ..Default::default()
+                        }),
+                    ),
                     ScheduleAction::Script { .. }
-                        if runtime.assistant_denies_shell(owner.as_ref()).await =>
+                        if reception_unavailable
+                            || runtime.assistant_denies_shell(owner_assistant.as_ref()).await =>
                     {
                         (
                             ScheduleExecutionStatus::Skipped,

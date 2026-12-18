@@ -1,5 +1,7 @@
 //! 个人助理管理契约。内部主控的 Session 身份只在 Runtime 与 Store 之间传递。
-use crate::{AssistantId, CustomAgentSelection, IdempotencyKey, ModelSelection};
+use crate::{
+    AssistantId, CustomAgentSelection, IdempotencyKey, ModelSelection, ReasoningEffortKey,
+};
 use serde::{Deserialize, Deserializer, Serialize};
 use ts_rs::TS;
 
@@ -46,9 +48,15 @@ pub struct AssistantSnapshot {
     pub avatar_hash: Option<String>,
     /// 聊天模型；空值跟随全局默认。
     pub model_selection: Option<ModelSelection>,
+    /// 聊天模型的思考强度；空值使用模型默认，模型不支持时执行取不高于它的档位。
+    #[serde(default)]
+    pub reasoning_effort: Option<ReasoningEffortKey>,
     /// 工作会话和助理定时任务使用的模型；空值与聊天模型相同。
     #[serde(default)]
     pub work_model_selection: Option<ModelSelection>,
+    /// 工作模型的思考强度；工作模型为空时不生效，跟随聊天模型的设置。
+    #[serde(default)]
+    pub work_reasoning_effort: Option<ReasoningEffortKey>,
     /// 主人写给助理的工作说明，在它的所有聊天中生效。
     #[serde(default)]
     pub work_instructions: String,
@@ -126,6 +134,10 @@ pub enum AssistantConfirmationPurpose {
     WorkResult,
     /// 主人的答复。
     OwnerReply,
+    /// 分身要为联系人新建或修改定时任务（v0.37.2）；修改后放行只替换每次要做的事。
+    Schedule,
+    /// 订阅（v0.37.2）：`kind` 为委托时是新建或修改订阅，修改后放行只替换处理说明；为交付时是一批待送达的事件。
+    Subscription,
 }
 
 /// 待确认事项随附的一个文件投影；预览与下载由确认 ID 与下标定位，不暴露物理路径。
@@ -167,6 +179,105 @@ pub struct ListAssistantConfirmationsRequest {
 #[ts(export_to = "assistant-protocol.ts")]
 pub struct ListAssistantConfirmationsResult {
     pub confirmations: Vec<AssistantConfirmationSnapshot>,
+}
+
+/// 分身申请对助理记忆做的变更。
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[ts(export_to = "assistant-protocol.ts")]
+#[serde(rename_all = "snake_case")]
+pub enum AssistantMemoryRequestAction {
+    Create,
+    Update,
+    Delete,
+}
+
+/// 一条待主人处理的助理记忆变更申请。
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[ts(export_to = "assistant-protocol.ts")]
+pub struct AssistantMemoryRequestSnapshot {
+    pub request_id: String,
+    pub contact_id: crate::AssistantContactId,
+    pub contact_name: String,
+    pub source_session_id: crate::SessionId,
+    pub action: AssistantMemoryRequestAction,
+    /// 修改与删除的目标条目。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub target_memory_id: Option<String>,
+    /// 提出申请时目标条目的分类、正文与修订。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub original_category: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub original_content: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub original_revision: Option<u64>,
+    /// 目标条目的当前内容；已被删除时为空。修订与 `original_revision` 不同即“原条目已变化”。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub current: Option<crate::PinnedMemorySnapshot>,
+    /// 新增与修改的建议内容。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub proposed_category: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub proposed_content: Option<String>,
+    pub reason: String,
+    pub created_at_ms: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[ts(export_to = "assistant-protocol.ts")]
+pub struct ListAssistantMemoryRequestsRequest {
+    pub assistant_id: AssistantId,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[ts(export_to = "assistant-protocol.ts")]
+pub struct ListAssistantMemoryRequestsResult {
+    pub requests: Vec<AssistantMemoryRequestSnapshot>,
+}
+
+/// 主人对一条记忆申请的处理。
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[ts(export_to = "assistant-protocol.ts")]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum AssistantMemoryRequestDecision {
+    /// 按建议执行；修改与删除要求目标条目自申请后未变。
+    Approve,
+    /// 以主人编辑后的内容执行；不适用于删除。
+    ApproveEdited {
+        category: String,
+        content: String,
+    },
+    Reject,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[ts(export_to = "assistant-protocol.ts")]
+pub struct ResolveAssistantMemoryRequestRequest {
+    pub assistant_id: AssistantId,
+    pub request_id: String,
+    pub decision: AssistantMemoryRequestDecision,
+}
+
+/// 处理结果。`applied` 为假表示目标已变化或助理记忆已满，申请保留，客户端据最新列表重试。
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[ts(export_to = "assistant-protocol.ts")]
+pub struct ResolveAssistantMemoryRequestResult {
+    pub applied: bool,
+    pub requests: Vec<AssistantMemoryRequestSnapshot>,
+    pub collection: crate::PinnedMemoryCollectionSnapshot,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[ts(export_to = "assistant-protocol.ts")]
+pub struct ClearContactMemoriesRequest {
+    pub assistant_id: AssistantId,
+    pub contact_id: crate::AssistantContactId,
 }
 
 /// 主人对一项待确认委托或交付的处理动作。
@@ -258,7 +369,13 @@ pub struct CreateAssistantRequest {
     pub model_selection: Option<ModelSelection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
+    pub reasoning_effort: Option<ReasoningEffortKey>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
     pub work_model_selection: Option<ModelSelection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub work_reasoning_effort: Option<ReasoningEffortKey>,
     #[serde(default)]
     #[ts(as = "Option<String>", optional)]
     pub work_instructions: String,
@@ -327,6 +444,21 @@ pub struct UpdateAssistantRequest {
     )]
     #[ts(optional = nullable, type = "ModelSelection | null")]
     pub work_model_selection: Option<Option<ModelSelection>>,
+    /// 省略保留当前设置，显式 null 恢复模型默认；工作模型的思考强度相同。
+    #[serde(
+        default,
+        deserialize_with = "read_selection",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional = nullable, type = "ReasoningEffortKey | null")]
+    pub reasoning_effort: Option<Option<ReasoningEffortKey>>,
+    #[serde(
+        default,
+        deserialize_with = "read_selection",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional = nullable, type = "ReasoningEffortKey | null")]
+    pub work_reasoning_effort: Option<Option<ReasoningEffortKey>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub work_instructions: Option<String>,
@@ -341,9 +473,9 @@ pub struct UpdateAssistantRequest {
     pub default_channel: Option<AssistantDefaultChannel>,
 }
 
-fn read_selection<'de, D: Deserializer<'de>>(
+fn read_selection<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     d: D,
-) -> Result<Option<Option<ModelSelection>>, D::Error> {
+) -> Result<Option<Option<T>>, D::Error> {
     Option::deserialize(d).map(Some)
 }
 

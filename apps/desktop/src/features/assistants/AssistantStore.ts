@@ -132,6 +132,10 @@ export class AssistantStore {
   contact_revisions: Record<string, number> = {};
   /** 待确认委托与交付的变化计数；私聊上方的待确认区按此重读，不在前端保存权威副本。 */
   confirmation_revisions: Record<string, number> = {};
+  /** 分身提交的助理记忆申请的变化计数；右侧栏「记忆申请」按此重读。 */
+  memory_request_revisions: Record<string, number> = {};
+  /** 订阅的变化计数（定义、收到事件与送达）；订阅列表按此重读。 */
+  subscription_revisions: Record<string, number> = {};
   /** 右侧栏请求聊天区定位到某条消息；聊天区处理后清除。 */
   jump_request: { assistant_id: string; message_id: string; revision: number } | null = null;
   #transfers = new Map<string, AbortController>();
@@ -448,6 +452,8 @@ export class AssistantStore {
     this.#typing_events.delete(id);
     delete this.positions[id];
     delete this.confirmation_revisions[id];
+    delete this.memory_request_revisions[id];
+    delete this.subscription_revisions[id];
     if (this.dialog?.kind === 'delete' && this.dialog.id === id) this.dialog = null;
     if (this.settings?.kind === 'edit' && this.settings.id === id) this.closeSettings();
     if (this.navigation.selected_assistant_id === id) {
@@ -468,6 +474,16 @@ export class AssistantStore {
     }
     if (event.type === 'assistant_contacts_changed') {
       this.bumpContacts(event.assistant_id);
+      return;
+    }
+    if (event.type === 'assistant_memory_requests_changed') {
+      this.memory_request_revisions[event.assistant_id] =
+        (this.memory_request_revisions[event.assistant_id] ?? 0) + 1;
+      return;
+    }
+    if (event.type === 'subscriptions_changed') {
+      this.subscription_revisions[event.assistant_id] =
+        (this.subscription_revisions[event.assistant_id] ?? 0) + 1;
       return;
     }
     if (event.type === 'assistant_confirmations_changed') {

@@ -287,7 +287,8 @@ fn restart_list_keeps_both_work_sessions_when_one_question_is_unreadable() {
     let host = HostProcess::start(home.path());
     let mut c = host.connect();
     let result = rx.recv_timeout(Duration::from_secs(15)).unwrap();
-    let rows: Vec<Value> = serde_json::from_str(&result).expect(&result);
+    let listed: Value = serde_json::from_str(&result).expect(&result);
+    let rows = listed["sessions"].as_array().expect(&result);
     assert_eq!(rows.len(), 2);
     for (title, questions) in [("affected", Value::Null), ("healthy", json!([]))] {
         let row = rows.iter().find(|r| r["title"] == title).unwrap();

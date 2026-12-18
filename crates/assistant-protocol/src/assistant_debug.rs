@@ -14,7 +14,7 @@ use crate::{
     GetConversationPageAroundRunRequest, GetConversationPageAroundRunResult, GetSessionViewRequest,
     GetSessionViewResult, GetSystemContextRequest, GetSystemContextResult, GetToolDetailRequest,
     GetToolDetailResult, InputId, ListConversationPageRequest, ListConversationPageResult,
-    MessageId, ScheduleSnapshot, SessionId, SessionSummary,
+    MessageId, ScheduleSnapshot, SessionId, SessionSummary, WorkspaceId,
 };
 
 /// 会话在助理内部的职责。
@@ -69,6 +69,16 @@ pub struct AssistantDebugPeer {
     pub paused_chain_count: u32,
 }
 
+/// 图谱中工作会话所在的工作区。
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[ts(export_to = "assistant-protocol.ts")]
+pub struct AssistantDebugWorkspace {
+    pub workspace_id: WorkspaceId,
+    pub label: String,
+    /// 主人已从项目列表移除；会话仍按原名称分组。
+    pub removed: bool,
+}
+
 /// 一个助理当前全部会话及其关系的快照。
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
 #[ts(export_to = "assistant-protocol.ts")]
@@ -84,6 +94,9 @@ pub struct AssistantDebugGraph {
     pub schedules: Vec<ScheduleSnapshot>,
     /// 汇总水位之后更新过的登记事项，最近更新在前。
     pub matters: Vec<AssistantDebugMatter>,
+    /// `sessions` 用到的工作区。v0.37.2 起提供，旧 Host 缺省为空。
+    #[serde(default)]
+    pub workspaces: Vec<AssistantDebugWorkspace>,
 }
 
 /// 登记事项的状态。

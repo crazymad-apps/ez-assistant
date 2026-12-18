@@ -53,7 +53,7 @@ pub struct ReloadConfigResult {
     pub status: ConfigurationStatus,
 }
 
-/// 只允许在命令请求体中出现的敏感字符串。
+/// 只允许在命令请求体与一次性签发结果中出现的敏感字符串。
 ///
 /// JSON 仍使用普通字符串传输，但 Rust 调试输出始终脱敏。
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
@@ -1328,6 +1328,10 @@ pub struct ListPinnedMemoriesRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub assistant_id: Option<crate::AssistantId>,
+    /// 分身记忆所属的联系人或群；须同时给出所属助理。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub contact_id: Option<crate::AssistantContactId>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
@@ -1347,6 +1351,10 @@ pub struct CreatePinnedMemoryRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub assistant_id: Option<crate::AssistantId>,
+    /// 分身记忆所属的联系人或群；须同时给出所属助理。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub contact_id: Option<crate::AssistantContactId>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
@@ -1361,6 +1369,10 @@ pub struct UpdatePinnedMemoryRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub assistant_id: Option<crate::AssistantId>,
+    /// 分身记忆所属的联系人或群；须同时给出所属助理。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub contact_id: Option<crate::AssistantContactId>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
@@ -1372,6 +1384,10 @@ pub struct DeletePinnedMemoryRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub assistant_id: Option<crate::AssistantId>,
+    /// 分身记忆所属的联系人或群；须同时给出所属助理。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub contact_id: Option<crate::AssistantContactId>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
@@ -1547,10 +1563,24 @@ pub enum RuntimeCommand {
     ListAssistantConfirmations(crate::ListAssistantConfirmationsRequest),
     /// 主人处理一项待确认的委托或交付；每项只能答复一次。
     ResolveAssistantConfirmation(crate::ResolveAssistantConfirmationRequest),
+    /// 分身提交的助理记忆变更申请，附目标条目的当前内容。
+    ListAssistantMemoryRequests(crate::ListAssistantMemoryRequestsRequest),
+    /// 主人批准、修改后批准或驳回一条记忆申请。
+    ResolveAssistantMemoryRequest(crate::ResolveAssistantMemoryRequestRequest),
+    /// 清空一位联系人或一个群的分身记忆。
+    ClearContactMemories(crate::ClearContactMemoriesRequest),
     CreateAssistant(crate::CreateAssistantRequest),
     PrepareDeleteAssistant(crate::PrepareDeleteAssistantRequest),
     DeleteAssistant(crate::DeleteAssistantRequest),
     UpdateAssistant(crate::UpdateAssistantRequest),
+    /// 本机事件订阅；目标为助理主控或一位联系人（群）的分身。
+    ListSubscriptions(crate::ListSubscriptionsRequest),
+    CreateSubscription(crate::CreateSubscriptionRequest),
+    UpdateSubscription(crate::UpdateSubscriptionRequest),
+    SetSubscriptionEnabled(crate::SetSubscriptionEnabledRequest),
+    /// 签发新令牌，旧令牌立即失效。
+    ResetSubscriptionToken(crate::SubscriptionTarget),
+    DeleteSubscription(crate::SubscriptionTarget),
     ListSchedules(crate::ListSchedulesRequest),
     GetSchedule(crate::ScheduleTarget),
     CreateSchedule(Box<crate::CreateScheduleRequest>),
@@ -1789,10 +1819,19 @@ pub enum RuntimeCommandResult {
     ListAssistantContacts(crate::ListAssistantContactsResult),
     ListAssistantConfirmations(crate::ListAssistantConfirmationsResult),
     ResolveAssistantConfirmation(crate::ResolveAssistantConfirmationResult),
+    ListAssistantMemoryRequests(crate::ListAssistantMemoryRequestsResult),
+    ResolveAssistantMemoryRequest(crate::ResolveAssistantMemoryRequestResult),
+    ClearContactMemories(ListPinnedMemoriesResult),
     CreateAssistant(crate::AssistantSnapshot),
     PrepareDeleteAssistant(crate::PrepareDeleteAssistantResult),
     DeleteAssistant(crate::DeleteAssistantResult),
     UpdateAssistant(crate::AssistantSnapshot),
+    ListSubscriptions(crate::ListSubscriptionsResult),
+    CreateSubscription(crate::SubscriptionCredentials),
+    UpdateSubscription(crate::SubscriptionSnapshot),
+    SetSubscriptionEnabled(crate::SubscriptionSnapshot),
+    ResetSubscriptionToken(crate::SubscriptionCredentials),
+    DeleteSubscription(crate::SubscriptionTarget),
     ListSchedules(crate::ListSchedulesResult),
     GetSchedule(crate::ScheduleSnapshot),
     CreateSchedule(crate::ScheduleSnapshot),
@@ -2016,6 +2055,7 @@ mod tests {
             created_at_ms: 1,
             updated_at_ms: 1,
             removed_at_ms: None,
+            created_by_assistant_id: None,
         }
     }
 

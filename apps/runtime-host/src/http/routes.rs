@@ -15,7 +15,7 @@ use axum::{
 use super::{
     HttpState, MAX_COMMAND_BYTES, attachments, auth, capabilities, commands, compatibility,
     desktop, desktop_update_context, device_console, ensure_ready, events, health, login,
-    materializations, plugin_config, plugin_upload, resources, terminals, web,
+    materializations, plugin_config, plugin_upload, resources, subscriptions, terminals, web,
 };
 
 pub(crate) fn router(state: HttpState) -> Router {
@@ -211,12 +211,18 @@ pub(crate) fn router(state: HttpState) -> Router {
         .route("/ui/sandbox-proxy", get(super::ui_sandbox::serve))
         .layer(from_fn_with_state(state.clone(), auth::authorize_sandbox));
     let plugin_bridge = super::plugin_bridge::router();
+    // 来源与令牌检查都在 handler 内；凭据是订阅令牌，不能进入按登录身份鉴权的 API 组。
+    let pushes = Router::new().route(
+        "/subscriptions/{domain}/{subscription_id}/events",
+        post(subscriptions::push),
+    );
     let pages = Router::new()
         .fallback(web::serve)
         .layer(from_fn_with_state(state.clone(), auth::authorize_page));
     api.merge(pages)
         .merge(sandbox)
         .merge(plugin_bridge)
+        .merge(pushes)
         .with_state(state)
 }
 

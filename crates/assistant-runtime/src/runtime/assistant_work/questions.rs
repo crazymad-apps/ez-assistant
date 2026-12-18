@@ -12,7 +12,7 @@ use assistant_protocol::{FeedbackAnswer, FeedbackMode, FeedbackRequestSnapshot, 
 
 impl AssistantRuntime {
     /// Host 在本用户域就绪后调用；同一进程重新打开该域沿用稳定回执。
-    /// 重启内插只发给存在未结束工作会话的主控（含自行办理与委托办理方式下的接待会话）。
+    /// 重启内插只发给存在未结束工作会话或启用中订阅的主控（含自行办理与委托办理方式下的接待会话）。
     pub async fn notify_assistants_of_restart(
         &self,
         instance_id: &str,
@@ -35,12 +35,18 @@ impl AssistantRuntime {
             .filter(|r| r.item.assistant.created_at_ms <= started_at_ms)
         {
             let assistant_id = row.item.assistant.assistant_id.clone();
+            let note = self.restart_note(&assistant_id, None).await;
             match self.has_active_work_sessions(&assistant_id, None).await {
-                Ok(true) => {
-                    self.send_restart_reminder(&assistant_id, &row.controller_session_id, &key)
-                        .await;
+                Ok(active) if active || note.is_some() => {
+                    self.send_restart_reminder(
+                        &assistant_id,
+                        &row.controller_session_id,
+                        &key,
+                        note,
+                    )
+                    .await;
                 }
-                Ok(false) => {
+                Ok(_) => {
                     self.wake_queued_controller_if_needed(
                         &assistant_id,
                         None,
@@ -80,16 +86,24 @@ impl AssistantRuntime {
                         )
                     });
                 let reminded = if self_service {
+                    let note = self
+                        .restart_note(&assistant_id, Some(&contact.contact_id))
+                        .await;
                     match self
                         .has_active_work_sessions(&assistant_id, Some(&contact.contact_id))
                         .await
                     {
-                        Ok(true) => {
-                            self.send_restart_reminder(&assistant_id, &reception_session_id, &key)
-                                .await;
+                        Ok(active) if active || note.is_some() => {
+                            self.send_restart_reminder(
+                                &assistant_id,
+                                &reception_session_id,
+                                &key,
+                                note,
+                            )
+                            .await;
                             true
                         }
-                        Ok(false) => false,
+                        Ok(_) => false,
                         Err(error) => {
                             eprintln!(
                                 "event=assistant_restart_work_check_failed assistant_id={assistant_id} session_id={reception_session_id} error={error}"
@@ -191,15 +205,37 @@ impl AssistantRuntime {
         Ok(rows.iter().any(|row| is_work_session(&row.session_id)))
     }
 
+    /// 订阅读取失败只影响提醒内容，不阻塞其他助理的启动。
+    async fn restart_note(
+        &self,
+        assistant_id: &AssistantId,
+        contact_id: Option<&assistant_protocol::AssistantContactId>,
+    ) -> Option<String> {
+        self.restart_subscription_note(assistant_id, contact_id)
+            .await
+            .unwrap_or_else(|error| {
+                eprintln!(
+                    "event=assistant_restart_subscriptions_failed assistant_id={assistant_id} error={error}"
+                );
+                None
+            })
+    }
+
     async fn send_restart_reminder(
         &self,
         assistant_id: &AssistantId,
         controller_session_id: &SessionId,
         key: &IdempotencyKey,
+        subscriptions: Option<String>,
     ) {
+        let mut text = "The Runtime Host has restarted. Use list_work_sessions to check for unfinished tasks. Inspect the running flag, queue and unanswered questions against your conversation. Decide whether to answer, send revised instructions, or take no action. Use interrupt when superseding an unanswered question. A stopped session may already have completed. Keep this check internal.".to_owned();
+        if let Some(note) = subscriptions {
+            text.push('\n');
+            text.push_str(&note);
+        }
         let prompt = Request {
             source: Source::HostRestart,
-            text: "The Runtime Host has restarted. Use list_work_sessions to check for unfinished tasks. Inspect the running flag, queue and unanswered questions against your conversation. Decide whether to answer, send revised instructions, or take no action. Use interrupt when superseding an unanswered question. A stopped session may already have completed. Keep this check internal.".into(),
+            text,
         };
         // 单个损坏或正在删除的主控不能阻塞其他助理或整个用户域的启动。
         if let Err(error) = self

@@ -85,6 +85,7 @@ mod session;
 mod session_history;
 mod session_metadata;
 mod sidebar;
+mod subscription;
 mod work_plan;
 mod workspace;
 
@@ -164,9 +165,18 @@ struct State {
     /// 助理私有记忆：集合修订与条目，随助理删除一起移除。
     assistant_memories:
         BTreeMap<assistant_protocol::AssistantId, (u64, BTreeMap<String, StoredPinnedMemory>)>,
+    /// 分身记忆：按联系人或群保存集合修订与条目，随联系人（助理删除时）一起移除。
+    contact_memories: BTreeMap<
+        assistant_protocol::AssistantContactId,
+        (u64, BTreeMap<String, StoredPinnedMemory>),
+    >,
+    /// 分身对助理记忆的待处理变更申请。
+    memory_requests: BTreeMap<String, crate::StoredMemoryRequest>,
     /// 助理事项与汇总进度，随助理删除一起移除。
     matters: BTreeMap<String, crate::StoredMatter>,
     matter_digests: BTreeMap<assistant_protocol::AssistantId, matter::DigestProgress>,
+    subscriptions: BTreeMap<assistant_protocol::SubscriptionId, subscription::HeldSubscription>,
+    subscription_event_rows: i64,
     /// 内置群、群消息与转交记录；删除助理只移出成员。
     groups: BTreeMap<assistant_protocol::AssistantGroupId, group::Group>,
     group_messages: Vec<group::Message>,

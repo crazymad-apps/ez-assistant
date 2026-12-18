@@ -603,6 +603,8 @@ impl VolatileRuntimeStore {
                 pinned_collection_revision: state.pinned_collection_revision,
                 pinned_memories: state.pinned_memories.values().cloned().collect(),
                 assistant_memories: Vec::new(),
+                contact_memories: Vec::new(),
+                reception: false,
             })
         })
     }
@@ -725,6 +727,21 @@ impl VolatileRuntimeStore {
                         None => return Ok(crate::PinnedMemoryCollection::default()),
                     }
                 }
+                crate::PinnedMemoryScope::Contact {
+                    assistant_id,
+                    contact_id,
+                } => {
+                    if !contact_in_scope(&state, assistant_id, contact_id) {
+                        return Err(StoreError::new(
+                            StoreErrorKind::InvalidInput,
+                            "assistant contact does not exist",
+                        ));
+                    }
+                    match state.contact_memories.get(contact_id) {
+                        Some((revision, memories)) => (*revision, memories),
+                        None => return Ok(crate::PinnedMemoryCollection::default()),
+                    }
+                }
             };
             Ok(crate::PinnedMemoryCollection {
                 revision,
@@ -741,22 +758,7 @@ impl VolatileRuntimeStore {
         Box::pin(async move {
             let mut guard = self.lock()?;
             let state = &mut *guard;
-            let (revision, memories) = match scope {
-                crate::PinnedMemoryScope::Global => (
-                    &mut state.pinned_collection_revision,
-                    &mut state.pinned_memories,
-                ),
-                crate::PinnedMemoryScope::Assistant(id) => {
-                    if !state.assistants.get(&id).is_some_and(|(a, _)| !a.deleting) {
-                        return Err(StoreError::new(
-                            StoreErrorKind::InvalidInput,
-                            "assistant does not exist",
-                        ));
-                    }
-                    let (revision, memories) = state.assistant_memories.entry(id).or_default();
-                    (revision, memories)
-                }
-            };
+            let (revision, memories) = scope_collection_mut(state, scope)?;
             let memory = apply_memory_mutation(*revision, memories, mutation)?;
             *revision = revision
                 .checked_add(1)
@@ -767,6 +769,173 @@ impl VolatileRuntimeStore {
             })
         })
     }
+}
+
+impl VolatileRuntimeStore {
+    pub(super) fn clear_pinned_memories(
+        &self,
+        scope: crate::PinnedMemoryScope,
+    ) -> StoreFuture<'_, crate::PinnedMemoryCollection> {
+        Box::pin(async move {
+            let mut guard = self.lock()?;
+            let state = &mut *guard;
+            let (revision, memories) = scope_collection_mut(state, scope)?;
+            memories.clear();
+            *revision = revision
+                .checked_add(1)
+                .ok_or_else(|| conflict("pinned memory collection revision exhausted"))?;
+            Ok(crate::PinnedMemoryCollection {
+                revision: *revision,
+                memories: Vec::new(),
+            })
+        })
+    }
+
+    pub(super) fn submit_memory_request(
+        &self,
+        request: crate::StoredMemoryRequest,
+    ) -> StoreFuture<'_, crate::MemoryRequestSubmission> {
+        Box::pin(async move {
+            let mut state = self.lock()?;
+            if !contact_in_scope(&state, &request.assistant_id, &request.contact_id) {
+                return Err(StoreError::new(
+                    StoreErrorKind::InvalidInput,
+                    "assistant contact does not exist",
+                ));
+            }
+            if let Some(existing) = state
+                .memory_requests
+                .values()
+                .find(|existing| existing.same_change(&request))
+            {
+                return Ok(crate::MemoryRequestSubmission::Existing(existing.clone()));
+            }
+            let pending = state
+                .memory_requests
+                .values()
+                .filter(|existing| existing.contact_id == request.contact_id)
+                .count();
+            if pending >= crate::MAX_PENDING_MEMORY_REQUESTS_PER_CONTACT {
+                return Ok(crate::MemoryRequestSubmission::LimitReached);
+            }
+            state
+                .memory_requests
+                .insert(request.request_id.clone(), request.clone());
+            Ok(crate::MemoryRequestSubmission::Created(request))
+        })
+    }
+
+    pub(super) fn list_memory_requests(
+        &self,
+        assistant_id: assistant_protocol::AssistantId,
+    ) -> StoreFuture<'_, Vec<crate::StoredMemoryRequest>> {
+        Box::pin(async move {
+            let state = self.lock()?;
+            let mut requests: Vec<_> = state
+                .memory_requests
+                .values()
+                .filter(|request| request.assistant_id == assistant_id)
+                .cloned()
+                .collect();
+            requests.sort_by(|a, b| {
+                (a.created_at_ms, &a.request_id).cmp(&(b.created_at_ms, &b.request_id))
+            });
+            Ok(requests)
+        })
+    }
+
+    pub(super) fn resolve_memory_request(
+        &self,
+        assistant_id: assistant_protocol::AssistantId,
+        request_id: String,
+        resolution: crate::MemoryRequestResolution,
+    ) -> StoreFuture<'_, Option<PinnedMemoryMutationResult>> {
+        Box::pin(async move {
+            let mut guard = self.lock()?;
+            let state = &mut *guard;
+            if !state
+                .memory_requests
+                .get(&request_id)
+                .is_some_and(|request| request.assistant_id == assistant_id)
+            {
+                return Err(StoreError::new(
+                    StoreErrorKind::InvalidInput,
+                    "memory request does not exist",
+                ));
+            }
+            let result = match resolution {
+                crate::MemoryRequestResolution::Reject => None,
+                crate::MemoryRequestResolution::Apply(mutation) => {
+                    let (revision, memories) = scope_collection_mut(
+                        state,
+                        crate::PinnedMemoryScope::Assistant(assistant_id),
+                    )?;
+                    let memory = apply_memory_mutation(*revision, memories, mutation)?;
+                    *revision = revision
+                        .checked_add(1)
+                        .ok_or_else(|| conflict("pinned memory collection revision exhausted"))?;
+                    Some(PinnedMemoryMutationResult {
+                        memory,
+                        collection_revision: *revision,
+                    })
+                }
+            };
+            state.memory_requests.remove(&request_id);
+            Ok(result)
+        })
+    }
+}
+
+/// 可写范围的集合；助理或联系人不存在时按 InvalidInput 拒绝。
+fn scope_collection_mut(
+    state: &mut State,
+    scope: crate::PinnedMemoryScope,
+) -> Result<(&mut u64, &mut BTreeMap<String, StoredPinnedMemory>), StoreError> {
+    match scope {
+        crate::PinnedMemoryScope::Global => Ok((
+            &mut state.pinned_collection_revision,
+            &mut state.pinned_memories,
+        )),
+        crate::PinnedMemoryScope::Assistant(id) => {
+            if !state.assistants.get(&id).is_some_and(|(a, _)| !a.deleting) {
+                return Err(StoreError::new(
+                    StoreErrorKind::InvalidInput,
+                    "assistant does not exist",
+                ));
+            }
+            let (revision, memories) = state.assistant_memories.entry(id).or_default();
+            Ok((revision, memories))
+        }
+        crate::PinnedMemoryScope::Contact {
+            assistant_id,
+            contact_id,
+        } => {
+            if !contact_in_scope(state, &assistant_id, &contact_id) {
+                return Err(StoreError::new(
+                    StoreErrorKind::InvalidInput,
+                    "assistant contact does not exist",
+                ));
+            }
+            let (revision, memories) = state.contact_memories.entry(contact_id).or_default();
+            Ok((revision, memories))
+        }
+    }
+}
+
+/// 联系人属于该助理，且助理未在删除中。
+fn contact_in_scope(
+    state: &State,
+    assistant_id: &assistant_protocol::AssistantId,
+    contact_id: &assistant_protocol::AssistantContactId,
+) -> bool {
+    state
+        .contacts
+        .get(contact_id)
+        .is_some_and(|contact| &contact.assistant_id == assistant_id)
+        && state
+            .assistants
+            .get(assistant_id)
+            .is_some_and(|(assistant, _)| !assistant.deleting)
 }
 
 /// 在一个范围的集合上执行 CAS 变更；集合修订由调用方递增。

@@ -181,9 +181,10 @@ impl AssistantRuntime {
         self.publish(RuntimeEvent::FeedbackChanged {
             request: feedback.clone(),
         });
+        let revision = session.lock_state()?.queue_revision;
         self.publish(RuntimeEvent::QueueChanged {
             session_id: request.session_id,
-            revision: session.lock_state()?.queue_revision,
+            revision,
         });
         session.feedback_changed.notify_waiters();
         drop(_mutation);

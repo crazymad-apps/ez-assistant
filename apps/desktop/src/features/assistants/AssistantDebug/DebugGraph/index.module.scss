@@ -65,12 +65,19 @@
 .columns {
   position: relative;
   display: grid;
-  grid-template-columns: repeat(4, 200px);
+  grid-template-columns: repeat(3, 200px);
   column-gap: 136px;
   align-items: start;
 }
 
 .column {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+.section {
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -92,6 +99,11 @@
 
 .slot {
   min-width: 0;
+
+  // 展开的工作会话缩进在所属工作区卡片之下。
+  &[data-nested] {
+    margin-left: 18px;
+  }
 }
 
 .card {
@@ -151,6 +163,17 @@ button.card {
     font-weight: 600;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+}
+
+.card_chevron {
+  flex: none;
+  margin-left: auto;
+  color: var(--ez-text-muted);
+  transform: rotate(-90deg);
+
+  [aria-expanded='true'] & {
+    transform: none;
   }
 }
 

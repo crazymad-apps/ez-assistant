@@ -37,18 +37,22 @@ impl AssistantRuntime {
             .ok_or(RuntimeError::AssistantNotFound)
     }
 
+    /// 删除前需要收束的会话。定时执行会话由所属计划的删除流程取消并清理，不在其中。
     async fn deletion_sessions(
         &self,
         id: &AssistantId,
     ) -> RuntimeResult<Vec<Arc<SessionController>>> {
         let mut sessions = Vec::new();
         for session in self.assistant_scope(id).await?.sessions {
+            if super::schedule::is_scheduled_session(&session) {
+                continue;
+            }
             sessions.push(self.session_loader.load_scoped(&session, true).await?);
         }
         Ok(sessions)
     }
 
-    fn assistant_session_busy(
+    pub(super) fn assistant_session_busy(
         &self,
         session: &SessionController,
         include_queue: bool,
@@ -74,6 +78,11 @@ impl AssistantRuntime {
         let scope = self.assistant_scope(&request.assistant_id).await?;
         let mut has_active_work = false;
         for id in &scope.sessions {
+            // 定时执行会话只在执行与收尾期间存在，不对外加载。
+            if super::schedule::is_scheduled_session(id) {
+                has_active_work = true;
+                break;
+            }
             let session = self.session_loader.load_scoped(id, true).await?;
             if self.assistant_session_busy(&session, true)? {
                 has_active_work = true;
@@ -277,6 +286,10 @@ impl AssistantRuntime {
             .finish_assistant_deletion(id.clone())
             .await
             .map_err(storage_error)?;
+        // 名下订阅与事件已在同一事务中删除；读取失败只影响空闲回收，下次订阅变化时更正。
+        if let Err(error) = self.refresh_enabled_subscriptions().await {
+            eprintln!("event=subscription_refresh_failed assistant_id={id} error={error}");
+        }
         // 存储已在同一事务中把归属它的终端改为未归属，这里同步内存登记。
         if let Ok(mut devices) = self.devices.write() {
             for device in devices.values_mut() {
@@ -285,6 +298,7 @@ impl AssistantRuntime {
                 }
             }
         }
+        self.clear_workspace_creator(&id);
         let mut removed = Vec::with_capacity(sessions.len());
         for session in sessions {
             self.retire_deleted_session(session.id())?;

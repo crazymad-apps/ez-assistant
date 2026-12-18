@@ -195,6 +195,76 @@ async fn host_recycling_rechecks_work_after_inflight_admission_and_observes_its_
     assert_eq!(runtime.lifecycle().unwrap(), RuntimeLifecycle::Stopped);
 }
 
+/// 模型事件投影先进入发布边界再取会话锁；取消与停机必须同序，否则整个 Runtime 会互相等待。
+#[tokio::test]
+async fn cancellation_enters_publication_before_locking_the_session() {
+    for shutdown in [false, true] {
+        let entered = Arc::new(Notify::new());
+        let runtime = runtime(Arc::new(CancellationAwareModel {
+            capabilities: model_capabilities(false),
+            entered: entered.clone(),
+        }));
+        let session_id = runtime
+            .create_session(CreateSessionRequest::default())
+            .await
+            .unwrap()
+            .session
+            .session_id;
+        let mut input = intervention_request(&session_id, "original");
+        input.delivery = assistant_protocol::InputDelivery::Queued;
+        let run_id = runtime
+            .submit_started_input(input)
+            .await
+            .unwrap()
+            .run
+            .run_id;
+        tokio::time::timeout(Duration::from_secs(2), entered.notified())
+            .await
+            .unwrap();
+        let session = runtime.session_for_test(&session_id).await;
+
+        let (held, holding) = std::sync::mpsc::channel();
+        let events = runtime.event_sender.clone();
+        let observed = session.clone();
+        let observer = std::thread::spawn(move || {
+            // 取消先停在审批清理的发布上；随后只扣住会话锁，让它走到登记取消的位置。
+            let state = events
+                .publish_transition(|| {
+                    held.send(()).unwrap();
+                    std::thread::sleep(Duration::from_millis(200));
+                    Ok((observed.lock_state()?, None))
+                })
+                .unwrap();
+            std::thread::sleep(Duration::from_millis(200));
+            let (entered, publication) = std::sync::mpsc::channel();
+            let probe = events.clone();
+            std::thread::spawn(move || {
+                let _ = probe.publish_transition(|| Ok(((), None)));
+                let _ = entered.send(());
+            });
+            let is_waiting_inside_publication = publication
+                .recv_timeout(Duration::from_millis(200))
+                .is_err();
+            drop(state);
+            is_waiting_inside_publication
+        });
+        holding.recv().unwrap();
+        if shutdown {
+            runtime
+                .request_active_run_cancellation(vec![session])
+                .await
+                .unwrap();
+        } else {
+            let _mutation = session.mutation().await;
+            runtime
+                .cancel_active_run_locked(&session, &run_id)
+                .await
+                .unwrap();
+        }
+        assert!(observer.join().unwrap(), "shutdown={shutdown}");
+    }
+}
+
 #[tokio::test]
 async fn sessions_run_concurrently_and_cancellation_is_isolated_and_idempotent() {
     let entered = Arc::new(Notify::new());

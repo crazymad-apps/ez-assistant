@@ -1241,6 +1241,15 @@ impl HostProcess {
         Self::start_inner(runtime_home, None, None, false, Some(executable), &[])
     }
 
+    /// 用指定的旧版二进制启动，供跨版本升级验收生成旧库。
+    pub fn start_executable_with_env(
+        runtime_home: &Path,
+        executable: &Path,
+        envs: &[(&str, &str)],
+    ) -> Self {
+        Self::start_inner(runtime_home, None, None, false, Some(executable), envs)
+    }
+
     fn start_inner(
         runtime_home: &Path,
         password: Option<&str>,

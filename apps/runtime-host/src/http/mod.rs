@@ -23,6 +23,7 @@ pub(crate) mod resources;
 mod routes;
 pub(crate) mod socket_auth;
 mod startup;
+mod subscriptions;
 pub(crate) mod terminals;
 mod ui_sandbox;
 mod web;
@@ -112,6 +113,16 @@ impl HttpState {
             .check()
             .map_err(|_| error::HttpError::unauthorized())?;
         Ok(self.startup.services()?)
+    }
+
+    /// 按推送地址中的用户域段取得已加载的服务；未加载时为空，不触发初始化。
+    fn loaded_services(&self, domain: &str) -> Option<Arc<ReadyServices>> {
+        match &self.domains {
+            Some(domains) => domains.loaded(domain),
+            None => (domain == crate::user_domain::PERSONAL_SEGMENT)
+                .then(|| self.startup.services().ok())
+                .flatten(),
+        }
     }
 
     pub(crate) fn starting(

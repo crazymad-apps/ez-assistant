@@ -143,6 +143,10 @@ pub enum CrossSessionInputBinding {
     AssistantHostRestart,
     /// 定时把有变化的事项交给助理主控（v0.36.0）。
     AssistantMatterDigest,
+    /// 合并后的订阅事件，送给订阅的目标会话（v0.37.2）。
+    SubscriptionEvents {
+        subscription_id: assistant_protocol::SubscriptionId,
+    },
     /// 主人确认后，委托办理的后台工作汇报交给接待会话（v0.36.0 F05）。
     WorkResultConfirmed {
         source_session_id: SessionId,
@@ -461,6 +465,9 @@ pub fn validate_input_message_with_channel_source(
                 }
                 CrossSessionInputBinding::AssistantMatterDigest => {
                     ("assistant_matter_digest", Hidden)
+                }
+                CrossSessionInputBinding::SubscriptionEvents { .. } => {
+                    ("subscription_events", Hidden)
                 }
                 CrossSessionInputBinding::WorkSessionQuestion { .. } => {
                     ("work_session_question", Hidden)

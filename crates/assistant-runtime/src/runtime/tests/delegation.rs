@@ -679,7 +679,8 @@ async fn isolated_child_result(interrupt_child: bool) {
             .iter()
             .any(|part| part.contains("non-recursive child agent"))
     );
-    assert_eq!(requests[0].generation.max_output_tokens, Some(4_096));
+    // 主会话未配置预算时不带输出上限；子智能体按委派预算限制。
+    assert_eq!(requests[0].generation.max_output_tokens, None);
     assert_eq!(requests[1].generation.max_output_tokens, Some(1_024));
 
     let recovered = store.load_runtime().await.expect("child projection");

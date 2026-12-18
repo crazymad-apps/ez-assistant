@@ -7,10 +7,10 @@ use std::sync::{
 
 use agent_types::{AssistantPart, ConversationMessage, ConversationSnapshot};
 use assistant_protocol::{
-    AgentVariant, IdempotencyKey, RunStatus, ScheduleAction, ScheduleAgentResult,
-    ScheduleBackgroundExit, ScheduleExecutionId, ScheduleExecutionReason as Reason,
-    ScheduleExecutionStatus as Status, ScheduleSettings, SessionId, SessionMaterializationManifest,
-    SubmitInputMode,
+    AgentVariant, AssistantReceptionMode, IdempotencyKey, RunStatus, ScheduleAction,
+    ScheduleAgentResult, ScheduleBackgroundExit, ScheduleExecutionId,
+    ScheduleExecutionReason as Reason, ScheduleExecutionStatus as Status, ScheduleOwner,
+    ScheduleSettings, SessionId, SessionMaterializationManifest, SubmitInputMode,
 };
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -37,6 +37,8 @@ pub(crate) struct ScheduledSession {
     pub(crate) execution_id: ScheduleExecutionId,
     /// 计划所属助理；主人的计划为 `None`。执行会话据此写入归属。
     pub(crate) owner: Option<assistant_protocol::AssistantId>,
+    /// 联系人的计划所属联系人。执行会话据此按当前接待方式取得能力，并移除记忆等联系人不可用的工具。
+    pub(crate) contact_id: Option<assistant_protocol::AssistantContactId>,
     /// 插件外部接待沙箱的能力覆写；普通定时任务为 `None`。
     pub(crate) capabilities_override: Option<assistant_protocol::AssistantCapabilities>,
     /// 外部客户接待回合标记：强制剥离记忆读写、卡片与 MCP 管理工具。
@@ -51,12 +53,21 @@ pub(crate) struct ScheduledSession {
 impl ScheduledSession {
     fn new(
         execution_id: ScheduleExecutionId,
-        owner: Option<assistant_protocol::AssistantId>,
+        owner: ScheduleOwner,
         cancellation: CancellationToken,
     ) -> Self {
+        let (owner, contact_id) = match owner {
+            ScheduleOwner::User => (None, None),
+            ScheduleOwner::Assistant { assistant_id } => (Some(assistant_id), None),
+            ScheduleOwner::Contact {
+                assistant_id,
+                contact_id,
+            } => (Some(assistant_id), Some(contact_id)),
+        };
         Self {
             execution_id,
             owner,
+            contact_id,
             capabilities_override: None,
             external_contact: false,
             cancellation,
@@ -76,6 +87,7 @@ impl ScheduledSession {
         Self {
             execution_id,
             owner,
+            contact_id: None,
             capabilities_override: Some(capabilities),
             external_contact: true,
             cancellation,
@@ -99,10 +111,26 @@ impl AssistantRuntime {
     pub(super) async fn execute_scheduled_agent(
         &self,
         execution_id: ScheduleExecutionId,
-        owner: Option<assistant_protocol::AssistantId>,
+        owner: ScheduleOwner,
         settings: ScheduleSettings,
         cancellation: CancellationToken,
     ) -> (Status, ScheduleAgentResult) {
+        // 自行办理的联系人计划只用执行会话的私有目录；委托办理可用计划指定的工作区。
+        let workspace_id = match &owner {
+            ScheduleOwner::Contact {
+                assistant_id,
+                contact_id,
+            } if self
+                .contact_schedule_mode(assistant_id, contact_id)
+                .await
+                .ok()
+                .flatten()
+                != Some(AssistantReceptionMode::Delegate) =>
+            {
+                None
+            }
+            _ => settings.configuration.workspace_id,
+        };
         let ScheduleAction::Agent {
             instructions,
             custom_agent,
@@ -125,7 +153,7 @@ impl AssistantRuntime {
         };
         let manifest = SessionMaterializationManifest {
             idempotency_key,
-            workspace_id: settings.configuration.workspace_id,
+            workspace_id,
             custom_agent,
             model_selection,
             reasoning_effort: None,

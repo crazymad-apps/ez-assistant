@@ -447,6 +447,29 @@ impl VolatileRuntimeStore {
                     return Err(conflict("work result source is unavailable"));
                 }
             }
+            Some(CrossSessionInputBinding::SubscriptionEvents { subscription_id }) => {
+                let valid = state
+                    .sessions
+                    .get(&input.session_id)
+                    .filter(|s| {
+                        s.role == SessionRole::Controller
+                            && s.lifecycle == StoredSessionLifecycle::Active
+                    })
+                    .zip(state.subscriptions.get(subscription_id))
+                    .is_some_and(|(session, held)| {
+                        let subscription = &held.subscription;
+                        subscription.enabled
+                            && session.assistant_id.as_ref() == Some(&subscription.assistant_id)
+                            && session.contact_id == subscription.contact_id
+                            && state
+                                .assistants
+                                .get(&subscription.assistant_id)
+                                .is_some_and(|(a, _)| !a.deleting)
+                    });
+                if !valid {
+                    return Err(conflict("subscription target is unavailable"));
+                }
+            }
             Some(CrossSessionInputBinding::ScheduleReport { execution_id }) => {
                 let eligible =
                     state
@@ -466,14 +489,32 @@ impl VolatileRuntimeStore {
                                     .get(&execution.record.summary.schedule_id)
                                     .is_some_and(|plan| !plan.deleting)
                         });
+                // 联系人的计划只投递给该联系人的接待会话。
+                let contact_target =
+                    state
+                        .schedule_executions
+                        .get(execution_id)
+                        .and_then(|execution| match &execution.record.settings.report_target {
+                            assistant_protocol::ScheduleReportTarget::Contact {
+                                assistant_id,
+                                contact_id,
+                            } => Some((assistant_id.clone(), contact_id.clone())),
+                            _ => None,
+                        });
                 if !eligible
                     || !state
                         .sessions
                         .get(&input.session_id)
                         .is_some_and(|session| {
-                            session.assistant_id.is_none()
-                                && session.role == SessionRole::Controller
+                            session.role == SessionRole::Controller
                                 && session.lifecycle == StoredSessionLifecycle::Active
+                                && match &contact_target {
+                                    Some((assistant, contact)) => {
+                                        session.assistant_id.as_ref() == Some(assistant)
+                                            && session.contact_id.as_ref() == Some(contact)
+                                    }
+                                    None => session.assistant_id.is_none(),
+                                }
                         })
                 {
                     return Err(conflict("schedule report is not eligible"));

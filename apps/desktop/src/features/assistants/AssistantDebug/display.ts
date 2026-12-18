@@ -4,6 +4,7 @@ import type {
   AssistantDebugSession,
   AssistantReceptionMode,
 } from '@ez-assistant/protocol';
+import type { WorkspaceGroup } from './graphLayout';
 
 export const receptionModeLabel: Record<AssistantReceptionMode, string> = {
   reply_only: '仅答复',
@@ -37,6 +38,20 @@ export function sessionStatus(session: AssistantDebugSession): { tone: SessionTo
   if (summary.active_run_id) return { tone: 'running', text: ['运行中', ...parts].join(' · ') };
   if (parts.length) return { tone: 'waiting', text: parts.join(' · ') };
   return { tone: 'idle', text: '空闲' };
+}
+
+/** 工作区卡片的汇总：有运行中或等待处理的会话时突出显示。 */
+export function workspaceStatus(group: WorkspaceGroup): { tone: SessionTone; text: string } {
+  const parts: string[] = [];
+  if (group.active_count) parts.push(`会话 ${group.active_count}`);
+  if (group.archived_count) parts.push(`已归档 ${group.archived_count}`);
+  if (group.running_count) parts.push(`运行中 ${group.running_count}`);
+  if (group.question_count) parts.push(`待答 ${group.question_count}`);
+  if (group.approval_count) parts.push(`待审批 ${group.approval_count}`);
+  let tone: SessionTone = group.active_count ? 'idle' : 'archived';
+  if (group.question_count || group.approval_count) tone = 'waiting';
+  else if (group.running_count) tone = 'running';
+  return { tone, text: parts.join(' · ') };
 }
 
 export function formatTime(ms: number | null | undefined): string {

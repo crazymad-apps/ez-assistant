@@ -464,11 +464,17 @@ fn retryable_failures_are_retried_and_an_attempt_interrupted_by_restart_is_never
 
 #[cfg(unix)]
 #[test]
-fn schedule_results_published_by_the_controller_follow_the_latest_owner_channel() {
+fn schedule_results_published_by_the_controller_go_to_the_managed_channel() {
+    // v0.37.0 起，不是由主人来信触发的发布（定时任务等）直接去托管渠道，不再跟随最近来信渠道。
     let mut f = Fixture::start("v0350-outbound-schedule-");
     f.queue(json!({"parts": [{"type": "text", "text": "收到"}]}));
     f.owner_text_on_dingtalk("s-1", "以后的提醒发我钉钉");
     f.assistant_message(1);
+    f.client.runtime(
+        "update_assistant",
+        json!({"assistant_id": f.assistant,
+            "default_channel": {"kind": "platform", "platform": "dingtalk"}}),
+    );
     let schedule = f.client.runtime(
         "create_schedule",
         json!({"name": "日报", "enabled": true, "report_target": {"kind": "assistant", "assistant_id": f.assistant},

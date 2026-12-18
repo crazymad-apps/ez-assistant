@@ -1069,34 +1069,7 @@ impl AssistantRuntime {
                 reason: "reasoning effort is not supported by the current model",
             });
         }
-        let server_history_key = {
-            let state = session.lock_state()?;
-            if state.reasoning_effort == request.effort {
-                state.server_history_key.clone()
-            } else {
-                Some(crate::id::generate("history").map_err(|_| {
-                    RuntimeError::InternalStateUnavailable {
-                        component: "history binding",
-                    }
-                })?)
-            }
-        };
-        self.store
-            .set_session_reasoning_effort(ReasoningEffortChange {
-                server_history_key: server_history_key.clone(),
-                session_id: request.session_id.clone(),
-                reasoning_effort: request.effort,
-                changed_at_ms: now_ms()?,
-            })
-            .await
-            .map_err(|source| {
-                RuntimeError::from_store("change session reasoning effort", source)
-            })?;
-        {
-            let mut state = session.lock_state()?;
-            state.reasoning_effort = request.effort;
-            state.server_history_key = server_history_key;
-        }
+        apply_reasoning_effort(self.store.as_ref(), &session, request.effort).await?;
         self.publish(assistant_protocol::RuntimeEvent::SessionChanged {
             session_id: request.session_id,
         });
@@ -1212,6 +1185,39 @@ pub(super) fn supports_effort(
     })
 }
 
+/// 调用方持有 Session mutation gate。思考强度变化时与续接周期同一提交，同值保留旧周期。
+pub(super) async fn apply_reasoning_effort(
+    store: &dyn crate::RuntimeStore,
+    session: &crate::session::SessionController,
+    effort: Option<ProtocolEffort>,
+) -> RuntimeResult<()> {
+    let server_history_key = {
+        let state = session.lock_state()?;
+        if state.reasoning_effort == effort {
+            state.server_history_key.clone()
+        } else {
+            Some(crate::id::generate("history").map_err(|_| {
+                RuntimeError::InternalStateUnavailable {
+                    component: "history binding",
+                }
+            })?)
+        }
+    };
+    store
+        .set_session_reasoning_effort(ReasoningEffortChange {
+            server_history_key: server_history_key.clone(),
+            session_id: session.id().clone(),
+            reasoning_effort: effort,
+            changed_at_ms: now_ms()?,
+        })
+        .await
+        .map_err(|source| RuntimeError::from_store("change session reasoning effort", source))?;
+    let mut state = session.lock_state()?;
+    state.reasoning_effort = effort;
+    state.server_history_key = server_history_key;
+    Ok(())
+}
+
 /// 配置门禁先于 Session mutation。调用方已确认可切换；当前 Run 的冻结上下文不在此替换。
 /// Store 同时提交模型、模式、续接身份；成功后丢弃旧内存窗口，下一次装载使用持久化历史。
 pub(super) async fn apply_model_binding(
@@ -1283,7 +1289,8 @@ pub(super) async fn apply_model_binding(
     Ok(())
 }
 
-fn downgrade_effort(
+/// 取模型支持的、不高于所选强度的最高档位。
+pub(super) fn downgrade_effort(
     current: Option<ProtocolEffort>,
     capabilities: &crate::ResolvedModelCapabilities,
 ) -> Option<ProtocolEffort> {

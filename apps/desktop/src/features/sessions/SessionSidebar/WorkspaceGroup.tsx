@@ -32,7 +32,9 @@ export const WorkspaceGroup = observer(function WorkspaceGroup(props: Readonly<{
     workspace.lifecycle === "active" && workspace.label === props.workspace.label
   ).length > 1;
   const name = `${props.workspace.label}${duplicated ? ` · ${props.workspace.workspace_id.slice(0, 8)}` : ""}`;
-
+  const creator_id = props.workspace.created_by_assistant_id;
+  // 浏览其他设备时本机助理列表里没有对应助理，只显示标记。
+  const creator_name = creator_id ? store.assistants.items.find((item) => item.assistant_id === creator_id)?.name : undefined;
 
   async function removeWorkspace() {
     const removed = await store.removeWorkspace(props.workspace.workspace_id);
@@ -52,6 +54,7 @@ export const WorkspaceGroup = observer(function WorkspaceGroup(props: Readonly<{
         >
           <Icon name="folder" size={17} />
           <span>{name}</span>
+          {creator_id && <small title={creator_name ? `由助理“${creator_name}”创建` : "由助理创建"}>助理创建</small>}
         </button>
         {store.sidebar_navigation.list_mode === "active" && (
           <DropdownMenu className={styles.workspace_menu_root}>

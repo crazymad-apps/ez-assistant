@@ -17,6 +17,7 @@ export function reportTargetLabel(target: ScheduleReportTarget | undefined): str
     case "none": return "仅保存在执行记录";
     case "session": return "汇报给协作会话";
     case "assistant": return "汇报给助理";
+    case "contact": return "汇报给联系人的接待";
   }
 }
 
@@ -69,6 +70,7 @@ export const executionReason: Record<ScheduleExecutionReason, string> = {
   agent_approval_required: "所需工具授权无法在无人值守执行中获得。",
   background_failed: "关联后台进程执行失败。",
   shell_denied: "所属助理已禁止 Shell，脚本型计划不会执行。",
+  reception_unavailable: "接待不可用，暂不执行。",
 };
 
 export function errorText(error: unknown): string {

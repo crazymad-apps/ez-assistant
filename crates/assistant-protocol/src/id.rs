@@ -141,6 +141,11 @@ define_identifier!(
     "schedule_execution_id"
 );
 define_identifier!(
+    /// 用户 Runtime 内一个本机事件订阅的不透明标识；出现在推送地址中，不是凭据。
+    SubscriptionId,
+    "subscription_id"
+);
+define_identifier!(
     /// Runtime 中一个 Workspace 的不透明标识。
     WorkspaceId,
     "workspace_id"

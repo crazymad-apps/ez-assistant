@@ -15,6 +15,8 @@ mod peer_deletion;
 mod peers;
 #[path = "v0_34_assistant_chat/questions.rs"]
 mod questions;
+#[path = "v0_34_assistant_chat/reasoning.rs"]
+mod reasoning;
 #[path = "v0_34_assistant_chat/reply_style.rs"]
 mod reply_style;
 mod support;

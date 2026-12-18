@@ -21,8 +21,12 @@ export const AssistantDebugView = observer(function AssistantDebugView() {
   const online = root.local_connection.state === 'connected';
   const graph = debug.graph && debug.graph.assistant_id === item?.assistant_id ? debug.graph : null;
   const show_archived = debug.show_archived;
+  const expanded = debug.expanded_workspaces;
   const setViewport = useCallback((viewport: GraphViewport) => debug.setViewport(viewport), [debug]);
-  const layout = useMemo(() => (graph ? buildGraphLayout(graph, show_archived) : null), [graph, show_archived]);
+  const layout = useMemo(
+    () => (graph ? buildGraphLayout(graph, show_archived, expanded) : null),
+    [graph, show_archived, expanded],
+  );
 
   useEffect(() => {
     if (item && debug.assistant_id !== item.assistant_id) debug.open(item.assistant_id);
@@ -50,6 +54,7 @@ export const AssistantDebugView = observer(function AssistantDebugView() {
           viewport={debug.viewport}
           onViewport={setViewport}
           onShowArchived={(show) => debug.setShowArchived(show)}
+          onToggleWorkspace={(key) => debug.toggleWorkspace(key)}
           onOpenDrawer={(drawer) => debug.openDrawer(drawer)}
           onOpenSession={(session_id) => debug.openSession(session_id)}
           onSelectAssistant={(id) => assistants.select(id)}
