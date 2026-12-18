@@ -215,6 +215,9 @@ export class RootStore {
         }
         this.history_edit.observe(event, this.#local_runtime.client);
         this.#publishRuntimeEvent(this.#local_runtime.client, event.event);
+        if (event.event.type === "ui_app_open_requested") {
+          this.handleUiAppOpenRequested(null, event.event);
+        }
         if (this.navigation.target_device) return;
         this.conversation_navigation.observe(event.event, this.#local_runtime.client);
         this.feedback.setScope(this.notificationScope());
@@ -268,6 +271,9 @@ export class RootStore {
         this.notifications.ingest(event, this.notificationScopeFor(source));
         this.history_edit.observe(event, source);
         this.#publishRuntimeEvent(source, event.event);
+        if (event.event.type === "ui_app_open_requested") {
+          this.handleUiAppOpenRequested(device, event.event);
+        }
         if (this.navigation.target_device !== device) return;
         this.conversation_navigation.observe(event.event, this.#runtime.client);
         this.feedback.setScope(this.notificationScope());
@@ -605,7 +611,45 @@ export class RootStore {
 
   #publishRuntimeEvent(client: RuntimeClient | null, event: RuntimeEvent): void {
     if (client) for (const listener of this.#runtime_event_listeners) listener(client, event);
-  }  get intervention() { return this.#run_interaction.intervention; }
+  }
+
+  handleUiAppOpenRequested(
+    device: string | null,
+    event: Extract<RuntimeEvent, { type: "ui_app_open_requested" }>,
+  ): void {
+    const workspace = device ? this.network.contexts.get(device)?.resources : this.local_resource_workspace;
+    if (!workspace || workspace.shutting_down) return;
+    const scope = `session:${event.session_id}`;
+    const group = workspace.ensureGroup(scope);
+    if (group.closing) return;
+    let app;
+    try {
+      app = workspace.openApp(event.target, event.arguments, event.instance_key ?? undefined, group);
+    } catch (error: unknown) {
+      this.showInteractionError(displayError(error));
+      return;
+    }
+    const was_loaded = Boolean(app.source);
+    if (
+      this.reading_resources === workspace
+      && workspace.active_group === group
+      && this.assistants.mode !== "assistant"
+    ) {
+      runInAction(() => {
+        this.openRightSidebar();
+      });
+    }
+    if (was_loaded) {
+      void app.locate(event.arguments)
+        .then(async () => {
+          const endpoint = await app.endpoint();
+          await endpoint.notifyOpened(event.arguments);
+        })
+        .catch(() => undefined);
+    }
+  }
+
+  get intervention() { return this.#run_interaction.intervention; }
 
   connect(bootstrap?: RuntimeBootstrap): Promise<void> {
     this.#initial_connection ??= this.#connectAndRestore(bootstrap);

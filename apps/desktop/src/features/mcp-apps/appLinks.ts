@@ -40,6 +40,14 @@ export class AppLinkEndpoint {
       this.#waiters.add(done);
     });
   }
+  async notifyOpened(arguments_value: Record<string, unknown>): Promise<void> {
+    await this.ready();
+    if (!this.live || !this.#notify) return;
+    await this.#notify('ez-assistant/notifications/link-opened', {
+      handle: crypto.randomUUID(),
+      arguments: arguments_value,
+    });
+  }
   async request(method: string, params: Record<string, unknown>): Promise<unknown> {
     if (!this.live || !this.#notify) throw new Error('页面未连接');
     if (method === 'ez-assistant/open-app' && this.capabilities.includes('open-app')) {

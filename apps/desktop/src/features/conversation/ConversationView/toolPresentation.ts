@@ -13,6 +13,8 @@ const tools: Record<string, { label: string; icon: IconName }> = {
   read_image: { label: '查看图片', icon: 'image' },
   inspect_images: { label: '分析图片', icon: 'eye' },
   load_skill: { label: '加载技能', icon: 'plugin' },
+  publish_card: { label: '发布交互卡片', icon: 'plugin' },
+  open_ui_app: { label: '打开应用工作台', icon: 'plugin' },
   discover_mcp_tools: { label: '查找外部工具', icon: 'puzzle' },
   request_user_input: { label: '询问用户', icon: 'message' },
   ask: { label: '询问用户', icon: 'message' },

@@ -123,6 +123,16 @@ pub enum RuntimeEvent {
     MessageCardsChanged {
         owner: ConversationOwner,
     },
+    /// Agent 请求在客户端工作区自动打开或定位已声明的插件/MCP 应用工作台。
+    UiAppOpenRequested {
+        session_id: SessionId,
+        target: crate::UiAppTarget,
+        #[ts(type = "Record<string, unknown>")]
+        arguments: std::collections::BTreeMap<String, serde_json::Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        instance_key: Option<String>,
+    },
     /// 已保存且可以查询的一组反馈问题。
     FeedbackPublished {
         request: crate::FeedbackRequestSnapshot,

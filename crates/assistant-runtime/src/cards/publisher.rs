@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use agent_tools::{Tool, ToolContext, ToolError, ToolExecuteFuture, ToolResolution};
 use assistant_protocol::{
-    ConversationOwner, MessageCardSource, PluginUiEntryKind, PluginUiResource, RunId, RuntimeEvent,
+    ConversationOwner, MessageCardSource, PluginPackageState, PluginUiEntryKind, PluginUiResource,
+    RunId, RuntimeEvent, UiAppTarget,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -327,6 +328,178 @@ impl Tool for PublishCardTool {
                     }
                 }
             }
+        })
+    }
+}
+
+pub(crate) struct UiAppAuthorizationFacts;
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct OpenUiAppInput {
+    /// Installed, enabled plugin name that declares the target workbench / UI app.
+    plugin: String,
+    /// Optional UI app entry ID (declared with kind="app"). When omitted and the plugin declares
+    /// exactly one app entry, that workbench opens automatically.
+    #[serde(default)]
+    entry: Option<String>,
+    /// Optional initial or locate arguments matching the app entry's input_schema.
+    #[serde(default)]
+    arguments: std::collections::BTreeMap<String, Value>,
+    /// Optional tab instance key to reuse or focus a specific open instance of the app.
+    #[serde(default)]
+    instance_key: Option<String>,
+}
+
+pub(crate) struct OpenUiAppTool(pub(crate) CardPublisher);
+
+impl Tool for OpenUiAppTool {
+    type Input = OpenUiAppInput;
+    type ResolvedInput = OpenUiAppInput;
+    type Output = Value;
+
+    fn name(&self) -> agent_types::ToolName {
+        agent_types::ToolName::new("open_ui_app").expect("static tool name")
+    }
+
+    fn description(&self) -> String {
+        "Open or focus a declared UI app / workbench (kind=\"app\") from an installed, enabled plugin directly in the user's right-side resource workspace. Use this whenever a plugin provides a visual workbench, configuration panel, or interactive dashboard so the user does not have to open it manually. Pass the plugin name, optional entry ID (auto-selected when the plugin declares a single app), and optional arguments matching the app entry schema. Do not pass HTML or a URL.".into()
+    }
+
+    fn resolve(&self, input: OpenUiAppInput) -> Result<ToolResolution<OpenUiAppInput>, ToolError> {
+        let valid_entry = input
+            .entry
+            .as_deref()
+            .is_none_or(|value| !value.is_empty() && value.len() <= 64);
+        let valid_instance_key = input
+            .instance_key
+            .as_deref()
+            .is_none_or(|value| !value.is_empty() && value.len() <= 64);
+        if input.plugin.is_empty()
+            || input.plugin.len() > 64
+            || !valid_entry
+            || !valid_instance_key
+            || serde_json::to_vec(&input.arguments).map_or(true, |b| b.len() > 256 * 1024)
+        {
+            return Err(ToolError::invalid_input(
+                "ui app target, instance_key, or arguments invalid",
+            ));
+        }
+        let semantic = json!({
+            "plugin": input.plugin,
+            "entry": input.entry,
+        });
+        Ok(ToolResolution::with_facts(
+            input,
+            UiAppAuthorizationFacts,
+            semantic,
+        ))
+    }
+
+    fn execute<'a>(
+        &'a self,
+        input: OpenUiAppInput,
+        context: ToolContext,
+    ) -> ToolExecuteFuture<'a, Value> {
+        Box::pin(async move {
+            let publisher = &self.0;
+            if publisher
+                .plugin_allowlist
+                .as_deref()
+                .is_some_and(|allowed| !allowed.iter().any(|name| name == &input.plugin))
+            {
+                return Err(ToolError::execution(
+                    "plugin not enabled for this assistant",
+                ));
+            }
+            let entry_id = match input.entry {
+                Some(entry_id) => entry_id,
+                None => {
+                    let catalog = publisher
+                        .plugin
+                        .list()
+                        .await
+                        .map_err(|_| ToolError::execution("plugin catalog unavailable"))?;
+                    let plugin = catalog
+                        .plugins
+                        .into_iter()
+                        .find(|item| item.name == input.plugin)
+                        .ok_or_else(|| ToolError::execution("plugin not found"))?;
+                    if !plugin.enabled || plugin.package_state != PluginPackageState::Available {
+                        return Err(ToolError::execution("plugin is disabled or unavailable"));
+                    }
+                    let apps: Vec<_> = plugin
+                        .ui
+                        .into_iter()
+                        .flat_map(|ui| ui.entries)
+                        .filter(|entry| entry.kind == PluginUiEntryKind::App)
+                        .collect();
+                    match apps.as_slice() {
+                        [] => {
+                            return Err(ToolError::invalid_input(
+                                "plugin does not declare any UI app entry",
+                            ));
+                        }
+                        [single] => single.id.clone(),
+                        many => {
+                            let choices = many
+                                .iter()
+                                .map(|entry| format!("{} ({})", entry.id, entry.title))
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            return Err(ToolError::invalid_input(format!(
+                                "plugin declares multiple UI apps; specify entry: {choices}"
+                            )));
+                        }
+                    }
+                }
+            };
+            let (entry, _lease, _) = publisher
+                .plugin
+                .ui_entry(&input.plugin, &entry_id)
+                .await
+                .map_err(|_| ToolError::execution("ui app entry unavailable"))?;
+            if entry.kind != PluginUiEntryKind::App {
+                return Err(ToolError::invalid_input(
+                    "entry is not a UI app; use publish_card for card entries",
+                ));
+            }
+            let checked = Value::Object(
+                input
+                    .arguments
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect(),
+            );
+            let schema = entry.input_schema.clone();
+            let valid = tokio::task::spawn_blocking(move || {
+                crate::mcp::compile_schema(&schema).is_ok_and(|s| s.is_valid(&checked))
+            })
+            .await
+            .unwrap_or(false);
+            if !valid {
+                return Err(ToolError::invalid_input(
+                    "ui app arguments do not match entry schema",
+                ));
+            }
+            if context.cancellation.is_cancelled() {
+                return Err(ToolError::execution("ui app open cancelled"));
+            }
+            let _ = publisher.events.send(RuntimeEvent::UiAppOpenRequested {
+                session_id: publisher.session.id().clone(),
+                target: UiAppTarget::Plugin {
+                    name: input.plugin.clone(),
+                    entry_id: entry.id.clone(),
+                },
+                arguments: input.arguments,
+                instance_key: input.instance_key,
+            });
+            Ok(json!({
+                "status": "opened",
+                "plugin": input.plugin,
+                "entry_id": entry.id,
+                "title": entry.title,
+            }))
         })
     }
 }

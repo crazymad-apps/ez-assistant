@@ -152,3 +152,36 @@ it("device selector only selects devices and does not open desktops", () => {
   expect(screen.queryByText(/查看.*桌面/)).not.toBeInTheDocument();
   view.unmount(); root.dispose();
 });
+
+it("auto-opens a plugin workbench and expands the right sidebar on ui_app_open_requested", () => {
+  const root = new RootStore();
+  root.navigation.selectSession("sess-auto");
+  root.navigation.setViewportWidth(1440);
+  if (root.navigation.right_sidebar_visible) root.toggleRightSidebar();
+  expect(root.navigation.right_sidebar_visible).toBe(false);
+
+  const client = {
+    address: "http://127.0.0.1:7240",
+    command: vi.fn(),
+  };
+  vi.spyOn(root.local_resource_workspace, "client", "get").mockReturnValue(client as never);
+  vi.spyOn(root.local_resource_workspace, "openApp").mockImplementation((target, args, instance_key, owner) => {
+    const group = owner ?? root.local_resource_workspace.active_group;
+    const fake_app = { target, arguments_value: args, instance_key, source: null, disconnect: vi.fn() };
+    root.local_resource_workspace.apps.set("app-test-1", fake_app as never);
+    root.local_resource_workspace.openTab({ type: "app", appId: "app-test-1" }, group);
+    return fake_app as never;
+  });
+
+  root.handleUiAppOpenRequested(null, {
+    type: "ui_app_open_requested",
+    session_id: "sess-auto",
+    target: { type: "plugin", name: "trade-doc-guard", entry_id: "guard-console" },
+    arguments: { tab: "setup" },
+  });
+
+  expect(root.navigation.right_sidebar_visible).toBe(true);
+  const group = root.local_resource_workspace.groups.get("session:sess-auto");
+  expect(group?.tabs.some((tab) => tab.type === "app")).toBe(true);
+  root.dispose();
+});

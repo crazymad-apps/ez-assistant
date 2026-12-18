@@ -479,7 +479,9 @@ impl ParentDelegationController {
         let child_cards = self.card_publisher.for_child(child_task_id.clone());
         child_agent = child_agent
             .try_with_tool(crate::cards::PublishCardTool(child_cards.clone()))
-            .map_err(|_| ToolError::execution("child card tool could not be created"))?;
+            .map_err(|_| ToolError::execution("child card tool could not be created"))?
+            .try_with_tool(crate::cards::OpenUiAppTool(child_cards.clone()))
+            .map_err(|_| ToolError::execution("child ui app tool could not be created"))?;
         if let Some(tool) = &self.mcp_call_tool {
             child_agent = child_agent
                 .try_with_tool(tool.clone().with_cards(child_cards))

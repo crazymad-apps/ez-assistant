@@ -132,6 +132,7 @@ export class ResourceWorkspaceStore {
       openAttachment: action,
       openToolResource: action,
       setWorkspaceLocation: action,
+      ensureGroup: action,
       selectScope: action, transferDraft: action, moveDraft: action, releaseScope: action,
       dispose: action,
     });
@@ -350,6 +351,15 @@ export class ResourceWorkspaceStore {
 
   setWorkspaceLocation(scopeKey: ResourceScopeKey, locator: SessionResourceLocator): void {
     this.workspace_locations.set(scopeKey, locator);
+  }
+
+  ensureGroup(scopeKey: ResourceScopeKey): ResourceTabGroup {
+    let group = this.groups.get(scopeKey);
+    if (!group) {
+      group = new ResourceTabGroup(scopeKey);
+      this.groups.set(scopeKey, group);
+    }
+    return group;
   }
 
   selectScope(scopeKey: ResourceScopeKey): void {
