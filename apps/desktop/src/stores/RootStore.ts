@@ -472,6 +472,7 @@ export class RootStore {
       openSessionResourceInSystem: action,
       copySessionResourcePath: action,
       copyWorkspacePath: action,
+      copySessionId: action,
       submitInput: action,
       submitSessionCommand: action,
       exportSession: action,
@@ -1210,12 +1211,25 @@ export class RootStore {
     return this.#session_management.forkSession(session_id, fork_point, expected_generation);
   }
 
-  async prepareDeleteSession(session_id: SessionId): Promise<PrepareDeleteSessionResult | null> {
-    return this.#session_management.prepareDeleteSession(session_id);
+  async prepareDeleteSession(
+    session_id: SessionId,
+    device: string | null = this.navigation.target_device,
+  ): Promise<PrepareDeleteSessionResult | null> {
+    return this.#sessionManagementFor(device).prepareDeleteSession(session_id);
   }
 
-  async deleteSession(prepared: PrepareDeleteSessionResult): Promise<boolean> {
-    return this.#session_management.deleteSession(prepared);
+  async deleteSession(
+    prepared: PrepareDeleteSessionResult,
+    device: string | null = this.navigation.target_device,
+  ): Promise<boolean> {
+    const deleted = await this.#sessionManagementFor(device).deleteSession(prepared);
+    if (deleted && this.local_files.desktop && this.pins.has(prepared.session.session_id, device)) {
+      const existing = this.pins.value.items.find(
+        (item) => item.device === device && item.session_id === prepared.session.session_id,
+      );
+      if (existing) void this.pins.set(existing, false);
+    }
+    return deleted;
   }
 
   clearSession(session_id: SessionId, expected_generation: number): Promise<ClearSessionResult | null> {
@@ -1238,6 +1252,12 @@ export class RootStore {
     if (!session_id || this.session_notice?.session_id === session_id) {
       this.session_notice = null;
     }
+  }
+
+  #sessionManagementFor(device: string | null): SessionManagementController {
+    return device === this.navigation.target_device
+      ? this.#session_management
+      : this.#workspaceManagement(device);
   }
 
   #workspaceManagement(device: string | null): SessionManagementController {
@@ -1368,6 +1388,10 @@ export class RootStore {
     await this.#session_management.copyWorkspacePath(path);
   }
 
+  async copySessionId(session_id: SessionId): Promise<boolean> {
+    return this.#session_management.copySessionId(session_id);
+  }
+
   clearInteractionError(): void {
     this.interaction_error = null;
   }
@@ -1403,8 +1427,12 @@ export class RootStore {
     );
   }
 
-  async exportSession(session_id: SessionId, title: string): Promise<boolean> {
-    return this.#session_management.exportSession(session_id, title);
+  async exportSession(
+    session_id: SessionId,
+    title: string,
+    device: string | null = this.navigation.target_device,
+  ): Promise<boolean> {
+    return this.#sessionManagementFor(device).exportSession(session_id, title);
   }
 
   async listWorkspaceOptions(target: string | null = this.network.browsing_device): Promise<WorkspaceSummary[]> {
@@ -1554,8 +1582,12 @@ export class RootStore {
     this.#schedulePreferencesSave();
   }
 
-  async renameSession(session_id: SessionId, title: string): Promise<boolean> {
-    return this.#session_management.renameSession(session_id, title);
+  async renameSession(
+    session_id: SessionId,
+    title: string,
+    device: string | null = this.navigation.target_device,
+  ): Promise<boolean> {
+    return this.#sessionManagementFor(device).renameSession(session_id, title);
   }
 
   isSessionPinned(session: { session_id: string; is_pinned: boolean }, device: string | null): boolean {
@@ -1587,8 +1619,18 @@ export class RootStore {
     return this.#session_management.setMessageFeedback(session_id, message_id, feedback);
   }
 
-  async archiveSession(session_id: SessionId): Promise<boolean> {
-    return this.#session_management.archiveSession(session_id);
+  async archiveSession(
+    session_id: SessionId,
+    device: string | null = this.navigation.target_device,
+  ): Promise<boolean> {
+    const archived = await this.#sessionManagementFor(device).archiveSession(session_id);
+    if (archived && this.local_files.desktop && this.pins.has(session_id, device)) {
+      const existing = this.pins.value.items.find(
+        (item) => item.device === device && item.session_id === session_id,
+      );
+      if (existing) void this.pins.set(existing, false);
+    }
+    return archived;
   }
 
   async prioritizeQueuedInput(session_id: SessionId, input_id: InputId, revision: number): Promise<void> {
@@ -1656,8 +1698,11 @@ export class RootStore {
     await this.#run_interaction.rejectApprovalAndStopRun(session_id, approval_id, queue_revision);
   }
 
-  async restoreSession(session_id: SessionId): Promise<void> {
-    await this.#session_management.restoreSession(session_id);
+  async restoreSession(
+    session_id: SessionId,
+    device: string | null = this.navigation.target_device,
+  ): Promise<void> {
+    await this.#sessionManagementFor(device).restoreSession(session_id);
   }
 
   async loadPreviousConversationPage(

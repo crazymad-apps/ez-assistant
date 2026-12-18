@@ -1,5 +1,6 @@
 import { observer } from "mobx-react-lite";
 import { useEffect, useRef, useState } from "react";
+import { useOptionalAppMessage } from "../../components/AppMessage";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -25,6 +26,7 @@ export const SessionHeader = observer(function SessionHeader({ session, sidebar_
   on_search: () => void;
 }>) {
   const store = useRootStore();
+  const show_message = useOptionalAppMessage();
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(session?.title ?? "");
   const [delete_preview, setDeletePreview] = useState<PrepareDeleteSessionResult | null>(null);
@@ -182,6 +184,23 @@ export const SessionHeader = observer(function SessionHeader({ session, sidebar_
                 }}
               >
                 <span>清空当前草稿…</span>
+              </DropdownMenuItem>
+            )}
+            {session && !is_archived && (
+              <DropdownMenuItem
+                disabled={store.pending_session_action || store.composer_pending}
+                onSelect={() => setEditing(true)}
+              >
+                <span>重命名</span>
+              </DropdownMenuItem>
+            )}
+            {session && (
+              <DropdownMenuItem
+                onSelect={() => void store.copySessionId(session.session_id).then((copied) => {
+                  if (copied) show_message?.("已复制会话 ID", "success");
+                })}
+              >
+                <span>复制会话 ID</span>
               </DropdownMenuItem>
             )}
             {session && (

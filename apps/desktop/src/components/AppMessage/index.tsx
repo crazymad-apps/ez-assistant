@@ -137,6 +137,10 @@ export function AppMessageProvider({ children }: PropsWithChildren) {
   </AppMessageContext.Provider>;
 }
 
+export function useOptionalAppMessage(): ShowMessage | null {
+  return useContext(AppMessageContext);
+}
+
 export function useAppMessage(): ShowMessage {
   const show_message = useContext(AppMessageContext);
   if (!show_message) throw new Error("AppMessageProvider is missing");
