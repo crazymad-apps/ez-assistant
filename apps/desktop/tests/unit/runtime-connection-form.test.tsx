@@ -190,4 +190,62 @@ describe("Runtime switch form", () => {
     connection.dispose();
   });
 
+  it("reacts to password focus, password reveal peek, typing, and capability card clicks on the login stage", async () => {
+    const connection = new ApplicationConnectionStore(new RootStore());
+    const appearance = new AppearanceStore();
+    runInAction(() => {
+      connection.phase = "entry";
+      connection.mode = "enterprise";
+      connection.local_state = "ready";
+    });
+    const view = render(
+      <AppearanceProvider store={appearance}>
+        <DesktopEntryPage connection={connection} />
+      </AppearanceProvider>,
+    );
+
+    const stage = view.container.querySelector("[data-moki-mood]")!;
+    expect(stage).toHaveAttribute("data-moki-mood", "idle");
+
+    // 聚焦账号输入框 -> Moki 进入倾听注视态
+    const username = screen.getByLabelText("企业账号");
+    fireEvent.focus(username);
+    fireEvent.change(username, { target: { value: "luke" } });
+    expect(stage).toHaveAttribute("data-moki-mood", "typing");
+    expect(screen.getByText("听着呢，继续输入～")).toBeInTheDocument();
+
+    // 聚焦密码输入框 -> Moki 害羞闭眼捂脸
+    const pwd = screen.getByLabelText("账号密码");
+    fireEvent.focus(pwd);
+    expect(stage).toHaveAttribute("data-moki-mood", "password-hidden");
+    expect(screen.getByText("放心输，我闭眼啦")).toBeInTheDocument();
+
+    // 点击“显示密码” -> Moki 悄悄放下一只手偷瞄一眼
+    fireEvent.click(screen.getByRole("button", { name: "显示密码" }));
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+    });
+    expect(stage).toHaveAttribute("data-moki-mood", "password-peek");
+    expect(screen.getByText("那我悄悄瞄一眼哦～")).toBeInTheDocument();
+
+    // 切回隐藏密码 -> 重新乖乖闭眼
+    fireEvent.click(screen.getByRole("button", { name: "隐藏密码" }));
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+    });
+    expect(stage).toHaveAttribute("data-moki-mood", "password-hidden");
+
+    // 失焦后点击左侧能力卡片 -> 卡片高亮并触发 Moki 悄悄话
+    fireEvent.blur(pwd);
+    expect(stage).toHaveAttribute("data-moki-mood", "idle");
+    const pillarBtn = screen.getByRole("button", { name: /本地隐私执行/ });
+    fireEvent.click(pillarBtn);
+    expect(pillarBtn).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("敏感操作都会先停下来请你确认")).toBeInTheDocument();
+
+    view.unmount();
+    appearance.dispose();
+    connection.dispose();
+  });
+
 });

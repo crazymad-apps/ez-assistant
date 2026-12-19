@@ -332,6 +332,145 @@ export class GsapSkeletalMokiDriver implements MokiActorDriver {
       .call(() => this.setEyes("default"), [], 0.2);
   }
 
+  /** 密码输入时礼貌双手捂眼闭眼，不偷看用户密码。 */
+  public coverEyes(): void {
+    const r = this.refs;
+    const tl = this.replacePose();
+    this.clearFx();
+    this.setEyes("sleep");
+
+    gsap.set(r.flipPivot, { rotation: 0 });
+    tl.to(r.root, { scaleX: 1.03, scaleY: 0.97, duration: 0.22, ease: "power2.out" }, 0)
+      .to(r.upperBody, { y: 2, rotation: -3.5, duration: 0.24, ease: "power2.out" }, 0)
+      .to(r.faceRig, { x: 0, y: 2, duration: 0.2 }, 0)
+      .to(r.armLeft, { x: 18, y: -22, rotation: -128, duration: 0.26, ease: "back.out(1.4)" }, 0)
+      .to(r.armRight, { x: -18, y: -22, rotation: 128, duration: 0.26, ease: "back.out(1.4)" }, 0)
+      .to(r.footLeft, { x: 0, y: 0, rotation: 0, duration: 0.2 }, 0)
+      .to(r.footRight, { x: 0, y: 0, rotation: 0, duration: 0.2 }, 0)
+      .to(r.blushLayer, { opacity: 0.44, duration: 0.22 }, 0);
+
+    const sway = gsap.timeline({ repeat: -1, yoyo: true });
+    sway
+      .to(r.upperBody, { rotation: 3.5, y: 1, duration: 1.35, ease: "sine.inOut" }, 0)
+      .to(r.root, { scaleX: 1.01, scaleY: 0.99, duration: 1.35, ease: "sine.inOut" }, 0);
+    tl.add(sway, 0.26);
+  }
+
+  /** 用户点开“显示密码”时，Moki 悄悄放下一只手斜着偷瞄一眼。 */
+  public peekPassword(): void {
+    const r = this.refs;
+    const tl = this.replacePose();
+    this.clearFx();
+    this.setEyes("default");
+
+    gsap.set(r.flipPivot, { rotation: 0 });
+    tl.to(r.root, { scaleX: 0.99, scaleY: 1.02, duration: 0.2, ease: "power2.out" }, 0)
+      .to(r.upperBody, { y: -1, rotation: 5.5, duration: 0.24, ease: "back.out(1.5)" }, 0)
+      .to(r.faceRig, { x: 4, y: 0, duration: 0.2, ease: "power2.out" }, 0)
+      .to(r.armLeft, { x: 4, y: -4, rotation: 22, duration: 0.24, ease: "power2.out" }, 0)
+      .to(r.armRight, { x: -16, y: -17, rotation: 112, duration: 0.24, ease: "back.out(1.3)" }, 0)
+      .to(r.footLeft, { x: 0, y: 0, rotation: 0, duration: 0.18 }, 0)
+      .to(r.footRight, { x: 0, y: 0, rotation: 0, duration: 0.18 }, 0)
+      .to(r.blushLayer, { opacity: 0.34, duration: 0.2 }, 0);
+  }
+
+  /** 鼠标悬停主登录按钮时的蓄力小雀跃，准备随时出发。 */
+  public excitedBounce(): void {
+    const r = this.refs;
+    const tl = this.replacePose();
+    this.clearFx();
+    this.setEyes("happy");
+
+    gsap.set(r.flipPivot, { rotation: 0 });
+    tl.to(r.root, { scaleX: 1.08, scaleY: 0.91, duration: 0.14, ease: "power2.out" }, 0)
+      .to(r.upperBody, { y: 2, rotation: 4, duration: 0.16, ease: "power2.out" }, 0)
+      .to(r.faceRig, { x: 3, y: -1, duration: 0.16 }, 0)
+      .to(r.armLeft, { x: -1, y: -5, rotation: 108, duration: 0.18, ease: "back.out(1.6)" }, 0)
+      .to(r.armRight, { x: 1, y: -5, rotation: -108, duration: 0.18, ease: "back.out(1.6)" }, 0)
+      .to(r.footLeft, { x: -1.5, y: 0, rotation: 0, duration: 0.16 }, 0)
+      .to(r.footRight, { x: 1.5, y: 0, rotation: 0, duration: 0.16 }, 0)
+      .to(r.blushLayer, { opacity: 0.38, duration: 0.16 }, 0)
+      .fromTo(
+        r.fxSparkles,
+        { opacity: 0, scale: 0.55 },
+        { opacity: 1, scale: 1.04, duration: 0.22, ease: "back.out(2)" },
+        0.04,
+      );
+
+    const bounce = gsap.timeline({ repeat: -1, yoyo: true });
+    bounce
+      .to(r.root, { scaleX: 0.95, scaleY: 1.07, duration: 0.36, ease: "sine.inOut" }, 0)
+      .to(r.upperBody, { y: -4, rotation: 6.5, duration: 0.36, ease: "sine.inOut" }, 0)
+      .to(r.armLeft, { rotation: 126, duration: 0.36, ease: "sine.inOut" }, 0)
+      .to(r.armRight, { rotation: -126, duration: 0.36, ease: "sine.inOut" }, 0)
+      .to(r.fxSparkles, { scale: 0.92, rotation: 8, duration: 0.36, ease: "sine.inOut" }, 0);
+    tl.add(bounce, 0.18);
+  }
+
+  /** 连接/启动中的沉思轻晃状态。 */
+  public thinkSway(): void {
+    const r = this.refs;
+    const tl = this.replacePose();
+    this.clearFx();
+    this.setEyes("default");
+
+    gsap.set(r.flipPivot, { rotation: 0 });
+    tl.to(r.root, { scaleX: 1, scaleY: 1, duration: 0.18 }, 0)
+      .to(r.upperBody, { y: 0, rotation: -5, duration: 0.22, ease: "power2.out" }, 0)
+      .to(r.faceRig, { x: 0, y: -2, duration: 0.2 }, 0)
+      .to(r.armLeft, { x: 6, y: -4, rotation: -35, duration: 0.24, ease: "power2.out" }, 0)
+      .to(r.armRight, { x: 0, y: 0, rotation: -20, duration: 0.24, ease: "power2.out" }, 0)
+      .to(r.footLeft, { x: 0, y: 0, rotation: 0, duration: 0.18 }, 0)
+      .to(r.footRight, { x: 0, y: 0, rotation: 0, duration: 0.18 }, 0)
+      .to(r.blushLayer, { opacity: 0.12, duration: 0.2 }, 0)
+      .fromTo(
+        r.fxSparkles,
+        { opacity: 0, scale: 0.6 },
+        { opacity: 0.72, scale: 0.9, duration: 0.28 },
+        0.06,
+      );
+
+    const sway = gsap.timeline({ repeat: -1, yoyo: true });
+    sway
+      .to(r.upperBody, { rotation: 5, y: -2.5, duration: 1.15, ease: "sine.inOut" }, 0)
+      .to(r.fxSparkles, { opacity: 0.35, scale: 1.05, rotation: 10, duration: 1.15, ease: "sine.inOut" }, 0);
+    tl.add(sway, 0.24);
+  }
+
+  /** 点击 Moki 主角时的原地 360° 弹跳欢呼彩蛋，落地后回到开心招手。 */
+  public celebrateJump(): void {
+    const r = this.refs;
+    const tl = this.replacePose();
+    this.clearFx();
+    this.setEyes("squint");
+
+    gsap.set(r.flipPivot, { rotation: 0 });
+    tl.to(r.root, { scaleX: 1.16, scaleY: 0.82, y: 4, duration: 0.12, ease: "power2.out" }, 0)
+      .to(r.armLeft, { x: 0, y: 0, rotation: 34, duration: 0.12 }, 0)
+      .to(r.armRight, { x: 0, y: 0, rotation: -34, duration: 0.12 }, 0)
+      .call(() => this.setEyes("happy"), [], 0.12)
+      .to(r.root, { scaleX: 0.88, scaleY: 1.14, y: -38, duration: 0.24, ease: "power2.out" }, 0.12)
+      .to(r.flipPivot, { rotation: 360, duration: 0.44, ease: "power2.inOut" }, 0.12)
+      .to(r.armLeft, { x: -2, y: -8, rotation: 132, duration: 0.18, ease: "back.out(1.6)" }, 0.12)
+      .to(r.armRight, { x: 2, y: -8, rotation: -132, duration: 0.18, ease: "back.out(1.6)" }, 0.12)
+      .to(r.blushLayer, { opacity: 0.44, duration: 0.16 }, 0.12)
+      .fromTo(
+        r.fxSparkles,
+        { opacity: 0, scale: 0.45 },
+        { opacity: 1, scale: 1.14, duration: 0.2, ease: "back.out(2)" },
+        0.16,
+      )
+      .to(r.root, { scaleX: 0.94, scaleY: 1.06, y: 0, duration: 0.22, ease: "power2.in" }, 0.36)
+      .to(r.fxSparkles, { opacity: 0, scale: 0.7, duration: 0.16 }, 0.44)
+      .to(r.root, { scaleX: 1.18, scaleY: 0.81, y: 0, duration: 0.08, ease: "power3.out" }, 0.58)
+      .to(r.root, { scaleX: 0.96, scaleY: 1.05, duration: 0.12, ease: "power2.out" }, 0.66)
+      .to(r.root, { scaleX: 1, scaleY: 1, duration: 0.1, ease: "power2.out" }, 0.78)
+      .call(() => {
+        gsap.set(r.flipPivot, { rotation: 0 });
+        this.wave();
+      }, [], 0.88);
+  }
+
   public dispose(): void {
     this.poseTl?.kill();
     this.poseTl = null;

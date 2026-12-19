@@ -1,9 +1,17 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { observer } from "mobx-react-lite";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FocusEvent,
+  type FormEvent,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { Icon } from "../../../components/Icon";
 import {
-  MokiCharacter,
   MokiWordmark,
   pickNextMokiGreeting,
   type MokiCharacterVariant,
@@ -24,12 +32,11 @@ import {
 import { useOptionalAppearance } from "../../../stores/AppearanceContext";
 import { DesktopWindowControls } from "../../desktop-lifecycle/DesktopWindowControls";
 import { DotsBackground } from "./DotsBackground";
+import { MokiLoginStage, type LoginFormMood } from "./MokiLoginStage";
 import styles from "./index.module.scss";
 
 const DEFAULT_HERO_TITLE = "懂你，也办得到。";
 const DEFAULT_HERO_SUBTITLE = "少一点交代，多一点默契。";
-
-const BRAND_PILLARS = ["本地隐私执行", "跨端协同", "插件能力生态"] as const;
 
 type RuntimeEntryLayoutProps = Readonly<{
   children: ReactNode;
@@ -38,6 +45,19 @@ type RuntimeEntryLayoutProps = Readonly<{
   mascot_pose?: MokiCharacterVariant;
   mode_label?: string | null;
 }>;
+
+function isPasswordFieldInput(el: EventTarget | null): el is HTMLInputElement {
+  if (!(el instanceof HTMLInputElement)) return false;
+  if (el.type === "password") return true;
+  if (el.id === "runtime-password" || el.id === "host-password") return true;
+  return (el.getAttribute("autocomplete") ?? "").includes("password");
+}
+
+function isTextualInput(el: EventTarget | null): el is HTMLInputElement | HTMLTextAreaElement {
+  if (el instanceof HTMLTextAreaElement) return true;
+  if (!(el instanceof HTMLInputElement)) return false;
+  return el.type !== "checkbox" && el.type !== "radio" && el.type !== "button" && el.type !== "submit";
+}
 
 /** Desktop 连接与 Web 登录共用 55/45 Moki 分屏入口外壳；表单和连接状态由各自 children 承载。 */
 export const RuntimeEntryLayout = observer(function RuntimeEntryLayout({
@@ -48,9 +68,12 @@ export const RuntimeEntryLayout = observer(function RuntimeEntryLayout({
   mode_label,
 }: RuntimeEntryLayoutProps) {
   const page_ref = useRef<HTMLElement>(null);
+  const action_body_ref = useRef<HTMLDivElement>(null);
   const appearance = useOptionalAppearance();
   const [custom_greeting, setCustomGreeting] = useState<MokiGreeting | null>(null);
   const [mascot_bounce, setMascotBounce] = useState(0);
+  const [form_mood, setFormMood] = useState<LoginFormMood>("idle");
+  const [typing_progress, setTypingProgress] = useState(0);
 
   // 确保登录/入口首屏同样同步平台与 macOS 全屏状态，顶栏留白零错位。
   useEffect(() => {
@@ -135,6 +158,80 @@ export const RuntimeEntryLayout = observer(function RuntimeEntryLayout({
     { scope: page_ref },
   );
 
+  const syncMoodFromElement = useCallback((target: EventTarget | null) => {
+    if (target instanceof Element && target.closest('button[aria-label="显示密码"], button[aria-label="隐藏密码"]')) {
+      return;
+    }
+    if (isPasswordFieldInput(target)) {
+      setFormMood(target.type === "password" ? "password-hidden" : "password-peek");
+      return;
+    }
+    if (isTextualInput(target)) {
+      setTypingProgress(Math.min(1, target.value.length / 22));
+      setFormMood("typing");
+      return;
+    }
+    setFormMood("idle");
+  }, []);
+
+  const handleActionFocus = useCallback(
+    (event: FocusEvent<HTMLDivElement>) => {
+      syncMoodFromElement(event.target);
+    },
+    [syncMoodFromElement],
+  );
+
+  const handleActionInput = useCallback(
+    (event: FormEvent<HTMLDivElement>) => {
+      syncMoodFromElement(event.target);
+    },
+    [syncMoodFromElement],
+  );
+
+  const handleActionBlur = useCallback((event: FocusEvent<HTMLDivElement>) => {
+    const next = event.relatedTarget;
+    if (next instanceof Node && action_body_ref.current?.contains(next)) {
+      return;
+    }
+    setFormMood("idle");
+  }, []);
+
+  const handleActionClick = useCallback((event: MouseEvent<HTMLDivElement>) => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    // 点击显示/隐藏密码按钮后，下一帧检查密码框实际 type，让 Moki 实时切换“捂眼 / 悄悄偷瞄”。
+    const toggleBtn = target.closest('button[aria-label="显示密码"], button[aria-label="隐藏密码"]');
+    if (!toggleBtn) return;
+    requestAnimationFrame(() => {
+      const container = action_body_ref.current;
+      const pwdInput = container?.querySelector<HTMLInputElement>(
+        '#runtime-password, #host-password, input[autocomplete*="password"]',
+      );
+      if (!pwdInput) return;
+      setFormMood(pwdInput.type === "password" ? "password-hidden" : "password-peek");
+    });
+  }, []);
+
+  const handleActionMouseOver = useCallback((event: MouseEvent<HTMLDivElement>) => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const submitBtn = target.closest<HTMLButtonElement>('button[type="submit"]');
+    if (!submitBtn || submitBtn.disabled) return;
+    setFormMood((current) =>
+      current === "password-hidden" || current === "password-peek" ? current : "submit-hover",
+    );
+  }, []);
+
+  const handleActionMouseOut = useCallback((event: MouseEvent<HTMLDivElement>) => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const submitBtn = target.closest<HTMLButtonElement>('button[type="submit"]');
+    if (!submitBtn) return;
+    const related = event.relatedTarget;
+    if (related instanceof Node && submitBtn.contains(related)) return;
+    setFormMood((current) => (current === "submit-hover" ? "idle" : current));
+  }, []);
+
   // 状态切到连接中、选组织或错误拦截时优先反映真实状态姿势；默认常态尊重点击互动。
   const effective_pose = mascot_pose !== "wave" ? mascot_pose : (custom_greeting?.pose ?? "wave");
   const hero_title = custom_greeting ? `${custom_greeting.slogan}。` : DEFAULT_HERO_TITLE;
@@ -187,46 +284,33 @@ export const RuntimeEntryLayout = observer(function RuntimeEntryLayout({
       </header>
 
       <div className={styles.split_shell}>
-        {/* 左侧 55%：品牌与情绪舞台 */}
-        <aside className={styles.brand_stage} aria-label="Moki 品牌介绍">
-          <div className={styles.brand_hero} data-entry-hero>
-            <button
-              aria-label="切换 Moki 展示动作与标语"
-              className={styles.mascot_stage}
-              onClick={handleCycleMascot}
-              title="点点 Moki 换个表情"
-              type="button"
-            >
-              <MokiCharacter
-                alt=""
-                className={styles.mascot_image}
-                key={`${mascot_bounce}:${effective_pose}`}
-                size={168}
-                variant={effective_pose}
-              />
-            </button>
+        {/* 左侧 55%：活体骨骼 Moki 品牌交互舞台 */}
+        <MokiLoginStage
+          bounceSeed={mascot_bounce}
+          formMood={form_mood}
+          heroSubtitle={hero_subtitle}
+          heroTitle={hero_title}
+          onCycleMascot={handleCycleMascot}
+          pose={effective_pose}
+          typingProgress={typing_progress}
+        />
 
-            <div className={styles.hero_copy}>
-              <h1 className={styles.hero_title}>{hero_title}</h1>
-              <p className={styles.hero_subtitle}>{hero_subtitle}</p>
-            </div>
-
-            <ul className={styles.pillars} aria-label="核心特性">
-              {BRAND_PILLARS.map((label) => (
-                <li key={label}>{label}</li>
-              ))}
-            </ul>
-          </div>
-        </aside>
-
-        {/* 右侧 45%：干净聚焦的认证与连接工作台 */}
+        {/* 右侧 45%：干净聚焦的认证与连接工作台（实时驱动左侧 Moki 情绪反馈） */}
         <section className={styles.action_stage} data-runtime-entry-content>
           <div aria-hidden="true" className={styles.action_spacer} />
 
           <div className={styles.action_card}>
             <header className={styles.action_header} data-entry-brand>
               <div className={styles.wordmark_row}>
-                <MokiWordmark className={styles.wordmark} height={42} variant="standing" />
+                <button
+                  aria-label="点击 Moki 标志与角色互动"
+                  className={styles.wordmark_pill}
+                  onClick={handleCycleMascot}
+                  title="点一下，让左侧 Moki 翻跟头打招呼"
+                  type="button"
+                >
+                  <MokiWordmark className={styles.wordmark} height={42} variant="standing" />
+                </button>
               </div>
               <div className={styles.header_copy}>
                 <h2 className={styles.action_heading}>{heading}</h2>
@@ -234,7 +318,17 @@ export const RuntimeEntryLayout = observer(function RuntimeEntryLayout({
               </div>
             </header>
 
-            <div className={styles.action_body} data-entry-body>
+            <div
+              className={styles.action_body}
+              data-entry-body
+              onBlurCapture={handleActionBlur}
+              onClickCapture={handleActionClick}
+              onFocusCapture={handleActionFocus}
+              onInputCapture={handleActionInput}
+              onMouseOutCapture={handleActionMouseOut}
+              onMouseOverCapture={handleActionMouseOver}
+              ref={action_body_ref}
+            >
               {children}
             </div>
           </div>
