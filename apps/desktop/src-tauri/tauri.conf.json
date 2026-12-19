@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "EZ Assistant",
+  "productName": "Moki",
   "version": "0.37.2",
   "identifier": "com.ez-assistant.desktop",
   "build": {
@@ -14,7 +14,7 @@
       {
         "label": "main",
         "dragDropEnabled": false,
-        "title": "EZ Assistant",
+        "title": "Moki",
         "width": 1000,
         "height": 700,
         "minWidth": 920,

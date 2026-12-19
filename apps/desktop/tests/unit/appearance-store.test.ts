@@ -68,7 +68,7 @@ describe('application appearance preferences', () => {
     expect(store.initialize()).toBe(loading);
     await vi.advanceTimersByTimeAsync(1_500);
     await loading;
-    expect(store.theme_id).toBe('default_light');
+    expect(store.theme_id).toBe('moki_light');
     expect(store.read_error).toContain('超时');
     expect(save).not.toHaveBeenCalled();
     store.selectTheme('solarized_dark');
@@ -339,7 +339,7 @@ describe('appearance projection and exit boundary', () => {
       const saveAppearance = vi.fn();
       const store = new AppearanceStore(
         {
-          load: () => preference('default_light'),
+          load: () => preference('moki_light'),
           save,
           loadAppearance: () => null,
           saveAppearance,
@@ -347,7 +347,7 @@ describe('appearance projection and exit boundary', () => {
         { apply: applyDocumentTheme, applyNative: async () => undefined },
       );
       await store.initialize();
-      expect(store.theme_id).toBe('default_light');
+      expect(store.theme_id).toBe('moki_light');
 
       store.updatePreferences({
         accent_preset: 'amber',
@@ -358,7 +358,7 @@ describe('appearance projection and exit boundary', () => {
       expect(document.documentElement.style.getPropertyValue('--ez-font-ui')).toContain('"MiSans malicious 1"');
 
       media_listeners[0]?.({ matches: true } as MediaQueryListEvent);
-      expect(store.theme_id).toBe('default_dark');
+      expect(store.theme_id).toBe('moki_dark');
 
       store.resetAppearance();
       expect(store.preferences.accent_preset).toBe('theme');

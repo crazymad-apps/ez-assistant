@@ -165,7 +165,7 @@ fn theme_damaged_document_is_not_replaced_with_defaults() {
 #[test]
 fn theme_catalog_has_matching_native_defaults_and_valid_startup_metadata() {
     let presets: BTreeMap<String, serde_json::Value> = serde_json::from_str(THEME_PRESETS).unwrap();
-    assert_eq!(presets.len(), 15);
+    assert_eq!(presets.len(), 17);
     assert!(presets.contains_key(DEFAULT_THEME_ID));
     for (id, preset) in presets {
         assert!(is_theme_id(&id).unwrap());

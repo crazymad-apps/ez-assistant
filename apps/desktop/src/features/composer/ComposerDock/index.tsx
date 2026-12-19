@@ -14,6 +14,7 @@ import type {
 } from '@ez-assistant/protocol';
 import { Button } from '../../../components/Button';
 import { Icon } from '../../../components/Icon';
+import { MokiCharacter } from '../../../components/MokiBrand';
 import {
   gsap,
   MOTION_DURATION,
@@ -1439,6 +1440,7 @@ const NewSessionDraftComposer = observer(function NewSessionDraftComposer({
           </footer>
         </Dialog>
         <div className={styles.draft_intro} ref={intro_ref}>
+          <MokiCharacter alt="" className={styles.draft_mascot} size={74} variant="wave" />
           <h1>今天想完成什么？</h1>
           <p>选择项目，或直接描述你想完成的任务。</p>
           <div className={styles.draft_quick_actions} aria-label="新会话快捷入口">

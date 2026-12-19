@@ -27,19 +27,19 @@ import { AppearanceSettingsPage } from "./AppearanceSettingsPage";
 import { AboutSettingsPage } from "./AboutSettingsPage";
 import styles from "./index.module.scss";
 
-const pages: ReadonlyArray<{ id: SettingsPage; label: string; icon: IconName }> = [
-  { id: "appearance", label: "外观", icon: "palette" },
-  { id: "notifications", label: "系统通知", icon: "bell" },
-  { id: "runtime", label: "Runtime", icon: "terminal" },
-  { id: "devices", label: "智能终端", icon: "device" },
-  { id: "models", label: "模型", icon: "model" },
-  { id: "memory", label: "记忆", icon: "pin" },
-  { id: "permissions", label: "权限", icon: "shield" },
-  { id: "skills", label: "技能", icon: "folder" },
-  { id: "mcp", label: "MCP", icon: "puzzle" },
-  { id: "plugins", label: "插件", icon: "plugin" },
-  { id: "agents", label: "智能体", icon: "bot" },
-  { id: "about", label: "关于", icon: "info" },
+const pages: ReadonlyArray<{ id: SettingsPage; label: string; icon: IconName; keywords: string }> = [
+  { id: "appearance", label: "外观", icon: "palette", keywords: "主题 配色 浅色 深色 字体 字号 强调色 moki appearance theme font" },
+  { id: "notifications", label: "系统通知", icon: "bell", keywords: "提醒 消息 声音 notification alert" },
+  { id: "runtime", label: "Runtime", icon: "terminal", keywords: "运行时 服务 连接 诊断 本地 端口 host runtime" },
+  { id: "devices", label: "智能终端", icon: "device", keywords: "硬件 设备 语音 声纹 配对 device" },
+  { id: "models", label: "模型", icon: "model", keywords: "供应商 api key 推理 llm model provider" },
+  { id: "memory", label: "记忆", icon: "pin", keywords: "置顶 长期记忆 memory" },
+  { id: "permissions", label: "权限", icon: "shield", keywords: "审批 规则 安全 命令 permission approval" },
+  { id: "skills", label: "技能", icon: "folder", keywords: "工作流 skill" },
+  { id: "mcp", label: "MCP", icon: "puzzle", keywords: "工具 服务 mcp server" },
+  { id: "plugins", label: "插件", icon: "plugin", keywords: "扩展 安装 商店 plugin" },
+  { id: "agents", label: "智能体", icon: "bot", keywords: "角色 助手 agent" },
+  { id: "about", label: "关于", icon: "info", keywords: "版本 更新 许可 日志 反馈 about version moki" },
 ];
 
 const runtime_pages: readonly SettingsPage[] = ["runtime", "runtime_connection", "host_access", "runtime_diagnostics", "runtime_local", "host_registration"];
@@ -52,9 +52,26 @@ export const SettingsDialog = observer(function SettingsDialog() {
   const previous_page_ref = useRef<SettingsPage | null>(null);
   const [form_pending, setFormPending] = useState(false);
   const [form_dirty, setFormDirty] = useState(false);
+  const [search_query, setSearchQuery] = useState("");
+  const [mobile_nav_open, setMobileNavOpen] = useState(false);
   const [pending_navigation, setPendingNavigation] = useState<Readonly<
     { type: "close" } | { type: "page"; page: SettingsPage }
   > | null>(null);
+
+  const normalized_query = search_query.trim().toLowerCase();
+  const visible_pages = normalized_query
+    ? pages.filter((page) =>
+      page.label.toLowerCase().includes(normalized_query)
+      || page.keywords.toLowerCase().includes(normalized_query),
+    )
+    : pages;
+
+  useEffect(() => {
+    if (!settings.is_open) {
+      setSearchQuery("");
+      setMobileNavOpen(false);
+    }
+  }, [settings.is_open]);
 
   useEffect(() => {
     if (settings.is_open && settings.page === "memory") {
@@ -70,7 +87,7 @@ export const SettingsDialog = observer(function SettingsDialog() {
       }
       const previous = previous_page_ref.current;
       previous_page_ref.current = settings.page;
-      // 首次打开弹窗由 Dialog 自身呈现入场，仅在弹窗保持打开并切换页面时补间右侧内容。
+      // 首次打开由 Dialog 自身呈现入场，仅在设置保持打开并切换页面时补间右侧内容。
       if (previous === null || previous === settings.page) return;
       return runMotion((reduced) => {
         if (reduced || !content_ref.current) return;
@@ -108,6 +125,7 @@ export const SettingsDialog = observer(function SettingsDialog() {
       return;
     }
     setFormDirty(false);
+    setMobileNavOpen(false);
     settings.selectPage(page);
   }
 
@@ -116,9 +134,14 @@ export const SettingsDialog = observer(function SettingsDialog() {
     if (!navigation) return;
     setPendingNavigation(null);
     setFormDirty(false);
+    setMobileNavOpen(false);
     if (navigation.type === "close") settings.close();
     else settings.selectPage(navigation.page);
   }
+
+  const active_label = pages.find((page) =>
+    page.id === "runtime" ? runtime_pages.includes(settings.page) : settings.page === page.id,
+  )?.label ?? "设置";
 
   return (
     <>
@@ -131,15 +154,66 @@ export const SettingsDialog = observer(function SettingsDialog() {
       on_close={requestClose}
       open={settings.is_open}
     >
-        <header className={styles.dialog_header}>
-          <h2>设置</h2>
-          <button disabled={form_pending} aria-label="关闭设置" onClick={requestClose} ref={close_button_ref} type="button">
-            <Icon name="x" size={17} />
+      <div className={styles.fullscreen_shell} data-mobile-nav-open={mobile_nav_open}>
+        <div className={styles.mobile_bar} data-tauri-drag-region="deep">
+          <button
+            aria-expanded={mobile_nav_open}
+            aria-label={mobile_nav_open ? "收起设置导航" : "展开设置导航"}
+            className={styles.mobile_menu_button}
+            onClick={() => setMobileNavOpen((open) => !open)}
+            type="button"
+          >
+            <Icon name="sidebar-left" size={16} />
           </button>
-        </header>
-        <div className={styles.dialog_body}>
+          <span className={styles.mobile_bar_title}>{active_label}</span>
+          <button
+            className={styles.mobile_back_button}
+            disabled={form_pending}
+            onClick={requestClose}
+            type="button"
+          >
+            <Icon name="chevron-left" size={15} />
+            <span>返回应用</span>
+          </button>
+        </div>
+
+        {mobile_nav_open && (
+          <div
+            aria-hidden="true"
+            className={styles.mobile_scrim}
+            onClick={() => setMobileNavOpen(false)}
+          />
+        )}
+
+        <aside className={styles.sidebar_rail}>
+          <div className={styles.sidebar_drag_space} data-tauri-drag-region="deep" />
+          <div className={styles.sidebar_top}>
+            <button
+              aria-label="关闭设置"
+              className={styles.back_button}
+              disabled={form_pending}
+              onClick={requestClose}
+              ref={close_button_ref}
+              title="返回应用 (Esc)"
+              type="button"
+            >
+              <Icon name="chevron-left" size={16} />
+              <span>返回应用</span>
+            </button>
+            <label className={styles.search_box}>
+              <Icon name="search" size={14} />
+              <input
+                aria-label="搜索设置"
+                onChange={(event) => setSearchQuery(event.target.value)}
+                placeholder="搜索设置"
+                type="search"
+                value={search_query}
+              />
+            </label>
+          </div>
+          <span className={styles.nav_group_label}>设置</span>
           <nav aria-label="设置页面" className={styles.navigation}>
-            {pages.map((page) => (
+            {visible_pages.map((page) => (
               <button
                 aria-current={(page.id === "runtime" ? runtime_pages.includes(settings.page) : settings.page === page.id) ? "page" : undefined}
                 disabled={form_pending}
@@ -148,10 +222,20 @@ export const SettingsDialog = observer(function SettingsDialog() {
                 type="button"
               >
                 <Icon name={page.icon} size={16} />
-                {page.label}
+                <span>{page.label}</span>
               </button>
             ))}
+            {visible_pages.length === 0 && (
+              <div className={styles.search_empty}>
+                <p>未找到匹配的设置项</p>
+                <button onClick={() => setSearchQuery("")} type="button">清空搜索</button>
+              </div>
+            )}
           </nav>
+        </aside>
+
+        <div className={styles.content_shell}>
+          <div className={styles.content_drag_bar} data-tauri-drag-region="deep" />
           <div className={styles.content} ref={content_ref}>
             {settings.page === "appearance" && <AppearanceSettingsPage />}
             {runtime_pages.includes(settings.page) && <RuntimeSettingsPage onNavigate={selectPage} onDirtyChange={setFormDirty} onPendingChange={setFormPending} />}
@@ -173,6 +257,7 @@ export const SettingsDialog = observer(function SettingsDialog() {
             {settings.page === "about" && <AboutSettingsPage onNavigate={selectPage} />}
           </div>
         </div>
+      </div>
     </Dialog>
     <PresenceBoundary present={pending_navigation !== null}>
       {pending_navigation && (

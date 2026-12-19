@@ -108,7 +108,11 @@ describe("SessionSidebar grouping", () => {
     store.projection.applyApplicationSnapshot({ observed_sequence: 2, value: snapshot });
 
     render(<RootStoreProvider store={store}><SessionSidebar /></RootStoreProvider>);
-    expect(screen.getByRole("radio", { name: "协作模式" })).toHaveAttribute("aria-checked", "true");
+    const modeTrigger = screen.getByRole("button", { name: "工作模式：协作模式" });
+    expect(modeTrigger).toHaveAttribute("data-mode-trigger", "collaboration");
+    fireEvent.click(modeTrigger);
+    expect(screen.getByRole("menuitem", { name: /协作模式/ })).toHaveAttribute("data-selected", "true");
+    fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("button", { name: "助理会话" })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "主控会话" })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "置顶会话" })).not.toBeInTheDocument();

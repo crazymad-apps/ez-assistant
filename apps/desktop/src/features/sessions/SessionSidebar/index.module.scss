@@ -30,15 +30,24 @@
 
 :global(html[data-platform="macos"]) .native_control_region {
   // 原生交通灯的命中区由系统控制，导航组从其右侧开始。
-  padding-left: 72px;
-  padding-right: 8px;
+  padding-left: 76px;
+  padding-right: 10px;
+}
+
+.brand_mode_row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px 10px 14px;
+  min-height: 44px;
 }
 
 .primary_actions {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 4px 12px 6px;
+  padding: 2px 12px 6px;
 }
 
 .quick_action {

@@ -28,12 +28,6 @@
   }
 }
 
-.state_icon {
-  display: grid;
-  width: 42px;
-  height: 42px;
-  place-items: center;
-  border-radius: 50%;
-  color: var(--ez-primary);
-  background: var(--ez-primary-soft);
+.state_mascot {
+  margin-bottom: 2px;
 }

@@ -9,6 +9,7 @@ import { DeviceSelector } from "../DeviceSelector";
 import { observer } from "mobx-react-lite";
 import { useState } from "react";
 import { Icon } from "../../../components/Icon";
+import { MokiWordmark } from "../../../components/MokiBrand";
 import { Collapse } from "../../../components/Collapse";
 import { Tooltip } from "../../../components/Tooltip";
 import { useRootStore } from "../../../stores/RootStoreContext";
@@ -66,8 +67,11 @@ export const SessionSidebar = observer(function SessionSidebar({ hidden = false,
       <div className={styles.native_control_region} data-tauri-drag-region="deep">
         <SessionNavigation assistant_mode={assistant_mode} on_search={on_search} on_toggle={on_toggle} sidebar_open />
       </div>
-      <div className={styles.primary_actions}>
+      <div className={styles.brand_mode_row}>
+        <MokiWordmark height={28} variant={assistant_mode ? "standing" : "wave"} />
         <ModePicker on_change={() => on_conversation?.()} />
+      </div>
+      <div className={styles.primary_actions}>
         {assistant_mode ? <button className={styles.quick_action} disabled={!store.assistants.client} onClick={() => store.assistants.openDialog({kind: "create"})} type="button"><Icon name="plus" size={17} />新建助理</button> : <button
           aria-label="新建会话"
           aria-current={!schedules_open && store.navigation.selected_draft_key === draftKeyForWorkspace(null) ? "page" : undefined}

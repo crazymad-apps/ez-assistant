@@ -1,0 +1,246 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180" role="img" aria-label="Moki saying hello and waving hand">
+  <title>Moki 02 · Say Hello（挥手问候）</title>
+  <style>
+    .moki-wave-arm {
+      transform-origin: -43px 2px;
+      animation: moki-hello-wave 1.35s ease-in-out infinite;
+    }
+    .moki-hello-body {
+      transform-origin: 93px 153px;
+      animation: moki-hello-sway 2.7s ease-in-out infinite;
+    }
+    .moki-hello-ticks {
+      animation: moki-ticks-pop 1.35s ease-in-out infinite;
+    }
+    .moki-blink {
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+      animation: moki-blink-02 3.8s ease-in-out infinite;
+    }
+    @keyframes moki-hello-wave {
+      0%, 100% { transform: rotate(0deg); }
+      25% { transform: rotate(-16deg); }
+      55% { transform: rotate(11deg); }
+      80% { transform: rotate(-12deg); }
+    }
+    @keyframes moki-hello-sway {
+      0%, 100% { transform: rotate(0deg); }
+      50% { transform: rotate(2.2deg); }
+    }
+    @keyframes moki-ticks-pop {
+      0%, 100% { opacity: 0.95; transform: translate(0, 0); }
+      50% { opacity: 0.50; transform: translate(-1.5px, -1.5px); }
+    }
+    @keyframes moki-blink-02 {
+      0%, 64% { transform: scaleY(1); }
+      68%, 70% { transform: scaleY(0.11); }
+      74%, 100% { transform: scaleY(1); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .moki-wave-arm, .moki-hello-body, .moki-hello-ticks, .moki-blink { animation: none; }
+    }
+  </style>
+  <defs>
+    <path id="m02-sculpt-path" d="M 0 -50 C 31 -50, 45.8 -37.5, 46.8 -5 C 47.2 2.5, 49.8 7.8, 55.2 14.2 C 60.2 20, 61.2 26.5, 57.5 30.5 C 54 34, 48.5 32.2, 44.8 27.8 C 41.8 44, 27.8 50, 0 50 C -27.8 50, -41.5 45.5, -45 33.5 C -47.8 23, -47.2 8, -46.6 -8 C -45.6 -37.5, -31 -50, 0 -50 Z"/>
+    <clipPath id="m02-sculpt-clip">
+      <use href="#m02-sculpt-path"/>
+    </clipPath>
+
+    <!-- Powdery 3D Cream Matte Clay Illumination (calibrated to approved board) -->
+    <radialGradient id="m02-cream-main" cx="63%" cy="24%" fx="66%" fy="20%" r="83%">
+      <stop offset="0%" stop-color="#FCF4E3"/>
+      <stop offset="22%" stop-color="#F8E9D0"/>
+      <stop offset="50%" stop-color="#F0DEC2"/>
+      <stop offset="76%" stop-color="#E5CEAE"/>
+      <stop offset="93%" stop-color="#DAC09B"/>
+      <stop offset="100%" stop-color="#D0B28A"/>
+    </radialGradient>
+
+    <radialGradient id="m02-matte-dome" cx="55%" cy="19%" r="40%">
+      <stop offset="0%" stop-color="#FFFDF8" stop-opacity="0.58"/>
+      <stop offset="55%" stop-color="#FCF2DF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#FCF2DF" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="m02-belly-ao" x1="65%" y1="14%" x2="18%" y2="98%">
+      <stop offset="0%" stop-color="#FFF8EB" stop-opacity="0"/>
+      <stop offset="53%" stop-color="#E5CEAE" stop-opacity="0.14"/>
+      <stop offset="83%" stop-color="#D2B48C" stop-opacity="0.46"/>
+      <stop offset="100%" stop-color="#BF9C70" stop-opacity="0.72"/>
+    </linearGradient>
+
+    <radialGradient id="m02-right-rim" cx="98%" cy="46%" r="44%">
+      <stop offset="0%" stop-color="#FFF9ED" stop-opacity="0.54"/>
+      <stop offset="50%" stop-color="#FBEED8" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#FBEED8" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="m02-left-catch" cx="15%" cy="18%" r="32%">
+      <stop offset="0%" stop-color="#FBF1DD" stop-opacity="0.62"/>
+      <stop offset="60%" stop-color="#F2E0C5" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#E8D1B1" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="m02-edge-rim" x1="88%" y1="8%" x2="12%" y2="95%">
+      <stop offset="0%" stop-color="#DEC9AC" stop-opacity="0.54"/>
+      <stop offset="50%" stop-color="#D4BB99" stop-opacity="0.44"/>
+      <stop offset="100%" stop-color="#BC9B72" stop-opacity="0.72"/>
+    </linearGradient>
+
+    <!-- Top-Right Matte Teal-Green Corner (#86C9B1 family) -->
+    <radialGradient id="m02-teal-3d" cx="40%" cy="27%" fx="36%" fy="23%" r="85%">
+      <stop offset="0%" stop-color="#C4E6D1"/>
+      <stop offset="36%" stop-color="#A1D7BE"/>
+      <stop offset="72%" stop-color="#86C9B1"/>
+      <stop offset="100%" stop-color="#6AA891"/>
+    </radialGradient>
+    <linearGradient id="m02-seam-glow" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFDF8" stop-opacity="0.50"/>
+      <stop offset="65%" stop-color="#FDF3E1" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#F5E3C9" stop-opacity="0.12"/>
+    </linearGradient>
+
+    <!-- Sculptural Crease & Contact AO -->
+    <radialGradient id="m02-crease-ao" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#B59268" stop-opacity="0.36"/>
+      <stop offset="62%" stop-color="#CFAF87" stop-opacity="0.13"/>
+      <stop offset="100%" stop-color="#CFAF87" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Seamless Feathered-Shoulder 3D Foreground Arms (for waving, cup, and card poses) -->
+    <linearGradient id="m02-wave-arm-fill" x1="12%" y1="12%" x2="96%" y2="88%">
+      <stop offset="0%" stop-color="#F8E8CF"/>
+      <stop offset="48%" stop-color="#ECD5B5"/>
+      <stop offset="78%" stop-color="#E4CAA8"/>
+      <stop offset="91%" stop-color="#E4CAA8" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#E4CAA8" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="m02-hug-arm-l" x1="92%" y1="30%" x2="4%" y2="25%">
+      <stop offset="0%" stop-color="#F7E7CE"/>
+      <stop offset="52%" stop-color="#EAD2B2"/>
+      <stop offset="82%" stop-color="#DFC4A0"/>
+      <stop offset="93%" stop-color="#E1C6A2" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#E1C6A2" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="m02-hug-arm-r" x1="8%" y1="30%" x2="96%" y2="25%">
+      <stop offset="0%" stop-color="#FCF3E2"/>
+      <stop offset="52%" stop-color="#F2E0C4"/>
+      <stop offset="82%" stop-color="#E7CEAE"/>
+      <stop offset="93%" stop-color="#EAD2B3" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#EAD2B3" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Stubby Pillow Feet -->
+    <linearGradient id="m02-foot-l" x1="52%" y1="0%" x2="48%" y2="100%">
+      <stop offset="0%" stop-color="#B39066"/>
+      <stop offset="34%" stop-color="#D5B68E"/>
+      <stop offset="68%" stop-color="#E8D0AF"/>
+      <stop offset="90%" stop-color="#D8B991"/>
+      <stop offset="100%" stop-color="#BD9C73"/>
+    </linearGradient>
+    <linearGradient id="m02-foot-r" x1="52%" y1="0%" x2="48%" y2="100%">
+      <stop offset="0%" stop-color="#B69368"/>
+      <stop offset="32%" stop-color="#DCBE97"/>
+      <stop offset="66%" stop-color="#EFE0C4"/>
+      <stop offset="88%" stop-color="#DFC39D"/>
+      <stop offset="100%" stop-color="#C3A278"/>
+    </linearGradient>
+
+    <!-- Recessed Matte-Satin Vertical Capsule Eyes -->
+    <linearGradient id="m02-eye-3d" x1="35%" y1="0%" x2="65%" y2="100%">
+      <stop offset="0%" stop-color="#284447"/>
+      <stop offset="32%" stop-color="#1A3437"/>
+      <stop offset="75%" stop-color="#132A2C"/>
+      <stop offset="100%" stop-color="#0E2022"/>
+    </linearGradient>
+    <radialGradient id="m02-eye-sheen" cx="52%" cy="25%" r="46%">
+      <stop offset="0%" stop-color="#557578" stop-opacity="0.42"/>
+      <stop offset="58%" stop-color="#395659" stop-opacity="0.15"/>
+      <stop offset="100%" stop-color="#1A3437" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="m02-eye-socket" x1="25%" y1="0%" x2="75%" y2="100%">
+      <stop offset="0%" stop-color="#C6AC89"/>
+      <stop offset="50%" stop-color="#E4CFB1"/>
+      <stop offset="100%" stop-color="#FDF3E1"/>
+    </linearGradient>
+
+    <!-- Matte Props & Ticks -->
+    <linearGradient id="m02-tick-3d" x1="25%" y1="10%" x2="75%" y2="95%">
+      <stop offset="0%" stop-color="#F6E5CA"/>
+      <stop offset="56%" stop-color="#E7CEAA"/>
+      <stop offset="100%" stop-color="#CCA87D"/>
+    </linearGradient>
+    <linearGradient id="m02-prop-cream" x1="18%" y1="10%" x2="86%" y2="92%">
+      <stop offset="0%" stop-color="#FFF9EC"/>
+      <stop offset="45%" stop-color="#F5E5CB"/>
+      <stop offset="85%" stop-color="#E5CEAE"/>
+      <stop offset="100%" stop-color="#D4B68E"/>
+    </linearGradient>
+    <linearGradient id="m02-mug-inside" x1="30%" y1="0%" x2="70%" y2="100%">
+      <stop offset="0%" stop-color="#C4A67E"/>
+      <stop offset="55%" stop-color="#DEC4A0"/>
+      <stop offset="100%" stop-color="#F3E2C7"/>
+    </linearGradient>
+
+    <!-- Diffused Ground Contact Shadows -->
+    <radialGradient id="m02-shadow-wide" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#B19268" stop-opacity="0.46"/>
+      <stop offset="48%" stop-color="#CBB08D" stop-opacity="0.24"/>
+      <stop offset="82%" stop-color="#E0CCB2" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#E0CCB2" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="m02-shadow-core" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#98774E" stop-opacity="0.54"/>
+      <stop offset="55%" stop-color="#BC9D75" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#BC9D75" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <g id="moki-02-hello-wave">
+    <ellipse cx="93" cy="156" rx="45" ry="7" fill="url(#m02-shadow-wide)"/>
+    <ellipse cx="75" cy="153.5" rx="16" ry="4" fill="url(#m02-shadow-core)"/>
+    <ellipse cx="109" cy="155.5" rx="18" ry="4.4" fill="url(#m02-shadow-core)"/>
+
+    <g class="moki-hello-body">
+      <g class="moki-hello-ticks">
+        <rect x="33" y="34" width="5.8" height="13.5" rx="2.9" transform="rotate(-20 36 41)" fill="url(#m02-tick-3d)" stroke="#D0B189" stroke-width="0.4"/>
+        <rect x="23" y="46" width="5.4" height="12.2" rx="2.7" transform="rotate(-48 26 52)" fill="url(#m02-tick-3d)" stroke="#D0B189" stroke-width="0.4"/>
+      </g>
+
+      <path d="M 63 130 C 61.5 138.5, 62.5 147, 69 150 C 75.5 152.8, 85 150.5, 87.5 145 C 89 141, 88.5 134.5, 87.5 130 Z" fill="url(#m02-foot-l)" stroke="#C3A279" stroke-width="0.5"/>
+      <path d="M 96 132.5 C 95 141.5, 96.5 150, 103.5 153 C 110.5 155.5, 120.5 153, 123 147 C 124.8 142.5, 123.8 136, 122 131.5 Z" fill="url(#m02-foot-r)" stroke="#C7A57B" stroke-width="0.5"/>
+
+      <g transform="translate(94, 92) rotate(6.5)">
+      <use href="#m02-sculpt-path" fill="url(#m02-cream-main)"/>
+      <use href="#m02-sculpt-path" fill="url(#m02-matte-dome)"/>
+      <use href="#m02-sculpt-path" fill="url(#m02-belly-ao)"/>
+      <use href="#m02-sculpt-path" fill="url(#m02-right-rim)"/>
+      <g clip-path="url(#m02-sculpt-clip)">
+        <path d="M 1.5 -52 C 19.5 -39.5, 37 -25.5, 54 -11.5" transform="translate(-0.8, 0.8)" fill="none" stroke="url(#m02-seam-glow)" stroke-width="3.0" stroke-linecap="round"/>
+        <path d="M 1.5 -52 H 54 V -11.5 C 37 -25.5, 19.5 -39.5, 1.5 -52 Z" fill="url(#m02-teal-3d)"/>
+        <path d="M 1.5 -52 C 19.5 -39.5, 37 -25.5, 54 -11.5" fill="none" stroke="#78B49C" stroke-width="0.6" stroke-opacity="0.38"/>
+        <ellipse cx="45.2" cy="26" rx="4.5" ry="7.5" transform="rotate(-16 45.2 26)" fill="url(#m02-crease-ao)"/>
+        <ellipse cx="-44.5" cy="4" rx="5.5" ry="9.5" fill="url(#m02-crease-ao)"/>
+      </g>
+      <use href="#m02-sculpt-path" fill="none" stroke="url(#m02-edge-rim)" stroke-width="0.6"/>
+        <g class="moki-wave-arm">
+          <path d="M -38 -5 C -45.5 -15.5, -53.8 -21.8, -60.2 -19.8 C -66.5 -17.8, -68.5 -10, -64.5 -3.5 C -59 5, -48 10.5, -38 8 Z" fill="url(#m02-wave-arm-fill)"/>
+          <path d="M -45.8 -12.8 C -50.8 -19.2, -56.2 -21.1, -60.2 -19.8 C -66.5 -17.8, -68.5 -10, -64.5 -3.5 C -60 3.8, -51.5 8.8, -46.2 8.8" fill="none" stroke="#CCA980" stroke-width="0.55" stroke-linecap="round"/>
+        </g>
+      <g transform="translate(-13.0, -6.5)">
+        <g class="moki-blink">
+          <rect x="-5.3" y="-9.4" width="10.6" height="18.8" rx="5.3" fill="url(#m02-eye-socket)"/>
+          <rect x="-4.2" y="-8.2" width="8.4" height="16.4" rx="4.2" fill="url(#m02-eye-3d)"/>
+          <rect x="-4.2" y="-8.2" width="8.4" height="16.4" rx="4.2" fill="url(#m02-eye-sheen)"/>
+        </g>
+      </g>
+      <g transform="translate(16.0, -6.5)">
+        <g class="moki-blink">
+          <rect x="-5.2" y="-9.4" width="10.4" height="18.8" rx="5.2" fill="url(#m02-eye-socket)"/>
+          <rect x="-4.1" y="-8.2" width="8.2" height="16.4" rx="4.1" fill="url(#m02-eye-3d)"/>
+          <rect x="-4.1" y="-8.2" width="8.2" height="16.4" rx="4.1" fill="url(#m02-eye-sheen)"/>
+        </g>
+      </g>
+      </g>
+    </g>
+  </g>
+</svg>

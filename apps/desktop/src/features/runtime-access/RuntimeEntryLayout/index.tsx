@@ -1,6 +1,6 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { useRef, type ReactNode } from "react";
-import appLogo from "../../../../app-icon.svg";
+import { MokiWordmark } from "../../../components/MokiBrand";
 import {
   gsap,
   MOTION_DURATION,
@@ -55,13 +55,13 @@ export function RuntimeEntryLayout({
         data-native-window={isTauri()}
         data-tauri-drag-region
       >
-        <span data-tauri-drag-region>ez-assistant</span>
+        <span data-tauri-drag-region>Moki</span>
         <small data-tauri-drag-region>v{__APP_VERSION__}</small>
         <DesktopWindowControls />
       </header>
       <DotsBackground />
       <section className={styles.content} data-runtime-entry-content>
-        <div className={styles.brand} data-entry-brand><img className={styles.mark} src={appLogo} alt="" /><span>ez-assistant</span></div>
+        <div className={styles.brand} data-entry-brand><MokiWordmark height={42} variant="wave" /></div>
         <div data-entry-body>{children}</div>
       </section>
     </main>

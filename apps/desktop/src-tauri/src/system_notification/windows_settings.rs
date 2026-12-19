@@ -22,7 +22,7 @@ pub(super) fn read(app_id: &str) -> windows::core::Result<NotificationSetting> {
             // https://github.com/CommunityToolkit/WindowsCommunityToolkit/blob/main/Microsoft.Toolkit.Uwp.Notifications/Toasts/Compat/ToastNotificationManagerCompat.cs
             let xml = XmlDocument::new()?;
             xml.LoadXml(&HSTRING::from(
-                "<toast><visual><binding template=\"ToastGeneric\"><text>EZ Assistant</text></binding></visual><audio silent=\"true\"/></toast>",
+                "<toast><visual><binding template=\"ToastGeneric\"><text>Moki</text></binding></visual><audio silent=\"true\"/></toast>",
             ))?;
             let toast = ToastNotification::CreateToastNotification(&xml)?;
             let tag = HSTRING::from("initialization");

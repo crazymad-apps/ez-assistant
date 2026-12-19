@@ -20,7 +20,7 @@ export const SessionNavigation = observer(function SessionNavigation({ sidebar_o
 
   return <nav aria-label="会话导航操作" className={styles.navigation} data-sidebar-open={sidebar_open}>
     <img alt="" aria-hidden="true" className={styles.app_logo} draggable={false} src={appLogo} />
-    <InlineIconButton className={styles.icon_button} icon="sidebar-left" label={sidebar_open ? "收起会话栏" : "展开会话栏"} onClick={on_toggle} />
+    <InlineIconButton className={`${styles.icon_button} ${styles.sidebar_toggle}`} icon="sidebar-left" label={sidebar_open ? "收起会话栏" : "展开会话栏"} onClick={on_toggle} />
     {!assistant_mode && <><InlineIconButton className={styles.icon_button} icon="search" label="搜索会话" onClick={on_search} />
     <InlineIconButton className={styles.icon_button} disabled={!store.navigation.can_go_back} icon="chevron-left" label="返回上一处会话位置" onClick={() => void store.navigateBack()} />
     <InlineIconButton className={styles.icon_button} disabled={!store.navigation.can_go_forward} icon="chevron-right" label="前往下一处会话位置" onClick={() => void store.navigateForward()} />

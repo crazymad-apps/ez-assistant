@@ -38,16 +38,9 @@
   width: min(384px, 100%);
 }
 .brand { display: flex; justify-content: center; align-items: center; gap: 12px; margin-bottom: 24px; color: var(--ez-text); font-size: var(--ez-font-large); font-weight: 650; }
-.mark {
-  display: block;
-  width: 52px;
-  height: 52px;
-  flex-shrink: 0;
-}
 // 矮窗口优先收紧装饰；极小窗口仍允许内容自然滚动，避免裁掉表单或错误。
 @media (max-height: 620px) {
   .page { padding-top: 50px; padding-bottom: 16px; }
-  .mark { width: 40px; height: 40px; }
   .brand { margin-bottom: 16px; }
 }
 

@@ -259,7 +259,7 @@ export function formatArchitectureLabel(architecture: string | null | undefined)
 export function buildEnvironmentSummary(input: EnvironmentSummaryInput): string {
   const { app_version, client_kind, desktop_platform, connected, capabilities } = input;
   const lines: string[] = [
-    "应用: EZ Assistant",
+    "应用: Moki",
     `客户端: ${client_kind === "desktop" ? "Desktop" : "Web"}`,
     `客户端版本: v${app_version}`,
   ];

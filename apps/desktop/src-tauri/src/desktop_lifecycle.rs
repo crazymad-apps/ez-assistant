@@ -251,7 +251,7 @@ impl DesktopLifecycleCoordinator {
         )?;
         let mut tray = TrayIconBuilder::with_id("ez-assistant-main")
             .menu(&tray_menu)
-            .tooltip("EZ Assistant")
+            .tooltip("Moki")
             .show_menu_on_left_click(true)
             .on_menu_event(handle_menu_event);
         #[cfg(target_os = "macos")]
