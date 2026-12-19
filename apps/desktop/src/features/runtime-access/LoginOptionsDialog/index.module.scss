@@ -65,10 +65,10 @@
 .fields input {
   width: 100%;
   min-width: 0;
-  height: var(--ez-control-height-default);
-  padding: 0 10px;
+  height: var(--ez-control-height-large);
+  padding: 0 12px;
   border: 1px solid var(--ez-border-strong);
-  border-radius: var(--ez-radius-small);
+  border-radius: 10px;
   background: var(--ez-surface);
   color: var(--ez-text);
   font: inherit;
@@ -80,12 +80,17 @@
   border-color: var(--ez-danger);
 }
 .error {
+  padding: 9px 12px;
+  border: 1px solid color-mix(in srgb, var(--ez-danger) 28%, transparent);
+  border-radius: 10px;
+  background: var(--ez-danger-soft);
   color: var(--ez-danger);
 }
 .notice {
   background: var(--ez-surface-subtle);
-  padding: 12px;
-  border-radius: var(--ez-radius-small);
+  border: 1px solid var(--ez-border);
+  padding: 12px 14px;
+  border-radius: 10px;
   margin-bottom: 16px;
 }
 .comparison {
