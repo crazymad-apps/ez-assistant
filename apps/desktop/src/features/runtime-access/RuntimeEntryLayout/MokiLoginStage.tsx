@@ -1,10 +1,14 @@
 import gsap from "gsap";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon, type IconName } from "../../../components/Icon";
 import type { MokiCharacterVariant } from "../../../components/MokiBrand";
 import {
+  MOKI_IDLE_INITIAL_DELAY_MS,
+  MOKI_IDLE_RANDOM_DELAY_MS,
+  pickNextMokiDaydream,
   pickNextMokiPokeReaction,
-  pickNextMokiThought,
+  randomIdleDelayMs,
+  type MokiDaydreamEntry,
 } from "../../../components/MokiBrand/thoughts";
 import { GsapSkeletalMokiDriver } from "../../../components/MokiWander/GsapSkeletalMokiDriver";
 import { MokiSkeletalRig } from "../../../components/MokiWander/MokiSkeletalRig";
@@ -64,6 +68,7 @@ function prefersReducedMotion(): boolean {
 
 export interface MokiLoginStageProps {
   readonly pose: MokiCharacterVariant;
+  readonly isSystemPose?: boolean;
   readonly formMood: LoginFormMood;
   readonly typingProgress: number;
   readonly heroTitle: string;
@@ -74,11 +79,12 @@ export interface MokiLoginStageProps {
 
 /**
  * 登录页左侧 55% 活体品牌交互舞台：
- * - 零水印 GSAP 骨骼 Moki（全场眼神追光标、独立自然眨眼、密码捂眼/偷看、悬停按钮雀跃、点击 360° 翻滚）
- * - 柔和光标光晕 + 轻视差氛围光球 + 3 张可点击互动能力卡片
+ * - 零水印 GSAP 骨骼 Moki（不规律随机时间自主切换动作与内心独白、偶尔自发翻跟头/歪头/发呆/小憩）
+ * - 全场眼神追光标 + 密码捂眼/偷看 + 悬停按钮雀跃 + 点击 360° 翻滚 + 3 张可点击能力卡片
  */
 export function MokiLoginStage({
   pose,
+  isSystemPose = false,
   formMood,
   typingProgress,
   heroTitle,
@@ -95,23 +101,46 @@ export function MokiLoginStage({
   const driverRef = useRef<MokiActorDriver | null>(null);
   const prevBounceSeedRef = useRef(bounceSeed);
   const celebrationTimerRef = useRef<number | null>(null);
+  const lastPointerMoveRef = useRef(0);
+
   const [celebrating, setCelebrating] = useState(false);
   const [activePillarId, setActivePillarId] = useState<CapabilityPillar["id"] | null>(null);
   const [hoveredPillarIndex, setHoveredPillarIndex] = useState<number | null>(null);
-  const [idleThought, setIdleThought] = useState<string>(() => pickNextMokiThought());
+  const [daydream, setDaydream] = useState<MokiDaydreamEntry>(() => {
+    // 初始落在温和有亲和力的非空翻状态，避免首屏刚打开就突然起飞
+    const first = pickNextMokiDaydream();
+    return first.mood === "flip" ? { text: first.text, mood: "wave" } : first;
+  });
+  const daydreamRef = useRef<MokiDaydreamEntry>(daydream);
+  daydreamRef.current = daydream;
   const [pokeReaction, setPokeReaction] = useState<string | null>(null);
 
-  // 空闲静置时，Moki 每隔几秒自己胡思乱想换一条内心独白，像真正住在桌面的小生物。
-  useEffect(() => {
-    if (prefersReducedMotion()) return undefined;
-    if (formMood !== "idle" || activePillarId !== null || celebrating) return undefined;
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "hidden") return;
-      setPokeReaction(null);
-      setIdleThought((prev) => pickNextMokiThought(prev));
-    }, 7600);
-    return () => window.clearInterval(timer);
-  }, [activePillarId, celebrating, formMood]);
+  const runCelebrateFlip = useCallback(() => {
+    if (prefersReducedMotion()) return;
+    const driver = driverRef.current;
+    if (!driver) return;
+
+    setCelebrating(true);
+    driver.celebrateJump();
+
+    const shadow = shadowRef.current;
+    if (shadow) {
+      gsap
+        .timeline()
+        .to(shadow, { scaleX: 1.15, opacity: 0.9, duration: 0.12, ease: "power2.out" })
+        .to(shadow, { scaleX: 0.56, opacity: 0.32, duration: 0.24, ease: "power2.out" })
+        .to(shadow, { scaleX: 1.18, opacity: 0.92, duration: 0.24, ease: "power2.in" })
+        .to(shadow, { scaleX: 1, opacity: 0.72, duration: 0.22, ease: "power2.out" });
+    }
+
+    if (celebrationTimerRef.current !== null) {
+      window.clearTimeout(celebrationTimerRef.current);
+    }
+    celebrationTimerRef.current = window.setTimeout(() => {
+      celebrationTimerRef.current = null;
+      setCelebrating(false);
+    }, 920);
+  }, []);
 
   // 初始化 GSAP 骨骼驱动器
   useEffect(() => {
@@ -129,6 +158,60 @@ export function MokiLoginStage({
     };
   }, []);
 
+  // 活泼型「完全随机区间」自主生命节律：每次切换后在 3.0s ~ 7.5s 间随机安排下一次动作 + 独白变化
+  const isAutonomousIdle =
+    formMood === "idle" &&
+    activePillarId === null &&
+    hoveredPillarIndex === null &&
+    !celebrating &&
+    !isSystemPose;
+
+  useEffect(() => {
+    if (!isAutonomousIdle || prefersReducedMotion()) return undefined;
+    let cancelled = false;
+    let timerId: number | null = null;
+    let isFirstBeat = true;
+
+    const scheduleNext = () => {
+      if (cancelled) return;
+      const delay = isFirstBeat
+        ? randomIdleDelayMs(MOKI_IDLE_INITIAL_DELAY_MS.min, MOKI_IDLE_INITIAL_DELAY_MS.max)
+        : randomIdleDelayMs(MOKI_IDLE_RANDOM_DELAY_MS.min, MOKI_IDLE_RANDOM_DELAY_MS.max);
+      isFirstBeat = false;
+
+      timerId = window.setTimeout(() => {
+        if (cancelled) return;
+        if (document.visibilityState === "hidden") {
+          scheduleNext();
+          return;
+        }
+        const next = pickNextMokiDaydream(daydreamRef.current);
+        daydreamRef.current = next;
+        setPokeReaction(null);
+        setDaydream(next);
+        if (next.mood === "flip") {
+          // 自发来个开心 360° 空中翻滚彩蛋！
+          runCelebrateFlip();
+          return;
+        }
+        if (Date.now() - lastPointerMoveRef.current > 2200) {
+          // 鼠标最近没动时，Moki 自己俏皮地四处张望一下
+          const glanceX = (Math.random() - 0.35) * 1.1;
+          const glanceY = (Math.random() - 0.5) * 0.7;
+          driverRef.current?.setLook(glanceX, glanceY);
+          driverRef.current?.setFacing(glanceX * 0.35);
+        }
+        scheduleNext();
+      }, delay);
+    };
+
+    scheduleNext();
+    return () => {
+      cancelled = true;
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
+  }, [bounceSeed, isAutonomousIdle, runCelebrateFlip]);
+
   // 全局光标追视 + 舞台光晕 & 轻视差（仅走 GSAP / CSS 变量，零 React 重渲染）
   useEffect(() => {
     if (prefersReducedMotion()) return undefined;
@@ -141,6 +224,7 @@ export function MokiLoginStage({
     const qOrb2Y = orb2 ? gsap.quickTo(orb2, "y", { duration: 0.8, ease: "power2.out" }) : null;
 
     const onPointerMove = (event: PointerEvent) => {
+      lastPointerMoveRef.current = Date.now();
       const stageRect = stageEl?.getBoundingClientRect();
       if (stageEl && stageRect && stageRect.width > 0 && stageRect.height > 0) {
         const rx = ((event.clientX - stageRect.left) / stageRect.width) * 100;
@@ -156,7 +240,6 @@ export function MokiLoginStage({
         qOrb2Y?.(-ny * 12);
       }
 
-      // 当表单处于静默态且未处于卡片悬停时，Moki 眼神实时追随全屏鼠标位置
       if (formMood !== "idle" || hoveredPillarIndex !== null) return;
       const driver = driverRef.current;
       const slot = mascotSlotRef.current;
@@ -190,7 +273,7 @@ export function MokiLoginStage({
     };
   }, [formMood, hoveredPillarIndex]);
 
-  // 根据表单交互状态 / 悬停能力卡 / 业务连接状态同步驱动骨骼姿势
+  // 根据表单交互状态 / 悬停能力卡 / 业务连接状态 / 自主情绪状态同步驱动骨骼姿势
   useEffect(() => {
     const driver = driverRef.current;
     if (!driver || celebrating) return;
@@ -223,25 +306,33 @@ export function MokiLoginStage({
       return;
     }
 
-    // 悬停底部能力卡片时低头看对应卡片
     if (hoveredPillarIndex !== null) {
       const lookX = hoveredPillarIndex === 0 ? -0.45 : hoveredPillarIndex === 1 ? 0.08 : 0.6;
       driver.setLook(lookX, 0.85);
       driver.setFacing(lookX * 0.35);
     }
 
-    // 业务真实连接状态或选中的能力卡反应
-    if (pose === "question") {
-      driver.peek();
-      return;
-    }
-    if (pose === "thinking") {
-      driver.thinkSway();
-      return;
-    }
-    if (pose === "present" || pose === "celebrate") {
-      driver.wave();
-      return;
+    if (isSystemPose) {
+      if (pose === "question") {
+        driver.peek();
+        return;
+      }
+      if (pose === "thinking") {
+        driver.thinkSway();
+        return;
+      }
+      if (pose === "present" || pose === "celebrate") {
+        driver.wave();
+        return;
+      }
+      if (pose === "listen") {
+        driver.peek();
+        return;
+      }
+      if (pose === "sleep") {
+        driver.sleepySway();
+        return;
+      }
     }
 
     const activePillar = CAPABILITY_PILLARS.find((item) => item.id === activePillarId);
@@ -258,56 +349,47 @@ export function MokiLoginStage({
       return;
     }
 
-    if (pose === "wave") {
-      driver.wave();
-    } else if (pose === "listen") {
-      driver.peek();
-    } else if (pose === "sleep") {
-      driver.coverEyes();
-    } else {
-      driver.resetIdle();
+    // 常态下跟随自主随机生命情绪变化姿势（即使用户刚点过 Moki，也会继续鲜活变化）
+    switch (daydream.mood) {
+      case "peek":
+        driver.peek();
+        break;
+      case "think":
+        driver.thinkSway();
+        break;
+      case "excited":
+        driver.excitedBounce();
+        break;
+      case "sleepy":
+        driver.sleepySway();
+        break;
+      case "idle":
+        driver.resetIdle();
+        break;
+      case "flip":
+      case "wave":
+      default:
+        driver.wave();
+        break;
     }
-  }, [activePillarId, celebrating, formMood, hoveredPillarIndex, pose, typingProgress]);
+  }, [activePillarId, celebrating, daydream.mood, formMood, hoveredPillarIndex, isSystemPose, pose, typingProgress]);
 
-  // 点击 Moki 触发原地 360° 弹跳翻滚 + 投影联动缩放 + 活泼反应台词
+  // 点击 Moki 触发原地 360° 弹跳翻滚 + 活泼反应台词
   useEffect(() => {
     if (bounceSeed === prevBounceSeedRef.current) return;
     prevBounceSeedRef.current = bounceSeed;
-    setPokeReaction((prev) =>
-      bounceSeed % 2 === 1
-        ? pickNextMokiPokeReaction(prev ?? undefined)
-        : pickNextMokiThought(idleThought),
-    );
-    if (prefersReducedMotion()) return;
-
-    const driver = driverRef.current;
-    if (!driver) return;
-
-    setCelebrating(true);
-    driver.celebrateJump();
-
-    const shadow = shadowRef.current;
-    if (shadow) {
-      gsap
-        .timeline()
-        .to(shadow, { scaleX: 1.15, opacity: 0.9, duration: 0.12, ease: "power2.out" })
-        .to(shadow, { scaleX: 0.56, opacity: 0.32, duration: 0.24, ease: "power2.out" })
-        .to(shadow, { scaleX: 1.18, opacity: 0.92, duration: 0.24, ease: "power2.in" })
-        .to(shadow, { scaleX: 1, opacity: 0.72, duration: 0.22, ease: "power2.out" });
+    if (bounceSeed % 2 === 1) {
+      setPokeReaction((prev) => pickNextMokiPokeReaction(prev ?? undefined));
+    } else {
+      setPokeReaction(null);
+      setDaydream((prev) => pickNextMokiDaydream(prev));
     }
-
-    if (celebrationTimerRef.current !== null) {
-      window.clearTimeout(celebrationTimerRef.current);
-    }
-    celebrationTimerRef.current = window.setTimeout(() => {
-      celebrationTimerRef.current = null;
-      setCelebrating(false);
-    }, 920);
-  }, [bounceSeed, idleThought]);
+    runCelebrateFlip();
+  }, [bounceSeed, runCelebrateFlip]);
 
   const activePillar = CAPABILITY_PILLARS.find((item) => item.id === activePillarId) ?? null;
 
-  let whisperText = pokeReaction ?? idleThought;
+  let whisperText = pokeReaction ?? daydream.text;
   let whisperEmphasis = Boolean(pokeReaction);
   if (formMood === "password-hidden") {
     whisperText = "捂住眼睛啦，绝对不偷看！";
@@ -321,13 +403,13 @@ export function MokiLoginStage({
   } else if (formMood === "typing") {
     whisperText = typingProgress > 0.35 ? "我记住啦，继续继续～" : "认真听着呢，慢慢输不急～";
     whisperEmphasis = true;
-  } else if (pose === "question") {
+  } else if (isSystemPose && pose === "question") {
     whisperText = "咦，好像卡了颗小石子，我们一起瞅瞅？";
     whisperEmphasis = true;
-  } else if (pose === "thinking") {
+  } else if (isSystemPose && pose === "thinking") {
     whisperText = "正在把桌子和资料理顺，马上就好…";
     whisperEmphasis = true;
-  } else if (pose === "present") {
+  } else if (isSystemPose && pose === "present") {
     whisperText = "挑一个今天要去的基地吧！";
     whisperEmphasis = true;
   } else if (activePillar) {
@@ -349,6 +431,7 @@ export function MokiLoginStage({
     <aside
       aria-label="Moki 品牌介绍"
       className={styles.brand_stage}
+      data-moki-idle-mood={daydream.mood}
       data-moki-mood={formMood}
       ref={stageRef}
     >

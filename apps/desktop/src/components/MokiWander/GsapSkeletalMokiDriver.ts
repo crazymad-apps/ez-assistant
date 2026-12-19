@@ -437,6 +437,30 @@ export class GsapSkeletalMokiDriver implements MokiActorDriver {
     tl.add(sway, 0.24);
   }
 
+  /** 放松小憩闭眼摇晃态（双手自然垂放，与密码捂眼明显区分）。 */
+  public sleepySway(): void {
+    const r = this.refs;
+    const tl = this.replacePose();
+    this.clearFx();
+    this.setEyes("sleep");
+
+    gsap.set(r.flipPivot, { rotation: 0 });
+    tl.to(r.root, { scaleX: 1.03, scaleY: 0.96, duration: 0.24, ease: "power2.out" }, 0)
+      .to(r.upperBody, { y: 1.5, rotation: -3.8, duration: 0.26, ease: "power2.out" }, 0)
+      .to(r.faceRig, { x: 0, y: 1.5, duration: 0.22 }, 0)
+      .to(r.armLeft, { x: 0, y: 0, rotation: 11, duration: 0.24, ease: "power2.out" }, 0)
+      .to(r.armRight, { x: 0, y: 0, rotation: -11, duration: 0.24, ease: "power2.out" }, 0)
+      .to(r.footLeft, { x: 0, y: 0, rotation: 0, duration: 0.2 }, 0)
+      .to(r.footRight, { x: 0, y: 0, rotation: 0, duration: 0.2 }, 0)
+      .to(r.blushLayer, { opacity: 0.22, duration: 0.24 }, 0);
+
+    const sway = gsap.timeline({ repeat: -1, yoyo: true });
+    sway
+      .to(r.upperBody, { rotation: 3.8, y: 2.5, duration: 1.4, ease: "sine.inOut" }, 0)
+      .to(r.root, { scaleX: 1.05, scaleY: 0.94, duration: 1.4, ease: "sine.inOut" }, 0);
+    tl.add(sway, 0.26);
+  }
+
   /** 点击 Moki 主角时的原地 360° 弹跳欢呼彩蛋，落地后回到开心招手。 */
   public celebrateJump(): void {
     const r = this.refs;

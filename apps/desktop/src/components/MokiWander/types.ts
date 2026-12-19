@@ -58,6 +58,7 @@ export interface MokiActorDriver {
   peekPassword(): void;
   excitedBounce(): void;
   thinkSway(): void;
+  sleepySway(): void;
   celebrateJump(): void;
   dispose(): void;
 }

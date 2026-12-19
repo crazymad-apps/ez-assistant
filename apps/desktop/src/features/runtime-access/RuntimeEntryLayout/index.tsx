@@ -290,6 +290,7 @@ export const RuntimeEntryLayout = observer(function RuntimeEntryLayout({
           formMood={form_mood}
           heroSubtitle={hero_subtitle}
           heroTitle={hero_title}
+          isSystemPose={mascot_pose !== "wave"}
           onCycleMascot={handleCycleMascot}
           pose={effective_pose}
           typingProgress={typing_progress}

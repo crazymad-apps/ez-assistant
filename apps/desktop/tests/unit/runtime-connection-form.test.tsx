@@ -248,4 +248,38 @@ describe("Runtime switch form", () => {
     connection.dispose();
   });
 
+  it("autonomously switches Moki idle mood and thought at randomized intervals when untouched", () => {
+    vi.useFakeTimers();
+    const connection = new ApplicationConnectionStore(new RootStore());
+    const appearance = new AppearanceStore();
+    runInAction(() => {
+      connection.phase = "entry";
+      connection.mode = "enterprise";
+      connection.local_state = "ready";
+    });
+    const view = render(
+      <AppearanceProvider store={appearance}>
+        <DesktopEntryPage connection={connection} />
+      </AppearanceProvider>,
+    );
+
+    const stage = view.container.querySelector("[data-moki-idle-mood]")!;
+    const initialMood = stage.getAttribute("data-moki-idle-mood");
+    const initialText = screen.getByRole("status").textContent;
+
+    // 推进 4.5s（覆盖首轮随机区间 2.2s~4.2s），无需点击 Moki 应自主切换动作与内心独白
+    act(() => {
+      vi.advanceTimersByTime(4500);
+    });
+    const nextMood = stage.getAttribute("data-moki-idle-mood");
+    const nextText = screen.getByRole("status").textContent;
+    expect(nextText).not.toBe(initialText);
+    expect(nextMood).not.toBe(initialMood);
+
+    view.unmount();
+    appearance.dispose();
+    connection.dispose();
+    vi.useRealTimers();
+  });
+
 });
