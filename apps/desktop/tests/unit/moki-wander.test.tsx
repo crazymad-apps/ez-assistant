@@ -52,7 +52,7 @@ describe("MokiWander Easter egg", () => {
     expect(dock!.size).toBeCloseTo(62.5 * WORDMARK_SLOT_METRICS.actorSizePerWordmarkWidth, 3);
   });
 
-  it("plans a multi-hop route across sidebar card, mid card, and composer perch", () => {
+  it("plans a multi-hop route prioritizing the sidebar project-header ledge, mid card, and composer perch", () => {
     vi.spyOn(window, "innerWidth", "get").mockReturnValue(1280);
     vi.spyOn(window, "innerHeight", "get").mockReturnValue(800);
 
@@ -63,6 +63,7 @@ describe("MokiWander Easter egg", () => {
             <MokiWordmark height={28} variant="wave" />
           </div>
           <button data-navigation-action type="button">插件管理</button>
+          <div data-moki-perch="sidebar-ledge">项目</div>
         </aside>
         <section data-conversation-area="true">
           <div data-moki-perch="draft-bar">选项栏</div>
@@ -74,17 +75,20 @@ describe("MokiWander Easter egg", () => {
     const wordmarkHost = container.querySelector<HTMLElement>('[data-moki-wordmark-home="true"]')!;
     const svg = wordmarkHost.querySelector("svg")!;
     const sidebarBtn = container.querySelector<HTMLElement>("button[data-navigation-action]")!;
+    const sidebarLedge = container.querySelector<HTMLElement>('[data-moki-perch="sidebar-ledge"]')!;
     const draftBar = container.querySelector<HTMLElement>('[data-moki-perch="draft-bar"]')!;
     const composer = container.querySelector<HTMLElement>('[data-moki-composer-perch="true"]')!;
 
     mockRect(svg, { left: 16, top: 50, width: 62, height: 28 });
-    mockRect(sidebarBtn, { left: 14, top: 220, width: 200, height: 34 });
+    mockRect(sidebarBtn, { left: 14, top: 200, width: 200, height: 34 });
+    mockRect(sidebarLedge, { left: 14, top: 300, width: 224, height: 34 });
     mockRect(draftBar, { left: 380, top: 530, width: 420, height: 40 });
     mockRect(composer, { left: 340, top: 610, width: 620, height: 120 });
 
     const { outbound, returnHop } = planWanderRoute(wordmarkHost, document);
     expect(outbound).toHaveLength(3);
-    expect(outbound[0]!.element).toBe(sidebarBtn);
+    expect(outbound[0]!.element).toBe(sidebarLedge);
+    expect(outbound[0]!.anchorRatioX).toBe(0.78);
     expect(outbound[0]!.action).toBe("peek");
     expect(outbound[1]!.element).toBe(draftBar);
     expect(outbound[2]!.element).toBe(composer);

@@ -151,7 +151,13 @@ export function MokiWanderProvider({
   );
 
   const bumpCard = useCallback((el: HTMLElement | null) => {
-    if (!el || el.hasAttribute("data-moki-wordmark-home")) return;
+    if (
+      !el ||
+      el.hasAttribute("data-moki-wordmark-home") ||
+      el.getAttribute("data-moki-perch") === "sidebar-scroll-top"
+    ) {
+      return;
+    }
     el.classList.remove("moki-card-land-bump");
     // 强制回流以重播弹性下压动画
     void el.offsetWidth;
@@ -432,7 +438,10 @@ export function MokiWanderProvider({
         const rect = stop.element.getBoundingClientRect();
         if (rect.width <= 0 || rect.height <= 0) continue;
         const targetX = rect.left + rect.width * stop.anchorRatioX;
-        const targetY = rect.top + 3;
+        const targetY =
+          stop.element.getAttribute("data-moki-perch") === "sidebar-ledge"
+            ? rect.top + 1
+            : rect.top + 3;
 
         const landed = await hopToPoint(
           targetX,

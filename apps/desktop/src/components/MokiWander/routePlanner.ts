@@ -42,24 +42,41 @@ export function planWanderRoute(
   );
   const composerEl = composerCandidates.find((el) => isVisibleInViewport(el, vw, vh) !== null) ?? null;
 
-  // 2. 第一跳踏板：侧栏中部的真实卡片/按钮（在 Logo 下方 70px~320px 区间）
+  // 2. 第一跳踏板：优先落在侧栏「本机 ▾」下方、「项目（+ ↻ ⇅ ▾）」上方的横向分割线右半段；
+  //    助理模式无该分割线时回退到侧栏列表顶部留白或最接近的真实卡片。
   const sidebarEl = doc.querySelector<HTMLElement>('[data-shell-sidebar="left"]');
   let sidebarStone: HTMLElement | null = null;
+  let sidebarAnchorX = 0.78;
   if (sidebarEl) {
-    const sidebarCandidates = Array.from(
-      sidebarEl.querySelectorAll<HTMLElement>(
-        '[data-moki-perch="sidebar-step"], button[data-navigation-action], [data-selected="true"]',
-      ),
-    );
-    let bestScore = Number.POSITIVE_INFINITY;
-    const idealY = Math.min(vh * 0.36, homeY + 185);
-    for (const candidate of sidebarCandidates) {
-      const rect = isVisibleInViewport(candidate, vw, vh);
-      if (!rect || rect.top < homeY + 55 || rect.top > vh - 120) continue;
-      const dist = Math.abs(rect.top - idealY);
-      if (dist < bestScore) {
-        bestScore = dist;
-        sidebarStone = candidate;
+    const preferredLedge = sidebarEl.querySelector<HTMLElement>('[data-moki-perch="sidebar-ledge"]');
+    const preferredRect = preferredLedge ? isVisibleInViewport(preferredLedge, vw, vh) : null;
+    if (preferredLedge && preferredRect && preferredRect.top >= homeY + 45 && preferredRect.top <= vh - 100) {
+      sidebarStone = preferredLedge;
+      sidebarAnchorX = 0.78;
+    } else {
+      const scrollTopLedge = sidebarEl.querySelector<HTMLElement>('[data-moki-perch="sidebar-scroll-top"]');
+      const scrollTopRect = scrollTopLedge ? isVisibleInViewport(scrollTopLedge, vw, vh) : null;
+      if (scrollTopLedge && scrollTopRect && scrollTopRect.top >= homeY + 45 && scrollTopRect.top <= vh - 100) {
+        sidebarStone = scrollTopLedge;
+        sidebarAnchorX = 0.78;
+      } else {
+        const sidebarCandidates = Array.from(
+          sidebarEl.querySelectorAll<HTMLElement>(
+            '[data-moki-perch="sidebar-step"], button[data-navigation-action], [data-selected="true"]',
+          ),
+        );
+        let bestScore = Number.POSITIVE_INFINITY;
+        const idealY = Math.min(vh * 0.36, homeY + 185);
+        for (const candidate of sidebarCandidates) {
+          const rect = isVisibleInViewport(candidate, vw, vh);
+          if (!rect || rect.top < homeY + 55 || rect.top > vh - 120) continue;
+          const dist = Math.abs(rect.top - idealY);
+          if (dist < bestScore) {
+            bestScore = dist;
+            sidebarStone = candidate;
+            sidebarAnchorX = 0.72;
+          }
+        }
       }
     }
   }
@@ -104,12 +121,12 @@ export function planWanderRoute(
   if (sidebarStone) {
     outbound.push({
       element: sidebarStone,
-      anchorRatioX: 0.62,
+      anchorRatioX: sidebarAnchorX,
       action: "peek",
       dwellMs: 780,
-      targetSize: 58,
+      targetSize: 56,
       jumpStyle: 0,
-      arcLiftPx: 54,
+      arcLiftPx: 58,
     });
   }
 
@@ -163,7 +180,7 @@ export function planWanderRoute(
     returnAnchor && returnAnchor !== wordmarkHost && outbound.length >= 2
       ? {
           element: returnAnchor,
-          anchorRatioX: returnAnchor === sidebarStone ? 0.55 : midAnchorX,
+          anchorRatioX: returnAnchor === sidebarStone ? sidebarAnchorX : midAnchorX,
           action: "pause",
           dwellMs: 140,
           targetSize: returnAnchor === sidebarStone ? 52 : 64,
