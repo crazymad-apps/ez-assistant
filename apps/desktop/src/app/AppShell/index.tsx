@@ -6,6 +6,7 @@ import { AssistantInfoPanel } from "../../features/assistants/AssistantInfoPanel
 import { GroupInfoPanel } from "../../features/assistants/AssistantInfoPanel/GroupInfoPanel";
 import { GroupView } from "../../features/assistants/GroupView";
 import { ConnectionNotice } from "../../components/ConnectionNotice";
+import { MokiWanderProvider } from "../../components/MokiWander";
 import { useAppMessage } from "../../components/AppMessage";
 import { DesktopWindowControls } from "../../features/desktop-lifecycle/DesktopWindowControls";
 import { HostDirectoryDialog } from "../../features/workspaces/HostDirectoryDialog";
@@ -157,6 +158,12 @@ export const AppShell = observer(function AppShell() {
     store.plugin_operations.consumeNotification(pending_plugin_notice.id);
   }, [pending_plugin_notice, show_message, store]);
   const sidebar_expanded = navigation.effective_left_sidebar_open;
+  const can_moki_wander = sidebar_expanded
+    && !assistant_settings
+    && !store.settings.is_open
+    && !search_dialog_open
+    && !store.directory_picker
+    && !store.workspace_editor;
   const assistant_debug = store.assistants.debug_open && store.assistants.debug_switch.enabled;
   function assistantMiddle() {
     if (group_selected) return <GroupView />;
@@ -164,6 +171,7 @@ export const AppShell = observer(function AppShell() {
   }
 
   return (
+    <MokiWanderProvider canWander={can_moki_wander}>
     <main
       className={styles.app_shell}
       data-left-sidebar={sidebar_expanded}
@@ -252,6 +260,7 @@ export const AppShell = observer(function AppShell() {
       )}
       <div id="overlay-root" ref={overlay_root_ref} />
     </main>
+    </MokiWanderProvider>
   );
 });
 

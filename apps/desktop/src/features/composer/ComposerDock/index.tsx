@@ -745,7 +745,7 @@ const SessionComposerDock = observer(function SessionComposerDock({
           </button>
         </div>
       ) : (
-        <section className={composerStyles.surface}>
+        <section className={composerStyles.surface} data-moki-composer-perch="true">
           {!edit && session.proxy && (
             <div className={styles.proxy_takeover_hint}>当前由助理代理；发送消息后将由你接管并退出代理。</div>
           )}
@@ -1485,7 +1485,7 @@ const NewSessionDraftComposer = observer(function NewSessionDraftComposer({
           </ComposerNotice>}
         {draft.selected_agent && !agent_preparing && !agent_preparation &&
           <ComposerNotice tone="warning" action={{ label: '重新检查依赖', onClick: () => void retryAgentInstall() }}>暂未取得智能体依赖状态。</ComposerNotice>}
-        <section aria-label="新会话项目选项" className={`${styles.secondary_drawer} ${styles.draft_context_drawer}`}>
+        <section aria-label="新会话项目选项" className={`${styles.secondary_drawer} ${styles.draft_context_drawer}`} data-moki-perch="draft-bar">
           <DevicePicker disabled={quick_actions_disabled} />
           <WorkspacePicker
               disabled={quick_actions_disabled}
@@ -1526,7 +1526,7 @@ const NewSessionDraftComposer = observer(function NewSessionDraftComposer({
           />
         </section>
       </div>
-      <section className={composerStyles.surface}>
+      <section className={composerStyles.surface} data-moki-composer-perch="true">
         <SlashCommandMenu
           active_index={slash_active_index}
           items={slash_items}

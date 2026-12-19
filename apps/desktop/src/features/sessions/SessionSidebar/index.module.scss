@@ -43,6 +43,26 @@
   min-height: 44px;
 }
 
+.wordmark_launcher {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border: 0;
+  border-radius: var(--ez-radius-small);
+  background: transparent;
+  cursor: pointer;
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+
+  &:hover {
+    transform: scale(1.035);
+  }
+
+  &:active {
+    transform: scale(0.97);
+  }
+}
+
 .primary_actions {
   display: flex;
   flex-direction: column;
