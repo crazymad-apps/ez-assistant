@@ -1138,7 +1138,7 @@ export class RootStore {
     this.#draft_skill_requests.delete(source);
     this.#draft_mcp_requests.delete(source);
     this.resource_workspace.moveDraft(source, target);
-    this.navigation.selectDraft(target);
+    this.navigation.selectDraft(target, this.navigation.target_device, false);
     this.interaction_error = null;
     void this.#loadNewSessionDraftSkills(target);
     void this.#verifyNewSessionDraftMcp(target);

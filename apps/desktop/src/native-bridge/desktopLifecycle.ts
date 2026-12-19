@@ -90,6 +90,18 @@ export async function listenDesktopWindowMaximized(
   return listen<boolean>("desktop://window-maximized", (event) => listener(event.payload));
 }
 
+export async function isDesktopWindowFullscreen(): Promise<boolean> {
+  if (!isTauri()) return false;
+  return invoke<boolean>("is_desktop_window_fullscreen");
+}
+
+export async function listenDesktopWindowFullscreen(
+  listener: (fullscreen: boolean) => void,
+): Promise<UnlistenFn> {
+  if (!isTauri()) return () => undefined;
+  return listen<boolean>("desktop://window-fullscreen", (event) => listener(event.payload));
+}
+
 export async function requestDesktopClose(): Promise<void> {
   if (!isTauri()) return;
   await invoke("request_desktop_close");

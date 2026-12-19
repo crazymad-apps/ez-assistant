@@ -132,6 +132,7 @@ pub fn run() {
                 system_notification::show_system_notification,
                 system_notification::close_system_notification,
                 desktop_lifecycle::desktop_platform,
+                desktop_lifecycle::is_desktop_window_fullscreen,
                 desktop_lifecycle::is_desktop_window_maximized,
                 desktop_lifecycle::minimize_desktop_window,
                 desktop_lifecycle::quit_desktop,

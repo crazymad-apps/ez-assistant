@@ -57,7 +57,7 @@
   flex: 0 0 36px;
 }
 
-:global(html[data-platform="macos"]) .sidebar_drag_space {
+:global(html[data-platform="macos"]:not([data-window-fullscreen="true"])) .sidebar_drag_space {
   display: block;
 }
 
@@ -219,7 +219,7 @@
     background: var(--ez-sidebar);
   }
 
-  :global(html[data-platform="macos"]) .mobile_bar {
+  :global(html[data-platform="macos"]:not([data-window-fullscreen="true"])) .mobile_bar {
     padding-left: 76px;
   }
 

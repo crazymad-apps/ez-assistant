@@ -14,7 +14,7 @@ import type {
 } from '@ez-assistant/protocol';
 import { Button } from '../../../components/Button';
 import { Icon } from '../../../components/Icon';
-import { MokiCharacter } from '../../../components/MokiBrand';
+import { MokiCharacter, pickNextMokiGreeting, type MokiGreeting } from '../../../components/MokiBrand';
 import {
   gsap,
   MOTION_DURATION,
@@ -1039,13 +1039,28 @@ const NewSessionDraftComposer = observer(function NewSessionDraftComposer({
   const slash_ref = useRef<HTMLDivElement>(null);
   const intro_ref = useRef<HTMLDivElement>(null);
   const input_method = useInputMethodGuard();
+  const draft_visit_id = store.navigation.draft_visit_id;
+  const [greeting_state, setGreetingState] = useState<{
+    readonly visit_id: number;
+    readonly greeting: MokiGreeting;
+  }>(() => ({
+    visit_id: draft_visit_id,
+    greeting: pickNextMokiGreeting(),
+  }));
+  if (greeting_state.visit_id !== draft_visit_id) {
+    setGreetingState({
+      visit_id: draft_visit_id,
+      greeting: pickNextMokiGreeting(greeting_state.greeting),
+    });
+  }
+  const greeting = greeting_state.greeting;
 
   useGSAP(
     () => runMotion((reduced) => {
       const intro = intro_ref.current;
       if (reduced || !intro) return;
       const timeline = gsap.timeline({ defaults: { ease: MOTION_EASE.enter } });
-      const headings = intro.querySelectorAll('h1, p');
+      const headings = intro.querySelectorAll('[data-moki-character], h1, p');
       const quick_buttons = intro.querySelectorAll('button');
       if (headings.length > 0) {
         timeline.from(headings, {
@@ -1070,7 +1085,7 @@ const NewSessionDraftComposer = observer(function NewSessionDraftComposer({
         );
       }
     }, intro_ref),
-    { scope: intro_ref },
+    { scope: intro_ref, dependencies: [draft_visit_id] },
   );
   const attachment_flow = useComposerAttachments({
     attachments: draft?.attachments ?? [],
@@ -1440,8 +1455,14 @@ const NewSessionDraftComposer = observer(function NewSessionDraftComposer({
           </footer>
         </Dialog>
         <div className={styles.draft_intro} ref={intro_ref}>
-          <MokiCharacter alt="" className={styles.draft_mascot} size={74} variant="wave" />
-          <h1>今天想完成什么？</h1>
+          <MokiCharacter
+            alt=""
+            className={styles.draft_mascot}
+            key={`${draft_visit_id}:${greeting.pose}`}
+            size={92}
+            variant={greeting.pose}
+          />
+          <h1>{greeting.slogan}</h1>
           <p>选择项目，或直接描述你想完成的任务。</p>
           <div className={styles.draft_quick_actions} aria-label="新会话快捷入口">
             {QUICK_ACTIONS.map((action) => <button disabled={quick_actions_disabled} key={action.id}

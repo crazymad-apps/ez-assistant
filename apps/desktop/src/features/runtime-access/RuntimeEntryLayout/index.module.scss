@@ -47,3 +47,7 @@
 .title_bar[data-native-window="true"] {
   padding-left: 106px;
 }
+
+:global(html[data-window-fullscreen="true"]) .title_bar[data-native-window="true"] {
+  padding-left: 24px;
+}

@@ -1,0 +1,213 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180" role="img" aria-label="Moki resting peacefully with closed eyes and slow breathing">
+  <title>Moki 08 · 静默休眠（闭眼匀缓呼吸）</title>
+  <style>
+    .moki-sleep-breathe {
+      transform-origin: 90px 153px;
+      animation: moki-slow-breathe 4.4s ease-in-out infinite;
+    }
+    .moki-sleep-bubble-1 { animation: moki-bubble-drift 4.4s ease-in-out infinite; }
+    .moki-sleep-bubble-2 { animation: moki-bubble-drift 4.4s ease-in-out 1.4s infinite; }
+    @keyframes moki-slow-breathe {
+      0%, 100% { transform: scale(1, 1); }
+      50% { transform: scale(1.022, 0.975); }
+    }
+    @keyframes moki-bubble-drift {
+      0%, 100% { transform: translate(0px, 0px); opacity: 0.45; }
+      50% { transform: translate(1.5px, -4px); opacity: 0.92; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .moki-sleep-breathe, .moki-sleep-bubble-1, .moki-sleep-bubble-2 { animation: none; }
+    }
+  </style>
+  <defs>
+    <path id="m08-sculpt-path" d="M 0 -50 C 31 -50, 45.8 -37.5, 46.6 -7 C 46.8 2, 47.4 7, 51.2 15.5 C 54.6 23, 55.2 29.5, 51.8 33 C 48.8 36, 45.2 34.2, 43.8 30.8 C 40.8 44.5, 27.5 50, 0 50 C -27.5 50, -40.8 44.5, -43.8 30.8 C -45.2 34.2, -48.8 36, -51.8 33 C -55.2 29.5, -54.6 23, -51.2 15.5 C -47.4 7, -46.8 2, -46.6 -7 C -45.8 -37.5, -31 -50, 0 -50 Z"/>
+    <clipPath id="m08-sculpt-clip">
+      <use href="#m08-sculpt-path"/>
+    </clipPath>
+
+    <!-- Powdery 3D Cream Matte Clay Illumination (calibrated to approved board) -->
+    <radialGradient id="m08-cream-main" cx="63%" cy="24%" fx="66%" fy="20%" r="83%">
+      <stop offset="0%" stop-color="#FCF4E3"/>
+      <stop offset="22%" stop-color="#F8E9D0"/>
+      <stop offset="50%" stop-color="#F0DEC2"/>
+      <stop offset="76%" stop-color="#E5CEAE"/>
+      <stop offset="93%" stop-color="#DAC09B"/>
+      <stop offset="100%" stop-color="#D0B28A"/>
+    </radialGradient>
+
+    <radialGradient id="m08-matte-dome" cx="55%" cy="19%" r="40%">
+      <stop offset="0%" stop-color="#FFFDF8" stop-opacity="0.58"/>
+      <stop offset="55%" stop-color="#FCF2DF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#FCF2DF" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="m08-belly-ao" x1="65%" y1="14%" x2="18%" y2="98%">
+      <stop offset="0%" stop-color="#FFF8EB" stop-opacity="0"/>
+      <stop offset="53%" stop-color="#E5CEAE" stop-opacity="0.14"/>
+      <stop offset="83%" stop-color="#D2B48C" stop-opacity="0.46"/>
+      <stop offset="100%" stop-color="#BF9C70" stop-opacity="0.72"/>
+    </linearGradient>
+
+    <radialGradient id="m08-right-rim" cx="98%" cy="46%" r="44%">
+      <stop offset="0%" stop-color="#FFF9ED" stop-opacity="0.54"/>
+      <stop offset="50%" stop-color="#FBEED8" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#FBEED8" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="m08-left-catch" cx="15%" cy="18%" r="32%">
+      <stop offset="0%" stop-color="#FBF1DD" stop-opacity="0.62"/>
+      <stop offset="60%" stop-color="#F2E0C5" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#E8D1B1" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="m08-edge-rim" x1="88%" y1="8%" x2="12%" y2="95%">
+      <stop offset="0%" stop-color="#DEC9AC" stop-opacity="0.54"/>
+      <stop offset="50%" stop-color="#D4BB99" stop-opacity="0.44"/>
+      <stop offset="100%" stop-color="#BC9B72" stop-opacity="0.72"/>
+    </linearGradient>
+
+    <!-- Top-Right Matte Teal-Green Corner (#86C9B1 family) -->
+    <radialGradient id="m08-teal-3d" cx="40%" cy="27%" fx="36%" fy="23%" r="85%">
+      <stop offset="0%" stop-color="#C4E6D1"/>
+      <stop offset="36%" stop-color="#A1D7BE"/>
+      <stop offset="72%" stop-color="#86C9B1"/>
+      <stop offset="100%" stop-color="#6AA891"/>
+    </radialGradient>
+    <linearGradient id="m08-seam-glow" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFDF8" stop-opacity="0.50"/>
+      <stop offset="65%" stop-color="#FDF3E1" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#F5E3C9" stop-opacity="0.12"/>
+    </linearGradient>
+
+    <!-- Sculptural Crease & Contact AO -->
+    <radialGradient id="m08-crease-ao" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#B59268" stop-opacity="0.36"/>
+      <stop offset="62%" stop-color="#CFAF87" stop-opacity="0.13"/>
+      <stop offset="100%" stop-color="#CFAF87" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Seamless Feathered-Shoulder 3D Foreground Arms (for waving, cup, and card poses) -->
+    <linearGradient id="m08-wave-arm-fill" x1="12%" y1="12%" x2="96%" y2="88%">
+      <stop offset="0%" stop-color="#F8E8CF"/>
+      <stop offset="48%" stop-color="#ECD5B5"/>
+      <stop offset="78%" stop-color="#E4CAA8"/>
+      <stop offset="91%" stop-color="#E4CAA8" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#E4CAA8" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="m08-hug-arm-l" x1="92%" y1="30%" x2="4%" y2="25%">
+      <stop offset="0%" stop-color="#F7E7CE"/>
+      <stop offset="52%" stop-color="#EAD2B2"/>
+      <stop offset="82%" stop-color="#DFC4A0"/>
+      <stop offset="93%" stop-color="#E1C6A2" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#E1C6A2" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="m08-hug-arm-r" x1="8%" y1="30%" x2="96%" y2="25%">
+      <stop offset="0%" stop-color="#FCF3E2"/>
+      <stop offset="52%" stop-color="#F2E0C4"/>
+      <stop offset="82%" stop-color="#E7CEAE"/>
+      <stop offset="93%" stop-color="#EAD2B3" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#EAD2B3" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Stubby Pillow Feet -->
+    <linearGradient id="m08-foot-l" x1="52%" y1="0%" x2="48%" y2="100%">
+      <stop offset="0%" stop-color="#B39066"/>
+      <stop offset="34%" stop-color="#D5B68E"/>
+      <stop offset="68%" stop-color="#E8D0AF"/>
+      <stop offset="90%" stop-color="#D8B991"/>
+      <stop offset="100%" stop-color="#BD9C73"/>
+    </linearGradient>
+    <linearGradient id="m08-foot-r" x1="52%" y1="0%" x2="48%" y2="100%">
+      <stop offset="0%" stop-color="#B69368"/>
+      <stop offset="32%" stop-color="#DCBE97"/>
+      <stop offset="66%" stop-color="#EFE0C4"/>
+      <stop offset="88%" stop-color="#DFC39D"/>
+      <stop offset="100%" stop-color="#C3A278"/>
+    </linearGradient>
+
+    <!-- Recessed Matte-Satin Vertical Capsule Eyes -->
+    <linearGradient id="m08-eye-3d" x1="35%" y1="0%" x2="65%" y2="100%">
+      <stop offset="0%" stop-color="#284447"/>
+      <stop offset="32%" stop-color="#1A3437"/>
+      <stop offset="75%" stop-color="#132A2C"/>
+      <stop offset="100%" stop-color="#0E2022"/>
+    </linearGradient>
+    <radialGradient id="m08-eye-sheen" cx="52%" cy="25%" r="46%">
+      <stop offset="0%" stop-color="#557578" stop-opacity="0.42"/>
+      <stop offset="58%" stop-color="#395659" stop-opacity="0.15"/>
+      <stop offset="100%" stop-color="#1A3437" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="m08-eye-socket" x1="25%" y1="0%" x2="75%" y2="100%">
+      <stop offset="0%" stop-color="#C6AC89"/>
+      <stop offset="50%" stop-color="#E4CFB1"/>
+      <stop offset="100%" stop-color="#FDF3E1"/>
+    </linearGradient>
+
+    <!-- Matte Props & Ticks -->
+    <linearGradient id="m08-tick-3d" x1="25%" y1="10%" x2="75%" y2="95%">
+      <stop offset="0%" stop-color="#F6E5CA"/>
+      <stop offset="56%" stop-color="#E7CEAA"/>
+      <stop offset="100%" stop-color="#CCA87D"/>
+    </linearGradient>
+    <linearGradient id="m08-prop-cream" x1="18%" y1="10%" x2="86%" y2="92%">
+      <stop offset="0%" stop-color="#FFF9EC"/>
+      <stop offset="45%" stop-color="#F5E5CB"/>
+      <stop offset="85%" stop-color="#E5CEAE"/>
+      <stop offset="100%" stop-color="#D4B68E"/>
+    </linearGradient>
+    <linearGradient id="m08-mug-inside" x1="30%" y1="0%" x2="70%" y2="100%">
+      <stop offset="0%" stop-color="#C4A67E"/>
+      <stop offset="55%" stop-color="#DEC4A0"/>
+      <stop offset="100%" stop-color="#F3E2C7"/>
+    </linearGradient>
+
+    <!-- Diffused Ground Contact Shadows -->
+    <radialGradient id="m08-shadow-wide" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#B19268" stop-opacity="0.46"/>
+      <stop offset="48%" stop-color="#CBB08D" stop-opacity="0.24"/>
+      <stop offset="82%" stop-color="#E0CCB2" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#E0CCB2" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="m08-shadow-core" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#98774E" stop-opacity="0.54"/>
+      <stop offset="55%" stop-color="#BC9D75" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#BC9D75" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <g id="moki-08-sleep-rest">
+    <ellipse cx="90" cy="156" rx="46" ry="7.2" fill="url(#m08-shadow-wide)"/>
+    <ellipse cx="72" cy="155.2" rx="17.5" ry="4.3" fill="url(#m08-shadow-core)"/>
+    <ellipse cx="108" cy="155.2" rx="17.5" ry="4.3" fill="url(#m08-shadow-core)"/>
+
+    <circle class="moki-sleep-bubble-1" cx="139" cy="48" r="3.4" fill="url(#m08-tick-3d)" stroke="#D0B189" stroke-width="0.4"/>
+    <circle class="moki-sleep-bubble-2" cx="148" cy="36" r="5.0" fill="url(#m08-tick-3d)" stroke="#D0B189" stroke-width="0.4"/>
+
+    <path d="M 60 133 C 58.5 141.5, 59.5 150, 66.5 153.2 C 73.5 156.2, 83.5 154, 85.8 148 C 87.2 143.5, 86.5 137.5, 85.5 133 Z" fill="url(#m08-foot-l)" stroke="#C3A279" stroke-width="0.5"/>
+    <path d="M 94.5 133 C 93.5 137.5, 92.8 143.5, 94.2 148 C 96.5 154, 106.5 156.2, 113.5 153.2 C 120.5 150, 121.5 141.5, 120 133 Z" fill="url(#m08-foot-r)" stroke="#C7A57B" stroke-width="0.5"/>
+
+    <g class="moki-sleep-breathe">
+      <g transform="translate(90, 95.5) rotate(2)">
+      <use href="#m08-sculpt-path" fill="url(#m08-cream-main)"/>
+      <use href="#m08-sculpt-path" fill="url(#m08-matte-dome)"/>
+      <use href="#m08-sculpt-path" fill="url(#m08-belly-ao)"/>
+      <use href="#m08-sculpt-path" fill="url(#m08-right-rim)"/>
+      <g clip-path="url(#m08-sculpt-clip)">
+        <path d="M 1.5 -52 C 19.5 -39.5, 37 -25.5, 54 -11.5" transform="translate(-0.8, 0.8)" fill="none" stroke="url(#m08-seam-glow)" stroke-width="3.0" stroke-linecap="round"/>
+        <path d="M 1.5 -52 H 54 V -11.5 C 37 -25.5, 19.5 -39.5, 1.5 -52 Z" fill="url(#m08-teal-3d)"/>
+        <path d="M 1.5 -52 C 19.5 -39.5, 37 -25.5, 54 -11.5" fill="none" stroke="#78B49C" stroke-width="0.6" stroke-opacity="0.38"/>
+        <ellipse cx="-44.2" cy="27" rx="4.2" ry="8.5" transform="rotate(14 -44.2 27)" fill="url(#m08-crease-ao)"/>
+        <ellipse cx="44.2" cy="27" rx="4.2" ry="8.5" transform="rotate(-14 44.2 27)" fill="url(#m08-crease-ao)"/>
+      </g>
+      <use href="#m08-sculpt-path" fill="none" stroke="url(#m08-edge-rim)" stroke-width="0.6"/>
+      <g transform="translate(-13.5, -3)">
+        <path d="M -4.5 -0.3 C -1.8 1.6, 1.8 1.6, 4.5 -0.3" fill="none" stroke="#FBF0DC" stroke-width="2.4" stroke-linecap="round" opacity="0.7"/>
+        <path d="M -4.5 -1.0 C -1.8 0.9, 1.8 0.9, 4.5 -1.0" fill="none" stroke="#183235" stroke-width="2.6" stroke-linecap="round"/>
+      </g>
+      <g transform="translate(15.5, -3)">
+        <path d="M -4.4 -0.3 C -1.8 1.6, 1.8 1.6, 4.4 -0.3" fill="none" stroke="#FBF0DC" stroke-width="2.4" stroke-linecap="round" opacity="0.7"/>
+        <path d="M -4.4 -1.0 C -1.8 0.9, 1.8 0.9, 4.4 -1.0" fill="none" stroke="#183235" stroke-width="2.6" stroke-linecap="round"/>
+      </g>
+      </g>
+    </g>
+  </g>
+</svg>

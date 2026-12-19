@@ -20,7 +20,7 @@
   min-height: 42px;
   align-items: center;
   justify-content: flex-end;
-  padding: 0 12px;
+  padding: 0 10px;
 }
 
 :global(html[data-platform="windows"]) .native_control_region,
@@ -28,8 +28,8 @@
   justify-content: flex-start;
 }
 
-:global(html[data-platform="macos"]) .native_control_region {
-  // 原生交通灯的命中区由系统控制，导航组从其右侧开始。
+:global(html[data-platform="macos"]:not([data-window-fullscreen="true"])) .native_control_region {
+  // 非全屏时原生交通灯的命中区由系统控制，导航组从其右侧开始；全屏无交通灯时贴最左侧对齐。
   padding-left: 76px;
   padding-right: 10px;
 }

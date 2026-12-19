@@ -24,6 +24,7 @@ use crate::runtime_bootstrap::RuntimeBootstrapCoordinator;
 const EVENT_LIFECYCLE_INTENT: &str = "desktop://lifecycle-intent";
 const EVENT_NATIVE_RUNTIME_MUTATION: &str = "desktop://native-runtime-mutation";
 const EVENT_WINDOW_MAXIMIZED: &str = "desktop://window-maximized";
+const EVENT_WINDOW_FULLSCREEN: &str = "desktop://window-fullscreen";
 const APP_SHOW_WINDOW: &str = "desktop.app.show-window";
 const APP_RUNTIME_STATUS: &str = "desktop.app.runtime-status";
 const APP_RESTART_RUNTIME: &str = "desktop.app.restart-runtime";
@@ -289,6 +290,9 @@ impl DesktopLifecycleCoordinator {
             WindowEvent::Resized(_) => {
                 if let Ok(maximized) = window.is_maximized() {
                     let _ = app.emit(EVENT_WINDOW_MAXIMIZED, maximized);
+                }
+                if let Ok(fullscreen) = window.is_fullscreen() {
+                    let _ = app.emit(EVENT_WINDOW_FULLSCREEN, fullscreen);
                 }
             }
             _ => {}
@@ -666,6 +670,14 @@ pub(crate) fn is_desktop_window_maximized(app: AppHandle) -> Result<bool, Deskto
     app.get_window("main")
         .ok_or(DesktopLifecycleError::MainWindowUnavailable)?
         .is_maximized()
+        .map_err(|_| DesktopLifecycleError::WindowActionFailed)
+}
+
+#[tauri::command]
+pub(crate) fn is_desktop_window_fullscreen(app: AppHandle) -> Result<bool, DesktopLifecycleError> {
+    app.get_window("main")
+        .ok_or(DesktopLifecycleError::MainWindowUnavailable)?
+        .is_fullscreen()
         .map_err(|_| DesktopLifecycleError::WindowActionFailed)
 }
 

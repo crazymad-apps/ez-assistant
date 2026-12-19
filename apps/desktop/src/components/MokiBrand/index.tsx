@@ -1,10 +1,25 @@
 import { useId, useMemo } from "react";
 import wordmarkStandingRaw from "../../assets/moki/Moki-wordmark.svg?raw";
 import wordmarkWaveRaw from "../../assets/moki/Moki-wordmark-wave.svg?raw";
-import symbolIdleUrl from "../../assets/moki/Moki-symbol-IP.svg";
-import characterWaveUrl from "../../assets/moki/Moki-02-hello-wave.svg";
-import characterThinkingUrl from "../../assets/moki/Moki-04-thinking-cup.svg";
+import poseIdleUrl from "../../assets/moki/Moki-01-idle.svg";
+import poseWaveUrl from "../../assets/moki/Moki-02-hello-wave.svg";
+import poseListenUrl from "../../assets/moki/Moki-03-listen-tilt.svg";
+import poseThinkingUrl from "../../assets/moki/Moki-04-thinking-cup.svg";
+import posePresentUrl from "../../assets/moki/Moki-05-present-card.svg";
+import poseCelebrateUrl from "../../assets/moki/Moki-06-celebrate-jump.svg";
+import poseQuestionUrl from "../../assets/moki/Moki-07-question-shrug.svg";
+import poseSleepUrl from "../../assets/moki/Moki-08-sleep-rest.svg";
+import type { MokiCharacterVariant } from "./greetings";
 import styles from "./index.module.scss";
+
+export {
+  MOKI_GREETING_POSES,
+  MOKI_GREETING_SLOGANS,
+  pickNextMokiGreeting,
+  resetMokiGreetingDeck,
+  type MokiCharacterVariant,
+  type MokiGreeting,
+} from "./greetings";
 
 function adaptWordmarkSvg(raw: string, scope: string): string {
   // Preserve original Moki SVG paths & animations; adapt only the wordmark letter stroke/dot
@@ -44,11 +59,16 @@ export function MokiWordmark({
   );
 }
 
-const CHARACTER_SRCS = {
-  idle: symbolIdleUrl,
-  wave: characterWaveUrl,
-  thinking: characterThinkingUrl,
-} as const;
+const CHARACTER_SRCS: Readonly<Record<MokiCharacterVariant, string>> = {
+  idle: poseIdleUrl,
+  wave: poseWaveUrl,
+  listen: poseListenUrl,
+  thinking: poseThinkingUrl,
+  present: posePresentUrl,
+  celebrate: poseCelebrateUrl,
+  question: poseQuestionUrl,
+  sleep: poseSleepUrl,
+};
 
 export function MokiCharacter({
   variant = "idle",
@@ -56,7 +76,7 @@ export function MokiCharacter({
   alt = "Moki",
   className,
 }: Readonly<{
-  variant?: keyof typeof CHARACTER_SRCS;
+  variant?: MokiCharacterVariant;
   size?: number;
   alt?: string;
   className?: string;
