@@ -45,6 +45,8 @@
 
 .wordmark_launcher {
   display: inline-flex;
+  height: auto;
+  min-height: 0;
   align-items: center;
   padding: 2px 4px;
   margin: -2px -4px;

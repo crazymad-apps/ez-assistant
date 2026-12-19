@@ -2,6 +2,10 @@ import gsap from "gsap";
 import { useEffect, useRef, useState } from "react";
 import { Icon, type IconName } from "../../../components/Icon";
 import type { MokiCharacterVariant } from "../../../components/MokiBrand";
+import {
+  pickNextMokiPokeReaction,
+  pickNextMokiThought,
+} from "../../../components/MokiBrand/thoughts";
 import { GsapSkeletalMokiDriver } from "../../../components/MokiWander/GsapSkeletalMokiDriver";
 import { MokiSkeletalRig } from "../../../components/MokiWander/MokiSkeletalRig";
 import type { MokiActorDriver, MokiRigRefs } from "../../../components/MokiWander/types";
@@ -29,7 +33,7 @@ const CAPABILITY_PILLARS: readonly CapabilityPillar[] = [
     icon: "shield",
     title: "本地隐私执行",
     summary: "数据与沙箱留在手边",
-    whisper: "敏感操作都会先停下来请你确认",
+    whisper: "你的小秘密和文件都锁在本地，我嘴超严的！",
     reaction: "wave",
   },
   {
@@ -37,7 +41,7 @@ const CAPABILITY_PILLARS: readonly CapabilityPillar[] = [
     icon: "globe",
     title: "跨端默契协同",
     summary: "桌面与 Web 无缝接力",
-    whisper: "换台设备，上下文也能接着办",
+    whisper: "换台设备我也会瞬移跟上，不用重新交代～",
     reaction: "peek",
   },
   {
@@ -45,7 +49,7 @@ const CAPABILITY_PILLARS: readonly CapabilityPillar[] = [
     icon: "plugin",
     title: "插件能力生态",
     summary: "随手挂载工具与技能",
-    whisper: "资料库、浏览器和工具都备好啦",
+    whisper: "工具箱我都擦亮排好了，随时听你点将！",
     reaction: "excited",
   },
 ] as const;
@@ -94,6 +98,20 @@ export function MokiLoginStage({
   const [celebrating, setCelebrating] = useState(false);
   const [activePillarId, setActivePillarId] = useState<CapabilityPillar["id"] | null>(null);
   const [hoveredPillarIndex, setHoveredPillarIndex] = useState<number | null>(null);
+  const [idleThought, setIdleThought] = useState<string>(() => pickNextMokiThought());
+  const [pokeReaction, setPokeReaction] = useState<string | null>(null);
+
+  // 空闲静置时，Moki 每隔几秒自己胡思乱想换一条内心独白，像真正住在桌面的小生物。
+  useEffect(() => {
+    if (prefersReducedMotion()) return undefined;
+    if (formMood !== "idle" || activePillarId !== null || celebrating) return undefined;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "hidden") return;
+      setPokeReaction(null);
+      setIdleThought((prev) => pickNextMokiThought(prev));
+    }, 7600);
+    return () => window.clearInterval(timer);
+  }, [activePillarId, celebrating, formMood]);
 
   // 初始化 GSAP 骨骼驱动器
   useEffect(() => {
@@ -251,10 +269,15 @@ export function MokiLoginStage({
     }
   }, [activePillarId, celebrating, formMood, hoveredPillarIndex, pose, typingProgress]);
 
-  // 点击 Moki 触发原地 360° 弹跳翻滚 + 投影联动缩放
+  // 点击 Moki 触发原地 360° 弹跳翻滚 + 投影联动缩放 + 活泼反应台词
   useEffect(() => {
     if (bounceSeed === prevBounceSeedRef.current) return;
     prevBounceSeedRef.current = bounceSeed;
+    setPokeReaction((prev) =>
+      bounceSeed % 2 === 1
+        ? pickNextMokiPokeReaction(prev ?? undefined)
+        : pickNextMokiThought(idleThought),
+    );
     if (prefersReducedMotion()) return;
 
     const driver = driverRef.current;
@@ -280,32 +303,32 @@ export function MokiLoginStage({
       celebrationTimerRef.current = null;
       setCelebrating(false);
     }, 920);
-  }, [bounceSeed]);
+  }, [bounceSeed, idleThought]);
 
   const activePillar = CAPABILITY_PILLARS.find((item) => item.id === activePillarId) ?? null;
 
-  let whisperText = "点我翻个跟头，换句默契标语";
-  let whisperEmphasis = false;
+  let whisperText = pokeReaction ?? idleThought;
+  let whisperEmphasis = Boolean(pokeReaction);
   if (formMood === "password-hidden") {
-    whisperText = "放心输，我闭眼啦";
+    whisperText = "捂住眼睛啦，绝对不偷看！";
     whisperEmphasis = true;
   } else if (formMood === "password-peek") {
-    whisperText = "那我悄悄瞄一眼哦～";
+    whisperText = "咦，自己打开的哦？那我只瞄半眼～";
     whisperEmphasis = true;
   } else if (formMood === "submit-hover") {
-    whisperText = "准备好了，随时出发！";
+    whisperText = "要出发了吗？我已经热完身啦！";
     whisperEmphasis = true;
   } else if (formMood === "typing") {
-    whisperText = "听着呢，继续输入～";
+    whisperText = typingProgress > 0.35 ? "我记住啦，继续继续～" : "认真听着呢，慢慢输不急～";
     whisperEmphasis = true;
   } else if (pose === "question") {
-    whisperText = "好像有点小状况，一起看看？";
+    whisperText = "咦，好像卡了颗小石子，我们一起瞅瞅？";
     whisperEmphasis = true;
   } else if (pose === "thinking") {
-    whisperText = "正在为你整理安静顺手的工作空间…";
+    whisperText = "正在把桌子和资料理顺，马上就好…";
     whisperEmphasis = true;
   } else if (pose === "present") {
-    whisperText = "选个工作组织，马上开始协作！";
+    whisperText = "挑一个今天要去的基地吧！";
     whisperEmphasis = true;
   } else if (activePillar) {
     whisperText = activePillar.whisper;
@@ -362,7 +385,9 @@ export function MokiLoginStage({
             role="status"
           >
             <span aria-hidden="true" className={styles.whisper_dot} />
-            <span>{whisperText}</span>
+            <span className={styles.whisper_text} key={whisperText}>
+              {whisperText}
+            </span>
           </div>
         </div>
 

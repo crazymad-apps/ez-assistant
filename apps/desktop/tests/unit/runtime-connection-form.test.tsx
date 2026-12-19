@@ -212,13 +212,13 @@ describe("Runtime switch form", () => {
     fireEvent.focus(username);
     fireEvent.change(username, { target: { value: "luke" } });
     expect(stage).toHaveAttribute("data-moki-mood", "typing");
-    expect(screen.getByText("听着呢，继续输入～")).toBeInTheDocument();
+    expect(screen.getByText("认真听着呢，慢慢输不急～")).toBeInTheDocument();
 
     // 聚焦密码输入框 -> Moki 害羞闭眼捂脸
     const pwd = screen.getByLabelText("账号密码");
     fireEvent.focus(pwd);
     expect(stage).toHaveAttribute("data-moki-mood", "password-hidden");
-    expect(screen.getByText("放心输，我闭眼啦")).toBeInTheDocument();
+    expect(screen.getByText("捂住眼睛啦，绝对不偷看！")).toBeInTheDocument();
 
     // 点击“显示密码” -> Moki 悄悄放下一只手偷瞄一眼
     fireEvent.click(screen.getByRole("button", { name: "显示密码" }));
@@ -226,7 +226,7 @@ describe("Runtime switch form", () => {
       await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
     });
     expect(stage).toHaveAttribute("data-moki-mood", "password-peek");
-    expect(screen.getByText("那我悄悄瞄一眼哦～")).toBeInTheDocument();
+    expect(screen.getByText("咦，自己打开的哦？那我只瞄半眼～")).toBeInTheDocument();
 
     // 切回隐藏密码 -> 重新乖乖闭眼
     fireEvent.click(screen.getByRole("button", { name: "隐藏密码" }));
@@ -235,13 +235,13 @@ describe("Runtime switch form", () => {
     });
     expect(stage).toHaveAttribute("data-moki-mood", "password-hidden");
 
-    // 失焦后点击左侧能力卡片 -> 卡片高亮并触发 Moki 悄悄话
+    // 失焦后点击左侧能力卡片 -> 卡片高亮并触发 Moki 萌物悄悄话
     fireEvent.blur(pwd);
     expect(stage).toHaveAttribute("data-moki-mood", "idle");
     const pillarBtn = screen.getByRole("button", { name: /本地隐私执行/ });
     fireEvent.click(pillarBtn);
     expect(pillarBtn).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByText("敏感操作都会先停下来请你确认")).toBeInTheDocument();
+    expect(screen.getByText("你的小秘密和文件都锁在本地，我嘴超严的！")).toBeInTheDocument();
 
     view.unmount();
     appearance.dispose();
