@@ -166,4 +166,41 @@ describe("output follow intent", () => {
     prepend = 120; height = 1120; act(() => resize());
     expect(top).toBe(520);
   });
+  it("anchors on visible data-scroll-anchor cards so cards expanding below never jump scrollTop forward", () => {
+    setup(); const node = screen.getByLabelText("scroll");
+    const card1 = document.createElement("div"); card1.dataset.scrollAnchor = "true";
+    const card2 = document.createElement("div"); card2.dataset.scrollAnchor = "true";
+    const reply = document.createElement("div"); reply.dataset.messageId = "m-reply";
+    node.firstElementChild!.append(card1, card2, reply);
+    let card2_growth = 0;
+    vi.spyOn(node, "getBoundingClientRect").mockImplementation(() => ({ top: 0, bottom: 100, height: 100 } as DOMRect));
+    vi.spyOn(card1, "getBoundingClientRect").mockImplementation(() => ({ top: 200 - top, bottom: 600 - top, height: 400 } as DOMRect));
+    vi.spyOn(card2, "getBoundingClientRect").mockImplementation(() => ({ top: 600 - top, bottom: 636 + card2_growth - top, height: 36 + card2_growth } as DOMRect));
+    vi.spyOn(reply, "getBoundingClientRect").mockImplementation(() => ({ top: 636 + card2_growth - top, bottom: 900 + card2_growth - top, height: 264 } as DOMRect));
+    // 用户停在 card1 中部，reply 位于下方；card2 从 36px 暴涨到 600px 不得把 scrollTop 猛推到下一屏。
+    fireEvent.wheel(node, { deltaY: -500 }); top = 300; fireEvent.scroll(node);
+    card2_growth = 564; height = 1564; act(() => resize());
+    expect(top).toBe(300);
+  });
+  it("preserves user downward and upward scroll deltas when ResizeObserver races with above-anchor layout growth", () => {
+    setup(); const node = screen.getByLabelText("scroll");
+    const msg = document.createElement("div"); msg.dataset.messageId = "m-read";
+    node.firstElementChild!.append(msg);
+    let above_growth = 0;
+    vi.spyOn(node, "getBoundingClientRect").mockImplementation(() => ({ top: 0, bottom: 100, height: 100 } as DOMRect));
+    vi.spyOn(msg, "getBoundingClientRect").mockImplementation(() => ({ top: 360 + above_growth - top, bottom: 560 + above_growth - top, height: 200 } as DOMRect));
+    fireEvent.wheel(node, { deltaY: -500 }); top = 400; fireEvent.scroll(node);
+
+    // 向下滚动 +80px 抢在 scroll 事件前触发 ResizeObserver，无上方高度变化时不得被拉回 400。
+    top = 480; height = 1200; act(() => resize());
+    expect(top).toBe(480);
+
+    // 向下滚动 +60px 且上方同时展开 +300px：叠加保留用户位移与上方补偿 (480 + 60 + 300 = 840)。
+    top = 540; above_growth = 300; height = 1500; act(() => resize());
+    expect(top).toBe(840);
+
+    // 向上滚动 -50px 且上方再展开 +200px：保留向上位移同时抵消上方展开 (840 - 50 + 200 = 990)。
+    top = 790; above_growth = 500; height = 1700; act(() => resize());
+    expect(top).toBe(990);
+  });
 });

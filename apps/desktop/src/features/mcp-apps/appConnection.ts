@@ -55,6 +55,7 @@ export class AppPageConnection {
     private readonly tools?: AppToolBridge,
     initial_height?: number,
     private readonly interaction?: CardInteractionBridge,
+    private readonly on_height_change?: (height: number) => void,
   ) {
     const url = new URL(source.kind === 'resource' ? source.proxy_url : source.url);
     let origin = 'null';
@@ -212,7 +213,7 @@ export class AppPageConnection {
         .catch(() => this.#fail('应用资源加载失败'));
     });
     let settling_size = initial_height !== undefined;
-    let initial_reported_height: string | undefined;
+    let initial_reported_height: number | undefined;
     this.#bridge.addEventListener('initialized', () => {
       if (this.#closed) return;
       this.#ready = true;
@@ -235,16 +236,22 @@ export class AppPageConnection {
           this.#initial_size_timer = setTimeout(() => {
             this.#initial_size_timer = undefined;
             settling_size = false;
-            if (initial_reported_height !== undefined) this.frame.style.height = initial_reported_height;
+            if (initial_reported_height !== undefined) {
+              this.frame.style.height = `${initial_reported_height}px`;
+              this.on_height_change?.(initial_reported_height);
+            }
           }, 100);
         }
       })().catch(() => this.#fail('应用数据传递失败'));
     });
     this.#bridge.addEventListener('sizechange', ({ height }) => {
       if (this.#closed || typeof height !== 'number' || !Number.isFinite(height)) return;
-      const bounded_height = `${Math.max(120, Math.min(height, 600))}px`;
+      const bounded_height = Math.round(Math.max(120, Math.min(height, 600)));
       if (settling_size) initial_reported_height = bounded_height;
-      else this.frame.style.height = bounded_height;
+      else {
+        this.frame.style.height = `${bounded_height}px`;
+        this.on_height_change?.(bounded_height);
+      }
     });
     this.#bridge.onerror = () => this.#fail('应用通信失败');
     this.frame.addEventListener('load', this.#load);

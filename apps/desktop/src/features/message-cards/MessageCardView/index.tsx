@@ -11,6 +11,21 @@ import { InlineIconButton } from '../../../components/InlineIconButton';
 import { CardMountStore } from '../mountStore';
 import styles from './index.module.scss';
 
+const MAX_MEASURED_CARD_HEIGHTS = 200;
+const measured_card_heights = new Map<string, number>();
+
+function rememberCardHeight(key: string, height: number): number | undefined {
+  if (!Number.isFinite(height) || height <= 0) return undefined;
+  const rounded = Math.round(height);
+  measured_card_heights.delete(key);
+  measured_card_heights.set(key, rounded);
+  if (measured_card_heights.size > MAX_MEASURED_CARD_HEIGHTS) {
+    const oldest = measured_card_heights.keys().next().value;
+    if (oldest !== undefined) measured_card_heights.delete(oldest);
+  }
+  return rounded;
+}
+
 export const MessageCardView = observer(function MessageCardView({
   card,
   owner,
@@ -21,8 +36,10 @@ export const MessageCardView = observer(function MessageCardView({
   const root = useRootStore();
   const client = root.runtime_client;
   const surface = useRef<HTMLElement>(null);
+  const source_revision = root.projection.card_sources_changed;
+  const height_cache_key = `${card.card_id}:${source_revision}`;
   const [visible, setVisible] = useState(typeof IntersectionObserver === 'undefined');
-  const [reload_height, setReloadHeight] = useState<number>();
+  const [reload_height, setReloadHeight] = useState<number | undefined>(() => measured_card_heights.get(height_cache_key));
   const [resolving, setResolving] = useState(false);
   const [interaction_error, setInteractionError] = useState<string | null>(null);
   const owner_key = JSON.stringify(owner);
@@ -30,22 +47,26 @@ export const MessageCardView = observer(function MessageCardView({
     () => (client ? new CardMountStore(client, JSON.parse(owner_key) as ConversationOwner, card.card_id) : null),
     [client, owner_key, card.card_id],
   );
-  const source_revision = root.projection.card_sources_changed;
   const stale = root.projection.is_stale;
   // 等待用户操作的交互卡片在向上回看上下文时保持挂载，避免销毁实时交互态并引起高度骤缩。
   const should_mount = visible || Boolean(card.awaiting_interaction);
   const prev_should_mount = useRef(should_mount);
+  const height_key_ref = useRef(height_cache_key);
+  height_key_ref.current = height_cache_key;
   useEffect(() => {
     if (!surface.current || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(([entry]) => {
       const next_visible = entry?.isIntersecting === true;
       if (!next_visible) {
         const height = surface.current?.querySelector<HTMLIFrameElement>('iframe[title="应用界面"]')?.offsetHeight;
-        if (height && height > 0) setReloadHeight(height);
+        if (height && height > 0) {
+          const saved = rememberCardHeight(height_key_ref.current, height);
+          if (saved !== undefined) setReloadHeight(saved);
+        }
       }
       setVisible(next_visible);
     }, {
-      rootMargin: '400px',
+      rootMargin: '800px 0px',
     });
     observer.observe(surface.current);
     return () => observer.disconnect();
@@ -53,13 +74,16 @@ export const MessageCardView = observer(function MessageCardView({
   useLayoutEffect(() => {
     if (prev_should_mount.current && !should_mount) {
       const height = surface.current?.querySelector<HTMLIFrameElement>('iframe[title="应用界面"]')?.offsetHeight;
-      if (height && height > 0) setReloadHeight(height);
+      if (height && height > 0) {
+        const saved = rememberCardHeight(height_key_ref.current, height);
+        if (saved !== undefined) setReloadHeight(saved);
+      }
     }
     prev_should_mount.current = should_mount;
   }, [should_mount]);
   useEffect(() => {
-    setReloadHeight(undefined);
-  }, [store, source_revision]);
+    setReloadHeight(measured_card_heights.get(height_cache_key));
+  }, [store, height_cache_key]);
   useEffect(() => {
     if (should_mount && !stale) void store?.load();
     return () => store?.dispose();
@@ -164,6 +188,10 @@ export const MessageCardView = observer(function MessageCardView({
         <McpAppView
           source={source}
           initial_height={reload_height}
+          on_height_change={(height) => {
+            const saved = rememberCardHeight(height_key_ref.current, height);
+            if (saved !== undefined) setReloadHeight(saved);
+          }}
           links={links}
           interaction={interaction}
           tool_page={tool_page}

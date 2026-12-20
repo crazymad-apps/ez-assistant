@@ -25,6 +25,7 @@ export type McpAppViewProps = Readonly<{
   show_tool_approval?: boolean;
   tool_page_current?: () => boolean;
   on_state_change?: (state: AppPageState) => void;
+  on_height_change?: (height: number) => void;
 }>;
 
 function withPageTheme(context: McpUiHostContext): McpUiHostContext {
@@ -79,6 +80,7 @@ export function McpAppView(props: McpAppViewProps) {
           tools,
           current.initial_height,
           current.interaction,
+          (height) => latest.current.on_height_change?.(height),
         );
         connection.current = mounted;
       } catch (error) {

@@ -10,8 +10,10 @@ type ScrollMetrics = {
 
 type AnchorElement = {
   element: HTMLElement;
-  offset: number;
+  doc_top: number;
 };
+
+const SCROLL_ANCHOR_SELECTOR = '[data-message-id], [data-scroll-anchor="true"]';
 
 /** 消息列表与思考区域共用事件规则；意图由用户操作改变，布局只执行该意图。 */
 export function useOutputFollow(options: {
@@ -61,25 +63,44 @@ export function useOutputFollow(options: {
   const align = useCallback((force = false) => {
     const node = callbacks.current.scroll.current;
     if (!node || !callbacks.current.active) return;
-    if (!force) {
-      const untracked = detectUntrackedUserScroll(node, metrics.current);
-      // 跨 iframe 滚动链可能先改变 scrollTop，在 scroll 回调前被 ResizeObserver/重渲染抢跑。
-      if (untracked?.scrolled_up) {
+    const prev = metrics.current;
+    const untracked = !force ? detectUntrackedUserScroll(node, prev) : null;
+    if (untracked) {
+      if (untracked.scrolled_up) {
         following.current = false;
         recovery.current = null;
-        remember();
-        return;
+      } else if (!following.current && untracked.delta_top > 0.5) {
+        const distance = untracked.max_top - node.scrollTop;
+        if (distance <= 24) following.current = true;
       }
     }
     if (following.current) {
       setTop(node, node.scrollHeight);
-    } else if (anchor_element.current && node.contains(anchor_element.current.element)) {
-      setTop(
-        node,
-        node.scrollTop + anchor_element.current.element.getBoundingClientRect().top
-          - node.getBoundingClientRect().top - anchor_element.current.offset,
-      );
-    } else if (position.current.anchor) {
+      remember();
+      return;
+    }
+    if (anchor_element.current && node.contains(anchor_element.current.element)) {
+      const rect = anchor_element.current.element.getBoundingClientRect();
+      if (hasVisibleBox(rect)) {
+        // 用元素在滚动内容内的绝对坐标差 (docTop_now - docTop_prev) 精确剥离“锚点上方高度变化”
+        // 与“用户自身上下滚动 / 惯性滑行”，避免改写 scrollTop 时吞掉用户位移或错误前跳。
+        const current_doc_top = node.scrollTop + rect.top - node.getBoundingClientRect().top;
+        const layout_shift = current_doc_top - anchor_element.current.doc_top;
+        if (Math.abs(layout_shift) >= 0.5) {
+          setTop(node, node.scrollTop + layout_shift);
+        } else if (
+          !force
+          && !untracked
+          && node.scrollHeight === prev.scroll_height
+          && node.clientHeight === prev.client_height
+        ) {
+          return;
+        }
+      }
+      remember();
+      return;
+    }
+    if (position.current.anchor) {
       const anchor = findAnchor(node, position.current.anchor.message_id);
       if (anchor) {
         setTop(node, node.scrollTop + anchor.getBoundingClientRect().top
@@ -113,6 +134,14 @@ export function useOutputFollow(options: {
         }
         return;
       }
+    }
+    if (
+      !force
+      && !untracked
+      && node.scrollHeight === prev.scroll_height
+      && node.clientHeight === prev.client_height
+    ) {
+      return;
     }
     remember();
   }, [remember, setTop]);
@@ -272,6 +301,10 @@ function detectUntrackedUserScroll(node: HTMLDivElement, prev: ScrollMetrics): {
   };
 }
 
+function hasVisibleBox(rect: DOMRect): boolean {
+  return rect.bottom !== rect.top || rect.height > 0 || rect.width > 0;
+}
+
 function findAnchor(node: HTMLElement, message_id: string): HTMLElement | undefined {
   return [...node.querySelectorAll<HTMLElement>("[data-message-id]")]
     .find((item) => item.dataset.messageId === message_id);
@@ -281,11 +314,28 @@ function readPosition(node: HTMLElement, following: boolean): {
   position: ReadingPosition;
   anchor_element: AnchorElement | null;
 } {
-  const top = node.getBoundingClientRect().top;
-  const visible = [...node.querySelectorAll<HTMLElement>("[data-message-id]")]
-    .find((item) => item.getBoundingClientRect().bottom > top + 1);
-  const message_id = visible?.dataset.messageId;
-  const canonical = message_id ? findAnchor(node, message_id) ?? visible : undefined;
+  const container_rect = node.getBoundingClientRect();
+  const top = container_rect.top;
+  const viewport_bottom = top + (node.clientHeight || container_rect.height);
+  const candidates = [...node.querySelectorAll<HTMLElement>(SCROLL_ANCHOR_SELECTOR)];
+  // 优先锚定真实处于当前视口内的最顶元素（含内嵌卡片与轮次头部），
+  // 防止只查 data-message-id 时落到卡片下方的回复段，导致卡片加载撑高时把屏幕整段向前推。
+  const visible = candidates.find((item) => {
+    const rect = item.getBoundingClientRect();
+    return hasVisibleBox(rect) && rect.bottom > top + 1 && (viewport_bottom <= top || rect.top < viewport_bottom);
+  }) ?? candidates.find((item) => {
+    const rect = item.getBoundingClientRect();
+    return hasVisibleBox(rect) && rect.bottom > top + 1;
+  });
+  const visible_message = visible?.dataset.messageId
+    ? visible
+    : [...node.querySelectorAll<HTMLElement>("[data-message-id]")]
+      .find((item) => {
+        const rect = item.getBoundingClientRect();
+        return hasVisibleBox(rect) && rect.bottom > top + 1;
+      });
+  const message_id = visible_message?.dataset.messageId;
+  const canonical = message_id ? findAnchor(node, message_id) ?? visible_message : undefined;
   return {
     position: {
       following,
@@ -298,7 +348,10 @@ function readPosition(node: HTMLElement, following: boolean): {
       } : {}),
     },
     anchor_element: visible
-      ? { element: visible, offset: visible.getBoundingClientRect().top - top }
+      ? {
+          element: visible,
+          doc_top: node.scrollTop + visible.getBoundingClientRect().top - top,
+        }
       : null,
   };
 }

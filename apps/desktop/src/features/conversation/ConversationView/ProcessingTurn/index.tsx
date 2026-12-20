@@ -218,6 +218,7 @@ export function ProcessingTurn(
         aria-label="处理过程"
         aria-controls={id}
         aria-expanded={open}
+        data-scroll-anchor="true"
         onClick={() => setState({ ...state, open: !open })}
         type="button"
       >
@@ -252,7 +253,7 @@ export function ProcessingTurn(
         }
         if (item.type === 'card') {
           return (
-            <div key={item.key} className={styles.inline_card}>
+            <div key={item.key} className={styles.inline_card} data-scroll-anchor="true">
               {renderCard(item.card)}
             </div>
           );

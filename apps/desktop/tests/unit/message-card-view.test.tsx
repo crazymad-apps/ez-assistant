@@ -5,7 +5,7 @@ import { MessageCardView } from '../../src/features/message-cards/MessageCardVie
 
 const { command, root, mcp_view_props } = vi.hoisted(() => {
   const command = vi.fn();
-  const mcp_view_props: Array<{ initial_height?: number }> = [];
+  const mcp_view_props: Array<{ initial_height?: number; on_height_change?: (height: number) => void }> = [];
   return {
     command,
     mcp_view_props,
@@ -36,8 +36,8 @@ vi.mock('../../src/features/mcp-apps/useAppLinks', () => ({
 }));
 
 vi.mock('../../src/features/mcp-apps', () => ({
-  McpAppView: (props: { initial_height?: number }) => {
-    mcp_view_props.push({ initial_height: props.initial_height });
+  McpAppView: (props: { initial_height?: number; on_height_change?: (height: number) => void }) => {
+    mcp_view_props.push({ initial_height: props.initial_height, on_height_change: props.on_height_change });
     return (
       <div data-testid="mock-mcp-app">
         <iframe title="应用界面" />
@@ -156,5 +156,39 @@ describe('MessageCardView scroll stability', () => {
     expect(command).not.toHaveBeenCalledWith(
       expect.objectContaining({ type: 'release_message_card' }),
     );
+  });
+
+  it('caches settled card height across zero-height offscreen reads and component remounts', async () => {
+    installIntersectionObserver();
+    const card = { ...makeCard(false), card_id: 'card-cached' };
+    command.mockImplementation(async (cmd: { type: string }) => {
+      if (cmd.type === 'mount_message_card') {
+        return { payload: { ...mockMountResult(false).payload, card } };
+      }
+      return { payload: {} };
+    });
+
+    const first = render(<MessageCardView card={card} owner={owner} />);
+    act(() => {
+      observe_callback?.([{ isIntersecting: true }]);
+    });
+    const iframe = await screen.findByTitle('应用界面');
+    act(() => {
+      mcp_view_props.at(-1)?.on_height_change?.(520);
+    });
+    // 模拟离屏时 WKWebView 返回 offsetHeight = 0，仍必须保留已上报的 520px。
+    Object.defineProperty(iframe, 'offsetHeight', { configurable: true, value: 0 });
+    act(() => {
+      observe_callback?.([{ isIntersecting: false }]);
+    });
+    await waitFor(() => {
+      expect(screen.queryByTitle('应用界面')).toBeNull();
+    });
+    expect(first.container.querySelector<HTMLElement>('div[aria-hidden="true"]')?.style.height).toBe('520px');
+
+    // 重新挂载整个组件时，未进入视口前即带 520px 占位，避免首次展开突变。
+    first.unmount();
+    const second = render(<MessageCardView card={card} owner={owner} />);
+    expect(second.container.querySelector<HTMLElement>('div[aria-hidden="true"]')?.style.height).toBe('520px');
   });
 });
