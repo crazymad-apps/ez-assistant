@@ -2,6 +2,17 @@ import { useCallback, useLayoutEffect, useRef, type RefObject } from "react";
 
 import type { ConversationReadingPosition as ReadingPosition } from "../../../stores/NavigationStore";
 
+type ScrollMetrics = {
+  top: number;
+  scroll_height: number;
+  client_height: number;
+};
+
+type AnchorElement = {
+  element: HTMLElement;
+  offset: number;
+};
+
 /** 消息列表与思考区域共用事件规则；意图由用户操作改变，布局只执行该意图。 */
 export function useOutputFollow(options: {
   scroll: RefObject<HTMLDivElement | null>;
@@ -17,6 +28,8 @@ export function useOutputFollow(options: {
   callbacks.current = options;
   const following = useRef(true);
   const position = useRef<ReadingPosition>({ following: true, top: 0 });
+  const anchor_element = useRef<AnchorElement | null>(null);
+  const metrics = useRef<ScrollMetrics>({ top: 0, scroll_height: 0, client_height: 0 });
   const expected_top = useRef<number | null>(null);
   const user_scroll = useRef(false);
   const recovery = useRef<{ identity: string; message_id: string } | null>(null);
@@ -25,20 +38,47 @@ export function useOutputFollow(options: {
     const node = callbacks.current.scroll.current;
     if (!node) return;
     if (recovery.current) return;
-    position.current = readPosition(node, following.current);
+    const next = readPosition(node, following.current);
+    position.current = next.position;
+    anchor_element.current = next.anchor_element;
+    metrics.current = readMetrics(node);
     callbacks.current.save?.(position.current);
   }, []);
 
   const setTop = useCallback((node: HTMLDivElement, top: number) => {
-    node.scrollTop = top;
+    const max_top = Math.max(0, node.scrollHeight - node.clientHeight);
+    const clamped = Math.max(0, Math.min(top, max_top));
+    // 无实质位移时不重复写 scrollTop，避免打断 WKWebView 惯性滚动或残留过期 expected_top。
+    if (Math.abs(clamped - node.scrollTop) < 0.5) {
+      metrics.current = readMetrics(node);
+      return;
+    }
+    node.scrollTop = clamped;
     expected_top.current = node.scrollTop;
+    metrics.current = readMetrics(node);
   }, []);
 
-  const align = useCallback(() => {
+  const align = useCallback((force = false) => {
     const node = callbacks.current.scroll.current;
     if (!node || !callbacks.current.active) return;
+    if (!force) {
+      const untracked = detectUntrackedUserScroll(node, metrics.current);
+      // 跨 iframe 滚动链可能先改变 scrollTop，在 scroll 回调前被 ResizeObserver/重渲染抢跑。
+      if (untracked?.scrolled_up) {
+        following.current = false;
+        recovery.current = null;
+        remember();
+        return;
+      }
+    }
     if (following.current) {
       setTop(node, node.scrollHeight);
+    } else if (anchor_element.current && node.contains(anchor_element.current.element)) {
+      setTop(
+        node,
+        node.scrollTop + anchor_element.current.element.getBoundingClientRect().top
+          - node.getBoundingClientRect().top - anchor_element.current.offset,
+      );
     } else if (position.current.anchor) {
       const anchor = findAnchor(node, position.current.anchor.message_id);
       if (anchor) {
@@ -56,15 +96,18 @@ export function useOutputFollow(options: {
               if (loaded === "missing") {
                 following.current = true;
                 position.current = { following: true, top: 0 };
+                anchor_element.current = null;
               } else if (!loaded || !findAnchor(node, pending.message_id)) {
                 position.current = { following: false, top: node.scrollTop };
+                anchor_element.current = null;
               }
-              align();
+              align(true);
             });
           }).catch(() => {
             if (recovery.current !== pending) return;
             recovery.current = null;
             position.current = { following: false, top: node.scrollTop };
+            anchor_element.current = null;
             remember();
           });
         }
@@ -82,8 +125,9 @@ export function useOutputFollow(options: {
   const bottom = useCallback(() => {
     following.current = true;
     recovery.current = null;
+    anchor_element.current = null;
     user_scroll.current = false;
-    align();
+    align(true);
   }, [align]);
 
   useLayoutEffect(() => {
@@ -93,15 +137,18 @@ export function useOutputFollow(options: {
     const restored = callbacks.current.restore();
     following.current = restored?.following ?? true;
     position.current = restored ?? { following: true, top: 0 };
+    anchor_element.current = null;
     user_scroll.current = false;
     setTop(node, restored?.top ?? node.scrollHeight);
-    align();
+    align(true);
     let timer: ReturnType<typeof setTimeout> | undefined;
     let touch_y: number | null = null;
     const markUser = (up: boolean) => {
       if (recovery.current) {
         recovery.current = null;
-        position.current = readPosition(node, false);
+        const current = readPosition(node, false);
+        position.current = current.position;
+        anchor_element.current = current.anchor_element;
       }
       user_scroll.current = true;
       expected_top.current = null;
@@ -148,14 +195,24 @@ export function useOutputFollow(options: {
     };
     const scroll = () => {
       const programmatic = expected_top.current !== null && Math.abs(node.scrollTop - expected_top.current) < 1;
-      if (user_scroll.current && !programmatic) {
-        following.current = node.scrollHeight - node.scrollTop - node.clientHeight <= 24;
+      const prev = metrics.current;
+      const delta_top = node.scrollTop - prev.top;
+      const max_top = Math.max(0, node.scrollHeight - node.clientHeight);
+      const at_bottom_edge = node.scrollTop >= max_top - 1;
+      const untracked = !programmatic && !user_scroll.current ? detectUntrackedUserScroll(node, prev) : null;
+      // 鼠标位于内嵌沙箱 iframe 上滚轮上滑时，wheel 不会跨 iframe 冒泡，但原生滚动链会触发外层 scroll。
+      const is_user_scroll = !programmatic && (user_scroll.current || untracked !== null);
+      if (is_user_scroll) {
+        const scrolled_up = delta_top < -0.5 && !at_bottom_edge;
+        const distance = max_top - node.scrollTop;
+        if (scrolled_up) following.current = false;
+        else if (distance <= 24 && (delta_top > 0.5 || at_bottom_edge)) following.current = true;
         markUser(!following.current);
       }
       expected_top.current = null;
-      if (user_scroll.current || programmatic) remember();
+      if (is_user_scroll || programmatic) remember();
       else align();
-      if (user_scroll.current && !programmatic) callbacks.current.onUserScroll?.(node);
+      if (is_user_scroll) callbacks.current.onUserScroll?.(node);
     };
     node.dataset.outputScroll = "true";
     node.addEventListener("wheel", wheel, { passive: true });
@@ -164,7 +221,7 @@ export function useOutputFollow(options: {
     node.addEventListener("keydown", key);
     node.addEventListener("pointerdown", pointer);
     node.addEventListener("scroll", scroll);
-    const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(align);
+    const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => align());
     resize?.observe(node);
     const content = options.content?.current ?? node.firstElementChild;
     if (content) resize?.observe(content);
@@ -182,8 +239,37 @@ export function useOutputFollow(options: {
   }, [options.identity, options.active, options.scroll, options.content, align, bottom, remember, setTop]);
 
   // React 已提交新布局；沿用更新前的锚点，不能先按新尺寸覆盖阅读意图。
-  useLayoutEffect(align);
+  useLayoutEffect(() => {
+    align();
+  });
   return { following, pause, bottom, remember };
+}
+
+function readMetrics(node: HTMLDivElement): ScrollMetrics {
+  return {
+    top: node.scrollTop,
+    scroll_height: node.scrollHeight,
+    client_height: node.clientHeight,
+  };
+}
+
+function detectUntrackedUserScroll(node: HTMLDivElement, prev: ScrollMetrics): {
+  delta_top: number;
+  scrolled_up: boolean;
+  max_top: number;
+} | null {
+  const delta_top = node.scrollTop - prev.top;
+  if (Math.abs(delta_top) < 0.5) return null;
+  const max_top = Math.max(0, node.scrollHeight - node.clientHeight);
+  const layout_changed = node.scrollHeight !== prev.scroll_height || node.clientHeight !== prev.client_height;
+  // 布局收缩导致浏览器把 scrollTop 夹紧到新底部时，不视为用户反向滚动。
+  if (layout_changed && Math.abs(node.scrollTop - max_top) <= 1) return null;
+  const at_bottom_edge = node.scrollTop >= max_top - 1;
+  return {
+    delta_top,
+    scrolled_up: delta_top < -0.5 && !at_bottom_edge,
+    max_top,
+  };
 }
 
 function findAnchor(node: HTMLElement, message_id: string): HTMLElement | undefined {
@@ -191,16 +277,28 @@ function findAnchor(node: HTMLElement, message_id: string): HTMLElement | undefi
     .find((item) => item.dataset.messageId === message_id);
 }
 
-function readPosition(node: HTMLElement, following: boolean): ReadingPosition {
+function readPosition(node: HTMLElement, following: boolean): {
+  position: ReadingPosition;
+  anchor_element: AnchorElement | null;
+} {
   const top = node.getBoundingClientRect().top;
   const visible = [...node.querySelectorAll<HTMLElement>("[data-message-id]")]
     .find((item) => item.getBoundingClientRect().bottom > top + 1);
+  const message_id = visible?.dataset.messageId;
+  const canonical = message_id ? findAnchor(node, message_id) ?? visible : undefined;
   return {
-    following,
-    top: node.scrollTop,
-    ...(visible?.dataset.messageId ? { anchor: {
-      message_id: visible.dataset.messageId,
-      offset: visible.getBoundingClientRect().top - top,
-    } } : {}),
+    position: {
+      following,
+      top: node.scrollTop,
+      ...(message_id && canonical ? {
+        anchor: {
+          message_id,
+          offset: canonical.getBoundingClientRect().top - top,
+        },
+      } : {}),
+    },
+    anchor_element: visible
+      ? { element: visible, offset: visible.getBoundingClientRect().top - top }
+      : null,
   };
 }

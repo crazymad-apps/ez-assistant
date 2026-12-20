@@ -1,5 +1,5 @@
 import { useAppLinks } from '../../mcp-apps/useAppLinks';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { observer } from 'mobx-react-lite';
 import type { ConversationOwner, MessageCardSummary } from '@ez-assistant/protocol';
 import { McpUiToolResultNotificationSchema } from '@modelcontextprotocol/ext-apps';
@@ -32,19 +32,38 @@ export const MessageCardView = observer(function MessageCardView({
   );
   const source_revision = root.projection.card_sources_changed;
   const stale = root.projection.is_stale;
+  // 等待用户操作的交互卡片在向上回看上下文时保持挂载，避免销毁实时交互态并引起高度骤缩。
+  const should_mount = visible || Boolean(card.awaiting_interaction);
+  const prev_should_mount = useRef(should_mount);
   useEffect(() => {
     if (!surface.current || typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver(([entry]) => setVisible(entry?.isIntersecting === true), {
+    const observer = new IntersectionObserver(([entry]) => {
+      const next_visible = entry?.isIntersecting === true;
+      if (!next_visible) {
+        const height = surface.current?.querySelector<HTMLIFrameElement>('iframe[title="应用界面"]')?.offsetHeight;
+        if (height && height > 0) setReloadHeight(height);
+      }
+      setVisible(next_visible);
+    }, {
       rootMargin: '400px',
     });
     observer.observe(surface.current);
     return () => observer.disconnect();
   }, []);
+  useLayoutEffect(() => {
+    if (prev_should_mount.current && !should_mount) {
+      const height = surface.current?.querySelector<HTMLIFrameElement>('iframe[title="应用界面"]')?.offsetHeight;
+      if (height && height > 0) setReloadHeight(height);
+    }
+    prev_should_mount.current = should_mount;
+  }, [should_mount]);
   useEffect(() => {
     setReloadHeight(undefined);
-    if (visible && !stale) void store?.load();
+  }, [store, source_revision]);
+  useEffect(() => {
+    if (should_mount && !stale) void store?.load();
     return () => store?.dispose();
-  }, [store, visible, stale, source_revision]);
+  }, [store, should_mount, stale, source_revision]);
   const mounted = store?.mounted;
   const tool_page = useMemo(() =>
     mounted?.capabilities.includes('call-tool') && client ? { client, instance_id: mounted.instance_id } : undefined,
@@ -130,6 +149,9 @@ export const MessageCardView = observer(function MessageCardView({
       </header>
       {store?.pending && !mounted && (
         <p className={styles.loading} style={{ minHeight: reload_height }} role="status">正在加载卡片…</p>
+      )}
+      {!should_mount && !mounted && !store?.pending && !store?.error && !stale && reload_height !== undefined && (
+        <div className={styles.offscreen_placeholder} style={{ height: reload_height }} aria-hidden="true" />
       )}
       {(store?.error || stale) && <p role="alert">{store?.error ?? '连接恢复后可重新加载卡片'}</p>}
       {result && !result.success && <p role="alert">卡片数据格式不受支持，请更新插件后重新加载。</p>}

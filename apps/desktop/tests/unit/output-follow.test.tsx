@@ -98,4 +98,72 @@ describe("output follow intent", () => {
     offset = 700; height = 2100; act(() => resize());
     expect(top).toBe(1000); // Only prepend height, not total +1100 growth.
   });
+  it("pauses follow without jitter when upward scroll chains from an embedded iframe without outer wheel events", () => {
+    setup(); const node = screen.getByLabelText("scroll");
+    expect(top).toBe(900);
+    // 模拟鼠标在沙箱 iframe 内向上微滚（< 24px）：外层不会收到 wheel，仅触发 scroll。
+    top = 888; fireEvent.scroll(node);
+    expect(top).toBe(888);
+    expect(saved?.following).toBe(false);
+    height = 1800; act(() => resize());
+    expect(top).toBe(888);
+    // 暂停态下继续通过 iframe 向上滚动，也不得被拉回旧位置。
+    top = 500; fireEvent.scroll(node);
+    expect(top).toBe(500);
+    height = 2000; act(() => resize());
+    expect(top).toBe(500);
+    // 滚回底部后恢复自动跟随。
+    top = 1900; fireEvent.scroll(node);
+    expect(saved?.following).toBe(true);
+    height = 2300; act(() => resize());
+    expect(top).toBe(2200);
+  });
+  it("does not snap back when ResizeObserver races ahead of scroll during iframe scroll-chaining", () => {
+    setup();
+    expect(top).toBe(900);
+    top = 820;
+    height = 1200; act(() => resize());
+    expect(top).toBe(820);
+    expect(saved?.following).toBe(false);
+  });
+  it("keeps following when layout shrinks and the browser clamps scrollTop to the new bottom", () => {
+    setup(); const node = screen.getByLabelText("scroll");
+    expect(top).toBe(900);
+    height = 700; top = 600; fireEvent.scroll(node);
+    expect(saved?.following).toBe(true);
+    height = 1200; act(() => resize());
+    expect(top).toBe(1100);
+  });
+  it("keeps macOS bottom elastic overscroll spring-back pinned to follow", () => {
+    setup(); const node = screen.getByLabelText("scroll");
+    expect(top).toBe(900);
+    // 模拟触控板在底部弹性过滚后回弹。
+    Object.defineProperty(node, "scrollTop", {
+      configurable: true,
+      get: () => top,
+      set: (value: number) => { top = value; },
+    });
+    top = 916; fireEvent.scroll(node);
+    top = 900; fireEvent.scroll(node);
+    expect(saved?.following).toBe(true);
+    height = 1300; act(() => resize());
+    expect(top).toBe(1200);
+  });
+  it("does not jump when multiple turn segments share the same data-message-id", () => {
+    setup(); const node = screen.getByLabelText("scroll");
+    const seg1 = document.createElement("div"); seg1.dataset.messageId = "m-multi";
+    const seg2 = document.createElement("div"); seg2.dataset.messageId = "m-multi";
+    node.firstElementChild!.append(seg1, seg2);
+    let prepend = 0;
+    vi.spyOn(node, "getBoundingClientRect").mockImplementation(() => ({ top: 0, bottom: 100 } as DOMRect));
+    vi.spyOn(seg1, "getBoundingClientRect").mockImplementation(() => ({ top: 200 + prepend - top, bottom: 350 + prepend - top } as DOMRect));
+    vi.spyOn(seg2, "getBoundingClientRect").mockImplementation(() => ({ top: 360 + prepend - top, bottom: 560 + prepend - top } as DOMRect));
+    fireEvent.wheel(node, { deltaY: -500 }); top = 400; fireEvent.scroll(node);
+    // 零布局变化触发对齐时，必须保持在 400，而不是误用 seg1 跳到 240。
+    act(() => resize());
+    expect(top).toBe(400);
+    // 上方插入 120px 内容后，精准平移 +120px 保住 seg2 视觉位置。
+    prepend = 120; height = 1120; act(() => resize());
+    expect(top).toBe(520);
+  });
 });
