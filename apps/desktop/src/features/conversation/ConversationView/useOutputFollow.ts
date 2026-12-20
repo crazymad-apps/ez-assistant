@@ -60,19 +60,32 @@ export function useOutputFollow(options: {
     metrics.current = readMetrics(node);
   }, []);
 
+  const compensateAboveAnchorShift = useCallback((node: HTMLDivElement, prev: ScrollMetrics): boolean => {
+    const current = anchor_element.current;
+    if (!current || !node.contains(current.element)) return false;
+    const rect = current.element.getBoundingClientRect();
+    if (!hasVisibleBox(rect)) return false;
+    // 用元素在滚动内容内的绝对坐标差 (docTop_now - docTop_prev) 精确剥离“锚点上方高度变化”
+    // 与“用户自身上下滚动 / 惯性滑行”，避免改写 scrollTop 时吞掉用户位移或漏补上方跳变。
+    const current_doc_top = node.scrollTop + rect.top - node.getBoundingClientRect().top;
+    const layout_shift = current_doc_top - current.doc_top;
+    const layout_changed = node.scrollHeight !== prev.scroll_height || node.clientHeight !== prev.client_height;
+    // Retina 屏幕下 scrollTop 取整与 getBoundingClientRect 小数精度可产生 <=1px 误差；
+    // 无容器尺寸变化时提高阈值，避免纯惯性滚动期间误写 scrollTop 打断原生动量。
+    const threshold = layout_changed ? 1 : 2;
+    if (Math.abs(layout_shift) < threshold) return false;
+    setTop(node, node.scrollTop + layout_shift);
+    return true;
+  }, [setTop]);
+
   const align = useCallback((force = false) => {
     const node = callbacks.current.scroll.current;
     if (!node || !callbacks.current.active) return;
     const prev = metrics.current;
     const untracked = !force ? detectUntrackedUserScroll(node, prev) : null;
-    if (untracked) {
-      if (untracked.scrolled_up) {
-        following.current = false;
-        recovery.current = null;
-      } else if (!following.current && untracked.delta_top > 0.5) {
-        const distance = untracked.max_top - node.scrollTop;
-        if (distance <= 24) following.current = true;
-      }
+    if (untracked?.scrolled_up) {
+      following.current = false;
+      recovery.current = null;
     }
     if (following.current) {
       setTop(node, node.scrollHeight);
@@ -80,25 +93,36 @@ export function useOutputFollow(options: {
       return;
     }
     if (anchor_element.current && node.contains(anchor_element.current.element)) {
-      const rect = anchor_element.current.element.getBoundingClientRect();
-      if (hasVisibleBox(rect)) {
-        // 用元素在滚动内容内的绝对坐标差 (docTop_now - docTop_prev) 精确剥离“锚点上方高度变化”
-        // 与“用户自身上下滚动 / 惯性滑行”，避免改写 scrollTop 时吞掉用户位移或错误前跳。
-        const current_doc_top = node.scrollTop + rect.top - node.getBoundingClientRect().top;
-        const layout_shift = current_doc_top - anchor_element.current.doc_top;
-        if (Math.abs(layout_shift) >= 0.5) {
-          setTop(node, node.scrollTop + layout_shift);
-        } else if (
-          !force
-          && !untracked
-          && node.scrollHeight === prev.scroll_height
-          && node.clientHeight === prev.client_height
-        ) {
+      const compensated = compensateAboveAnchorShift(node, prev);
+      if (untracked && untracked.delta_top > 0.5) {
+        const max_top = Math.max(0, node.scrollHeight - node.clientHeight);
+        if (max_top - node.scrollTop <= 24) {
+          following.current = true;
+          setTop(node, node.scrollHeight);
+          remember();
           return;
         }
       }
+      if (
+        !compensated
+        && !force
+        && !untracked
+        && node.scrollHeight === prev.scroll_height
+        && node.clientHeight === prev.client_height
+      ) {
+        return;
+      }
       remember();
       return;
+    }
+    if (untracked && untracked.delta_top > 0.5) {
+      const max_top = Math.max(0, node.scrollHeight - node.clientHeight);
+      if (max_top - node.scrollTop <= 24) {
+        following.current = true;
+        setTop(node, node.scrollHeight);
+        remember();
+        return;
+      }
     }
     if (position.current.anchor) {
       const anchor = findAnchor(node, position.current.anchor.message_id);
@@ -144,7 +168,7 @@ export function useOutputFollow(options: {
       return;
     }
     remember();
-  }, [remember, setTop]);
+  }, [compensateAboveAnchorShift, remember, setTop]);
 
   const pause = useCallback(() => {
     following.current = false;
@@ -231,17 +255,33 @@ export function useOutputFollow(options: {
       const untracked = !programmatic && !user_scroll.current ? detectUntrackedUserScroll(node, prev) : null;
       // 鼠标位于内嵌沙箱 iframe 上滚轮上滑时，wheel 不会跨 iframe 冒泡，但原生滚动链会触发外层 scroll。
       const is_user_scroll = !programmatic && (user_scroll.current || untracked !== null);
+      expected_top.current = null;
       if (is_user_scroll) {
         const scrolled_up = delta_top < -0.5 && !at_bottom_edge;
-        const distance = max_top - node.scrollTop;
         if (scrolled_up) following.current = false;
-        else if (distance <= 24 && (delta_top > 0.5 || at_bottom_edge)) following.current = true;
         markUser(!following.current);
+        // 浏览器渲染管线中 scroll 事件先于 ResizeObserver 派发；若本帧内锚点上方有异步高度变化
+        // （卡片挂载/缩放、图片解码、历史分页），必须先按 doc_top 差值补偿再 remember()，
+        // 否则新坐标会被直接覆盖，导致上方跳变表现为滚轮突然加速跳屏。
+        const compensated = !following.current && compensateAboveAnchorShift(node, prev);
+        if (!following.current && !scrolled_up) {
+          const next_max_top = Math.max(0, node.scrollHeight - node.clientHeight);
+          const distance = next_max_top - node.scrollTop;
+          const next_at_bottom = node.scrollTop >= next_max_top - 1;
+          if (distance <= 24 && (delta_top > 0.5 || (!compensated && next_at_bottom))) {
+            following.current = true;
+          }
+        }
+        remember();
+        callbacks.current.onUserScroll?.(node);
+        return;
       }
-      expected_top.current = null;
-      if (is_user_scroll || programmatic) remember();
-      else align();
-      if (is_user_scroll) callbacks.current.onUserScroll?.(node);
+      if (programmatic) {
+        if (!following.current) compensateAboveAnchorShift(node, prev);
+        remember();
+        return;
+      }
+      align();
     };
     node.dataset.outputScroll = "true";
     node.addEventListener("wheel", wheel, { passive: true });
@@ -265,7 +305,7 @@ export function useOutputFollow(options: {
       node.removeEventListener("pointerdown", pointer);
       node.removeEventListener("scroll", scroll);
     };
-  }, [options.identity, options.active, options.scroll, options.content, align, bottom, remember, setTop]);
+  }, [options.identity, options.active, options.scroll, options.content, align, bottom, compensateAboveAnchorShift, remember, setTop]);
 
   // React 已提交新布局；沿用更新前的锚点，不能先按新尺寸覆盖阅读意图。
   useLayoutEffect(() => {

@@ -232,7 +232,7 @@ export class AppPageConnection {
         if (this.#closed) return;
         links?.connect((method, params) => this.#transport.send({ jsonrpc: '2.0', method, params }));
         if (settling_size) {
-          // 重新挂载时，插件可能先上报加载占位的尺寸。初始数据发出后合并这段时间的尺寸通知。
+          // 重新挂载时，插件可能先上报加载占位的较小尺寸；延长稳定窗口避免中途骤缩再撑开。
           this.#initial_size_timer = setTimeout(() => {
             this.#initial_size_timer = undefined;
             settling_size = false;
@@ -240,15 +240,24 @@ export class AppPageConnection {
               this.frame.style.height = `${initial_reported_height}px`;
               this.on_height_change?.(initial_reported_height);
             }
-          }, 100);
+          }, 350);
         }
       })().catch(() => this.#fail('应用数据传递失败'));
     });
     this.#bridge.addEventListener('sizechange', ({ height }) => {
       if (this.#closed || typeof height !== 'number' || !Number.isFinite(height)) return;
       const bounded_height = Math.round(Math.max(120, Math.min(height, 600)));
-      if (settling_size) initial_reported_height = bounded_height;
-      else {
+      if (settling_size) {
+        initial_reported_height = bounded_height;
+        // 若新上报高度已达到或超过已知高度，立即放行，仅延迟可能导致骤缩的较小占位高度。
+        if (initial_height !== undefined && bounded_height >= initial_height) {
+          clearTimeout(this.#initial_size_timer);
+          this.#initial_size_timer = undefined;
+          settling_size = false;
+          this.frame.style.height = `${bounded_height}px`;
+          this.on_height_change?.(bounded_height);
+        }
+      } else {
         this.frame.style.height = `${bounded_height}px`;
         this.on_height_change?.(bounded_height);
       }

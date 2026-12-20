@@ -55,6 +55,7 @@ export const MessageCardView = observer(function MessageCardView({
   height_key_ref.current = height_cache_key;
   useEffect(() => {
     if (!surface.current || typeof IntersectionObserver === 'undefined') return;
+    const scroll_root = surface.current.closest<HTMLElement>('[data-output-scroll]');
     const observer = new IntersectionObserver(([entry]) => {
       const next_visible = entry?.isIntersecting === true;
       if (!next_visible) {
@@ -66,7 +67,8 @@ export const MessageCardView = observer(function MessageCardView({
       }
       setVisible(next_visible);
     }, {
-      rootMargin: '800px 0px',
+      root: scroll_root,
+      rootMargin: '1600px 0px',
     });
     observer.observe(surface.current);
     return () => observer.disconnect();
@@ -172,9 +174,15 @@ export const MessageCardView = observer(function MessageCardView({
         />
       </header>
       {store?.pending && !mounted && (
-        <p className={styles.loading} style={{ minHeight: reload_height }} role="status">正在加载卡片…</p>
+        <p
+          className={styles.loading}
+          style={reload_height !== undefined ? { height: reload_height, minHeight: reload_height } : undefined}
+          role="status"
+        >
+          正在加载卡片…
+        </p>
       )}
-      {!should_mount && !mounted && !store?.pending && !store?.error && !stale && reload_height !== undefined && (
+      {!mounted && !store?.pending && !store?.error && !stale && reload_height !== undefined && (
         <div className={styles.offscreen_placeholder} style={{ height: reload_height }} aria-hidden="true" />
       )}
       {(store?.error || stale) && <p role="alert">{store?.error ?? '连接恢复后可重新加载卡片'}</p>}

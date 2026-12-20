@@ -191,4 +191,51 @@ describe('MessageCardView scroll stability', () => {
     const second = render(<MessageCardView card={card} owner={owner} />);
     expect(second.container.querySelector<HTMLElement>('div[aria-hidden="true"]')?.style.height).toBe('520px');
   });
+
+  it('maintains exact reserved height during offscreen-to-loading transition without a zero-height frame', async () => {
+    installIntersectionObserver();
+    const card = { ...makeCard(false), card_id: 'card-transition' };
+    let resolve_mount: ((value: unknown) => void) | null = null;
+    command.mockImplementation((cmd: { type: string }) => {
+      if (cmd.type === 'mount_message_card') {
+        return new Promise((resolve) => {
+          resolve_mount = resolve;
+        });
+      }
+      return Promise.resolve({ payload: {} });
+    });
+
+    const { container } = render(<MessageCardView card={card} owner={owner} />);
+    act(() => {
+      observe_callback?.([{ isIntersecting: true }]);
+    });
+    await act(async () => {
+      resolve_mount?.({ payload: { ...mockMountResult(false).payload, card } });
+    });
+    const iframe = await screen.findByTitle('应用界面');
+    Object.defineProperty(iframe, 'offsetHeight', { configurable: true, value: 480 });
+
+    act(() => {
+      observe_callback?.([{ isIntersecting: false }]);
+    });
+    await waitFor(() => {
+      expect(screen.queryByTitle('应用界面')).toBeNull();
+    });
+    expect(container.querySelector<HTMLElement>('div[aria-hidden="true"]')?.style.height).toBe('480px');
+
+    // 重新进入观察区后处于异步加载中：加载提示必须精确维持 480px 高度，避免塌陷再弹开。
+    resolve_mount = null;
+    act(() => {
+      observe_callback?.([{ isIntersecting: true }]);
+    });
+    const loading = await screen.findByRole('status');
+    expect(loading.style.height).toBe('480px');
+    expect(loading.style.minHeight).toBe('480px');
+
+    await act(async () => {
+      resolve_mount?.({ payload: { ...mockMountResult(false).payload, card } });
+    });
+    await screen.findByTitle('应用界面');
+    expect(mcp_view_props.at(-1)?.initial_height).toBe(480);
+  });
 });

@@ -203,4 +203,58 @@ describe("output follow intent", () => {
     top = 790; above_growth = 500; height = 1700; act(() => resize());
     expect(top).toBe(990);
   });
+  it("compensates above-anchor layout shifts inside scroll events before ResizeObserver fires", () => {
+    setup(); const node = screen.getByLabelText("scroll");
+    const msg = document.createElement("div"); msg.dataset.messageId = "m-scroll-race";
+    node.firstElementChild!.append(msg);
+    let above_shift = 0;
+    vi.spyOn(node, "getBoundingClientRect").mockImplementation(() => ({ top: 0, bottom: 100, height: 100 } as DOMRect));
+    vi.spyOn(msg, "getBoundingClientRect").mockImplementation(() => ({ top: 420 + above_shift - top, bottom: 620 + above_shift - top, height: 200 } as DOMRect));
+    fireEvent.wheel(node, { deltaY: -500 }); top = 400; fireEvent.scroll(node);
+
+    // 模拟真实渲染帧顺序：用户向上滚动 -40px 且上方卡片同时撑高 +460px，scroll 先于 ResizeObserver 派发。
+    fireEvent.wheel(node, { deltaY: -40 });
+    top = 360; above_shift = 460; height = 1460;
+    fireEvent.scroll(node);
+    // 必须立刻抵消 +460px 并保留 -40px 用户上滑 (400 - 40 + 460 = 820)，避免画面猛跳。
+    expect(top).toBe(820);
+    // 紧随其后的 ResizeObserver 不得重复补偿。
+    act(() => resize());
+    expect(top).toBe(820);
+
+    // 模拟上方卡片收缩 -300px 与用户下滑 +30px 同帧发生：必须抵消 -300px 并保留 +30px (820 + 30 - 300 = 550)，
+    // 且不得因为容器变矮误触底部吸附。
+    fireEvent.wheel(node, { deltaY: 30 });
+    top = 850; above_shift = 160; height = 1160;
+    fireEvent.scroll(node);
+    expect(top).toBe(550);
+    expect(saved?.following).toBe(false);
+    act(() => resize());
+    expect(top).toBe(550);
+  });
+  it("ignores subpixel layout rounding jitter during smooth scrolling without container size change", () => {
+    setup(); const node = screen.getByLabelText("scroll");
+    const msg = document.createElement("div"); msg.dataset.messageId = "m-subpixel";
+    node.firstElementChild!.append(msg);
+    let subpixel = 0;
+    const set_spy = vi.fn();
+    Object.defineProperty(node, "scrollTop", {
+      configurable: true,
+      get: () => top,
+      set: (value: number) => {
+        set_spy(value);
+        top = Math.max(0, Math.min(value, height - 100));
+      },
+    });
+    vi.spyOn(node, "getBoundingClientRect").mockImplementation(() => ({ top: 0, bottom: 100, height: 100 } as DOMRect));
+    vi.spyOn(msg, "getBoundingClientRect").mockImplementation(() => ({ top: 420 + subpixel - top, bottom: 620 + subpixel - top, height: 200 } as DOMRect));
+    fireEvent.wheel(node, { deltaY: -500 }); top = 400; fireEvent.scroll(node);
+    set_spy.mockClear();
+
+    // 容器尺寸未变时出现 1px 小数取整抖动，不得在 scroll 中改写 scrollTop 打断原生惯性。
+    subpixel = 1;
+    fireEvent.wheel(node, { deltaY: -20 }); top = 380; fireEvent.scroll(node);
+    expect(set_spy).not.toHaveBeenCalled();
+    expect(top).toBe(380);
+  });
 });
