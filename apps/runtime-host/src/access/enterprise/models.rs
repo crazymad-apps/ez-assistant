@@ -92,22 +92,32 @@ impl Credentials {
         result: Result<ExternalModelSet, CenterError>,
         fetched_at_ms: i64,
     ) -> RuntimeResult<bool> {
-        let mut state = self.state.lock().expect("credential state poisoned");
-        if !state.users.get(key).is_some_and(|user| {
-            Arc::ptr_eq(domain, &user.activity)
-                && Arc::ptr_eq(login, &user.login)
-                && !user.connections.is_cancelled()
-        }) {
-            return Ok(false);
-        }
-        match result {
-            Ok(configuration) => publication.publish(configuration, fetched_at_ms)?,
-            Err(error) => {
-                publication.refresh_failed(&error.to_string())?;
-                if error == CenterError::InvalidCredentials {
-                    end_user(&mut state, key);
+        let ended = {
+            let mut state = self.state.lock().expect("credential state poisoned");
+            if !state.users.get(key).is_some_and(|user| {
+                Arc::ptr_eq(domain, &user.activity)
+                    && Arc::ptr_eq(login, &user.login)
+                    && !user.connections.is_cancelled()
+            }) {
+                return Ok(false);
+            }
+            match result {
+                Ok(configuration) => {
+                    publication.publish(configuration, fetched_at_ms)?;
+                    false
+                }
+                Err(error) => {
+                    publication.refresh_failed(&error.to_string())?;
+                    if error == CenterError::InvalidCredentials {
+                        end_user(&mut state, key).is_some()
+                    } else {
+                        false
+                    }
                 }
             }
+        };
+        if ended {
+            self.persist_snapshot();
         }
         Ok(true)
     }
@@ -119,11 +129,18 @@ impl Credentials {
         domain: &Arc<()>,
         login: &Arc<CenterLogin>,
     ) {
-        let mut state = self.state.lock().expect("credential state poisoned");
-        if state.users.get(key).is_some_and(|user| {
-            Arc::ptr_eq(domain, &user.activity) && Arc::ptr_eq(login, &user.login)
-        }) {
-            end_user(&mut state, key);
+        let ended = {
+            let mut state = self.state.lock().expect("credential state poisoned");
+            if state.users.get(key).is_some_and(|user| {
+                Arc::ptr_eq(domain, &user.activity) && Arc::ptr_eq(login, &user.login)
+            }) {
+                end_user(&mut state, key).is_some()
+            } else {
+                false
+            }
+        };
+        if ended {
+            self.persist_snapshot();
         }
     }
 }

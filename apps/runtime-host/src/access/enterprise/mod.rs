@@ -25,7 +25,10 @@ use futures_util::{
     future::{BoxFuture, Shared},
 };
 pub(super) use network::Initialization;
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Copy, Debug, thiserror::Error, PartialEq, Eq)]
@@ -87,13 +90,13 @@ impl Drop for CheckLease<'_> {
     }
 }
 pub(crate) struct CenterLogin {
-    client: CenterClient,
-    token: SecretValue,
+    pub(in crate::access) client: CenterClient,
+    pub(in crate::access) token: SecretValue,
     // 每次实际模型发送从当前登录读取，不冻结到任务。
-    llm_key: SecretValue,
-    pub(super) expires_at_ms: u64,
-    legacy_organization_id: String,
-    checking: Mutex<Option<Arc<Check>>>,
+    pub(in crate::access) llm_key: SecretValue,
+    pub(in crate::access) expires_at_ms: u64,
+    pub(in crate::access) legacy_organization_id: String,
+    pub(in crate::access) checking: Mutex<Option<Arc<Check>>>,
 }
 impl CenterLogin {
     async fn verify(self: &Arc<Self>) -> Result<HostUserIdentity, CenterError> {
@@ -129,14 +132,16 @@ impl CenterLogin {
     }
 }
 
-pub(super) struct UserState {
-    pub(super) login: Arc<CenterLogin>,
-    identity: HostUserIdentity,
+pub(in crate::access) struct UserState {
+    pub(in crate::access) login: Arc<CenterLogin>,
+    pub(in crate::access) identity: HostUserIdentity,
     // 用户身份撤销信号；中心网络不可达不撤销已有连接或用户 Runtime。
-    connections: CancellationToken,
-    activity: Arc<()>,
+    pub(in crate::access) connections: CancellationToken,
+    pub(in crate::access) activity: Arc<()>,
     // 仅供连接提示观察，不参与本地授权，也不落盘。
-    center_available: tokio::sync::watch::Sender<bool>,
+    pub(in crate::access) center_available: tokio::sync::watch::Sender<bool>,
+    // 启动后是否已与企业中心完成至少一次在线核验；从磁盘恢复的会话在首次查询时触发核验。
+    pub(in crate::access) verified_this_boot: AtomicBool,
 }
 
 impl Credentials {
@@ -224,15 +229,20 @@ impl Credentials {
 
     /// 只在 Runtime 已确认没有工作后调用；锁内复核新登录，避免关闭其新取得的凭据。
     pub(crate) fn end_unused_user(&self, key: &UserKey) -> bool {
-        let mut state = self.state.lock().expect("credential state poisoned");
-        if state
-            .sessions
-            .values()
-            .any(|session| session.user_key.as_ref() == Some(key) && session.valid())
-        {
-            return false;
+        let ended = {
+            let mut state = self.state.lock().expect("credential state poisoned");
+            if state
+                .sessions
+                .values()
+                .any(|session| session.user_key.as_ref() == Some(key) && session.valid())
+            {
+                return false;
+            }
+            end_user(&mut state, key).is_some()
+        };
+        if ended {
+            self.persist_snapshot();
         }
-        end_user(&mut state, key);
         true
     }
 
@@ -302,6 +312,7 @@ impl Credentials {
             if let Some(user) = state.users.get_mut(&key) {
                 user.login = current;
                 user.identity = identity;
+                user.verified_this_boot.store(true, Ordering::Release);
                 user.center_available
                     .send_if_modified(|available| !std::mem::replace(available, true));
             } else {
@@ -313,10 +324,13 @@ impl Credentials {
                         connections: CancellationToken::new(),
                         activity: Arc::new(()),
                         center_available: tokio::sync::watch::channel(true).0,
+                        verified_this_boot: AtomicBool::new(true),
                     },
                 );
             }
             state.changes.send_replace(());
+            drop(state);
+            self.persist_snapshot();
             Ok(issued)
         }
         .await;
@@ -355,6 +369,33 @@ impl Credentials {
             .users
             .get(permit.user_key()?)
             .map(|user| user.center_available.subscribe())
+    }
+
+    /// 从持久化快照恢复的企业会话，在本次启动后的首次身份查询时向中心复核一次；
+    /// 中心明确撤权立即拒绝，中心临时不可达则沿用本地会话直至后台保活恢复。
+    pub(crate) async fn verify_restored_enterprise(
+        &self,
+        permit: &mut AccessPermit,
+    ) -> Result<(), AccessError> {
+        let Some(key) = permit.user_key() else {
+            return Ok(());
+        };
+        let verified = {
+            let state = self.state.lock().expect("credential state poisoned");
+            state
+                .users
+                .get(key)
+                .map(|user| user.verified_this_boot.load(Ordering::Acquire))
+        };
+        match verified {
+            Some(true) => Ok(()),
+            None => Err(CenterError::InvalidCredentials.into()),
+            Some(false) => match self.verify_enterprise(permit).await {
+                Ok(_) => Ok(()),
+                Err(AccessError::Center(CenterError::Unavailable | CenterError::Busy)) => Ok(()),
+                Err(error) => Err(error),
+            },
+        }
     }
 
     /// 只有仍是当前对象的核验结果可以提交。旧对象的失败不影响新登录。
@@ -402,15 +443,23 @@ impl Credentials {
             match result {
                 Ok(identity) => {
                     permit.check()?;
+                    let identity_changed = user.identity != identity;
                     user.identity = identity.clone();
+                    user.verified_this_boot.store(true, Ordering::Release);
                     user.center_available
                         .send_if_modified(|available| !std::mem::replace(available, true));
                     permit.enterprise_access =
                         Some((user.connections.clone(), user.activity.clone()));
+                    drop(state);
+                    if identity_changed {
+                        self.persist_snapshot();
+                    }
                     return Ok(identity);
                 }
                 Err(CenterError::InvalidCredentials) => {
                     end_user(&mut state, &key);
+                    drop(state);
+                    self.persist_snapshot();
                     return Err(CenterError::InvalidCredentials.into());
                 }
                 // 请求失败不等于身份失效，不能连带关闭其他已核验的访问和后台工作。
@@ -448,14 +497,21 @@ impl Credentials {
         };
         let result = login.client.password(&login.token, request).await;
         if result == Err(CenterError::InvalidCredentials) {
-            let mut state = self.state.lock().expect("credential state poisoned");
-            if let Some(key) = permit.user_key()
-                && state
-                    .users
-                    .get(key)
-                    .is_some_and(|user| Arc::ptr_eq(&user.login, &login))
-            {
-                end_user(&mut state, key);
+            let ended = {
+                let mut state = self.state.lock().expect("credential state poisoned");
+                if let Some(key) = permit.user_key()
+                    && state
+                        .users
+                        .get(key)
+                        .is_some_and(|user| Arc::ptr_eq(&user.login, &login))
+                {
+                    end_user(&mut state, key).is_some()
+                } else {
+                    false
+                }
+            };
+            if ended {
+                self.persist_snapshot();
             }
         }
         result.map_err(Into::into)
@@ -473,6 +529,7 @@ impl Credentials {
             }
             end_user(&mut state, key).map(|user| user.login)
         };
+        self.persist_snapshot();
         match login {
             Some(login) => login.client.logout(&login.token).await.is_ok(),
             None => true,
@@ -507,27 +564,37 @@ impl Credentials {
                 let Some((key, login, result)) = next else {
                     break;
                 };
-                let mut state = self.state.lock().expect("credential state poisoned");
-                let Some(user) = state.users.get_mut(&key) else {
-                    continue;
+                let should_persist = {
+                    let mut state = self.state.lock().expect("credential state poisoned");
+                    let Some(user) = state.users.get_mut(&key) else {
+                        continue;
+                    };
+                    if !Arc::ptr_eq(&login, &user.login) {
+                        continue;
+                    }
+                    match result {
+                        Ok(identity) if UserKey::from(&identity) == key => {
+                            let changed = user.identity != identity;
+                            user.identity = identity;
+                            user.verified_this_boot.store(true, Ordering::Release);
+                            user.center_available
+                                .send_if_modified(|available| !std::mem::replace(available, true));
+                            changed
+                        }
+                        Ok(_) | Err(CenterError::InvalidCredentials) => {
+                            end_user(&mut state, &key);
+                            true
+                        }
+                        // 保留既有访问，下一次周期继续核验；明确撤权仍由上面的分支处理。
+                        Err(_) => {
+                            user.center_available
+                                .send_if_modified(|available| std::mem::replace(available, false));
+                            false
+                        }
+                    }
                 };
-                if !Arc::ptr_eq(&login, &user.login) {
-                    continue;
-                }
-                match result {
-                    Ok(identity) if UserKey::from(&identity) == key => {
-                        user.identity = identity;
-                        user.center_available
-                            .send_if_modified(|available| !std::mem::replace(available, true));
-                    }
-                    Ok(_) | Err(CenterError::InvalidCredentials) => {
-                        end_user(&mut state, &key);
-                    }
-                    // 保留既有访问，下一次周期继续核验；明确撤权仍由上面的分支处理。
-                    Err(_) => {
-                        user.center_available
-                            .send_if_modified(|available| std::mem::replace(available, false));
-                    }
+                if should_persist {
+                    self.persist_snapshot();
                 }
             }
         }

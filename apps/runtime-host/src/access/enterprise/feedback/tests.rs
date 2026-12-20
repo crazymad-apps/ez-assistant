@@ -98,6 +98,7 @@ async fn fixture() -> (FeedbackAccess, Arc<Mock>, tokio::task::JoinHandle<()>) {
             connections: CancellationToken::new(),
             activity: Arc::new(()),
             center_available: tokio::sync::watch::channel(true).0,
+            verified_this_boot: std::sync::atomic::AtomicBool::new(true),
         },
     );
     (FeedbackAccess::new(credentials, Some(key)), mock, task)

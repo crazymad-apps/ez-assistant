@@ -24,13 +24,20 @@ pub(in crate::access) struct OrganizationSelection {
 
 impl Credentials {
     pub(crate) fn invalidate_switch_login(&self, key: &UserKey, login: &Arc<CenterLogin>) {
-        let mut state = self.state.lock().expect("credential state poisoned");
-        if state
-            .users
-            .get(key)
-            .is_some_and(|user| Arc::ptr_eq(&user.login, login))
-        {
-            super::end_user(&mut state, key);
+        let ended = {
+            let mut state = self.state.lock().expect("credential state poisoned");
+            if state
+                .users
+                .get(key)
+                .is_some_and(|user| Arc::ptr_eq(&user.login, login))
+            {
+                super::end_user(&mut state, key).is_some()
+            } else {
+                false
+            }
+        };
+        if ended {
+            self.persist_snapshot();
         }
     }
 

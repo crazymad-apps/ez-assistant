@@ -1,6 +1,7 @@
 //! Desktop 当前连接的原生凭据与不可变请求绑定；不持有 Runtime 业务状态。
 mod passwords;
 pub(crate) mod registration;
+mod session;
 
 use crate::runtime_bootstrap::{RuntimeBootstrap, RuntimeBootstrapCoordinator};
 use assistant_protocol::{
@@ -243,6 +244,10 @@ fn network_resource_command(command: &str) -> bool {
 }
 
 impl RuntimeConnection {
+    fn has_selection(&self) -> Result<bool, ConnectionError> {
+        let selected = self.selected.lock().map_err(|_| unavailable())?;
+        Ok(selected.is_some())
+    }
     fn begin(&self) -> Result<String, ConnectionError> {
         let id = new_binding_id()?;
         let mut selected = self.selected.lock().map_err(|_| unavailable())?;
@@ -361,6 +366,9 @@ pub(crate) async fn switch_runtime_organization(
     let mut result: HostOrganizationSwitchResult = decode_json(response).await?;
     target.ensure_active()?;
     let HostOrganizationSwitchResult::Switched { login } = &mut result else {
+        if matches!(result, HostOrganizationSwitchResult::Reauthenticate) {
+            session::clear(&app);
+        }
         return Ok(OrganizationSwitchReply {
             result,
             bootstrap: None,
@@ -399,6 +407,7 @@ pub(crate) async fn switch_runtime_organization(
         });
         previous_id
     };
+    session::save(&app, &bootstrap, target.context.local);
     updater.rebind_selection(&app, &previous_id, &binding_id);
     resources.clear_target_resources();
     browsers.close_cancelled();
@@ -423,7 +432,11 @@ pub(crate) async fn begin_runtime_connection(
     connection: State<'_, RuntimeConnection>,
     resources: State<'_, crate::native_resource::NativeResourceBridge>,
     browsers: State<'_, crate::browser_resource::BrowserResourceManager>,
+    clear_saved: Option<bool>,
 ) -> Result<String, ConnectionError> {
+    if clear_saved == Some(true) {
+        session::clear(&app);
+    }
     let id = updater
         .replace_connection(&app, || connection.begin())
         .await
@@ -516,6 +529,7 @@ pub(crate) async fn connect_runtime_target(
         normalized.is_none(),
         local_proof,
     )?;
+    session::save(&app, &bootstrap, normalized.is_none());
     let warning = if let Some(origin) =
         normalized.filter(|_| bootstrap.capabilities.mode == HostMode::Personal)
     {
@@ -591,6 +605,8 @@ pub(crate) async fn refresh_runtime_connection(
     }.inspect_err(|error| {
         if error.code == "center_protocol_incompatible" {
             updater.require_update(&app, &binding_id);
+        } else if error.code == "authentication_required" {
+            session::clear(&app);
         }
     })?;
     connection.bind_with_proof(
@@ -599,6 +615,7 @@ pub(crate) async fn refresh_runtime_connection(
         target.context.local,
         target.context.local_proof.clone(),
     )?;
+    session::save(&app, &bootstrap, target.context.local);
     browsers.close_cancelled();
     Ok(bootstrap)
 }
@@ -629,18 +646,146 @@ pub(crate) struct RestoredConnection {
     binding_id: String,
     target_kind: &'static str,
 }
-/// WebView 刷新复用进程内的普通 Token；应用退出即消失，不从磁盘恢复企业登录。
+/// WebView 刷新复用进程内的连接；应用重启或更新后，从私有会话记录自动恢复尚未失效的登录。
 #[tauri::command]
-pub(crate) fn restore_runtime_connection(
+pub(crate) async fn restore_runtime_connection(
+    app: AppHandle,
+    updater: State<'_, crate::desktop_update::DesktopUpdater>,
     connection: State<'_, RuntimeConnection>,
+    local: State<'_, RuntimeBootstrapCoordinator>,
+    allow_disk_restore: Option<bool>,
 ) -> Result<Option<RestoredConnection>, ConnectionError> {
-    let selected = connection.selected.lock().map_err(|_| unavailable())?;
-    Ok(selected.as_ref().and_then(|value| {
-        value.context.as_ref().map(|context| RestoredConnection {
-            bootstrap: context.bootstrap.clone(),
-            binding_id: value.id.clone(),
-            target_kind: if context.local { "local" } else { "remote" },
-        })
+    {
+        let selected = connection.selected.lock().map_err(|_| unavailable())?;
+        if let Some(value) = selected.as_ref() {
+            if let Some(context) = value.context.as_ref() {
+                return Ok(Some(RestoredConnection {
+                    bootstrap: context.bootstrap.clone(),
+                    binding_id: value.id.clone(),
+                    target_kind: if context.local { "local" } else { "remote" },
+                }));
+            }
+            if allow_disk_restore != Some(true) {
+                return Ok(None);
+            }
+        }
+    }
+
+    let Some(saved) = session::load(&app) else {
+        return Ok(None);
+    };
+
+    let permit = updater
+        .lifecycle_permit()
+        .await
+        .map_err(|_| failure("desktop_update_installing", "正在安装更新，请稍候。"))?;
+    let is_local = saved.target == session::SavedTarget::Local;
+    let management = if is_local {
+        match local.bootstrap().await {
+            Ok(bootstrap) => Some(bootstrap),
+            Err(_) => return Ok(None),
+        }
+    } else {
+        None
+    };
+    drop(permit);
+
+    let origin = match (&management, saved.origin.as_deref()) {
+        (Some(local_bootstrap), _) => local_bootstrap.base_url.clone(),
+        (None, Some(remote_origin)) => match normalize_origin(remote_origin) {
+            Ok(normalized) => normalized,
+            Err(_) => {
+                session::clear(&app);
+                return Ok(None);
+            }
+        },
+        (None, None) => {
+            session::clear(&app);
+            return Ok(None);
+        }
+    };
+    let Ok(capabilities) = discover(&origin).await else {
+        return Ok(None);
+    };
+    if capabilities.mode != saved.mode {
+        session::clear(&app);
+        return Ok(None);
+    }
+
+    let local_proof = management.as_ref().map(|value| value.access_token.clone());
+    let bootstrap = if is_local && capabilities.mode == HostMode::Personal {
+        management.clone().ok_or_else(unavailable)?
+    } else {
+        let Some(token) = saved.access_token.as_deref() else {
+            session::clear(&app);
+            return Ok(None);
+        };
+        match verify_remote(&origin, token).await {
+            Ok(bootstrap) => bootstrap,
+            Err(error) if error.code == "authentication_required" => {
+                session::clear(&app);
+                return Ok(None);
+            }
+            Err(error) if error.code == "center_protocol_incompatible" => {
+                if allow_disk_restore != Some(true) && connection.has_selection()? {
+                    return Ok(None);
+                }
+                let binding_id = updater
+                    .replace_connection(&app, || connection.begin())
+                    .await
+                    .map_err(|_| failure("desktop_update_installing", "正在安装更新，请稍候。"))??;
+                let cancellation = connection.cancellation(&binding_id)?;
+                updater
+                    .prepare(
+                        &app,
+                        binding_id.clone(),
+                        &origin,
+                        &capabilities,
+                        management,
+                        cancellation,
+                    )
+                    .await;
+                updater.require_update(&app, &binding_id);
+                return Err(error);
+            }
+            Err(_) => return Ok(None),
+        }
+    };
+
+    if allow_disk_restore != Some(true) && connection.has_selection()? {
+        return Ok(None);
+    }
+    let binding_id = updater
+        .replace_connection(&app, || connection.begin())
+        .await
+        .map_err(|_| failure("desktop_update_installing", "正在安装更新，请稍候。"))??;
+    let cancellation = connection.cancellation(&binding_id)?;
+    updater
+        .prepare(
+            &app,
+            binding_id.clone(),
+            &origin,
+            &capabilities,
+            management,
+            cancellation,
+        )
+        .await;
+    let _permit = updater
+        .lifecycle_permit()
+        .await
+        .map_err(|_| failure("desktop_update_installing", "正在安装更新，请稍候。"))?;
+    if updater.update_required(&binding_id) {
+        return Err(failure(
+            "center_protocol_incompatible",
+            "需要更新后继续使用。",
+        ));
+    }
+    connection.bind_with_proof(&binding_id, bootstrap.clone(), is_local, local_proof)?;
+    session::save(&app, &bootstrap, is_local);
+    Ok(Some(RestoredConnection {
+        bootstrap,
+        binding_id,
+        target_kind: if is_local { "local" } else { "remote" },
     }))
 }
 

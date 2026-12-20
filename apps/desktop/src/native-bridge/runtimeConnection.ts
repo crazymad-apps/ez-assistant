@@ -9,9 +9,11 @@ export function captureRuntimeBinding(): string | null { return binding_id; }
 export function clearRuntimeBinding(): void { binding_id = null; }
 
 /** 原生凭据不在 UI 中持久化；该不透明标识只用于拒绝旧请求。 */
-export async function beginRuntimeConnection(): Promise<string> {
+export async function beginRuntimeConnection(options?: Readonly<{ clearSaved?: boolean }>): Promise<string> {
   binding_id = null;
-  return invoke<string>("begin_runtime_connection");
+  return options?.clearSaved
+    ? invoke<string>("begin_runtime_connection", { clearSaved: true })
+    : invoke<string>("begin_runtime_connection");
 }
 export async function connectRuntimeTarget(
   binding: string, origin: string | null, password: string, remember: boolean, username = "",
@@ -58,8 +60,10 @@ export function probeRuntimeTarget(origin: string): Promise<RuntimeHostCapabilit
 export function prepareDesktopUpdate(binding: string, origin: string | null): Promise<void> {
   return invoke("prepare_desktop_update", { bindingId: binding, origin });
 }
-export async function restoreRuntimeConnection(): Promise<RuntimeBootstrap | null> {
-  return invoke("restore_runtime_connection");
+export async function restoreRuntimeConnection(options?: Readonly<{ allowDiskRestore?: boolean }>): Promise<RuntimeBootstrap | null> {
+  return options?.allowDiskRestore
+    ? invoke("restore_runtime_connection", { allowDiskRestore: true })
+    : invoke("restore_runtime_connection");
 }
 
 /** 本机 IPC 投影；保存值来自 HostAccessStatus，运行中身份不能用于覆盖编辑值。 */

@@ -6,10 +6,10 @@ import type { RuntimeBootstrap } from "../../src/native-bridge/runtimeBootstrap"
 const native = vi.hoisted(() => ({
   desktop: true,
   manage: vi.fn(), restart: vi.fn(),
-  local: vi.fn<() => Promise<RuntimeBootstrap>>(), begin: vi.fn<() => Promise<string>>(),
+  local: vi.fn<() => Promise<RuntimeBootstrap>>(), begin: vi.fn<(options?: Readonly<{ clearSaved?: boolean }>) => Promise<string>>(),
   upgrade: vi.fn<() => Promise<RuntimeBootstrap>>(), prepare: vi.fn(async () => undefined),
   connect: vi.fn<(binding: string, origin: string | null, password: string, remember: boolean) => Promise<{ bootstrap: RuntimeBootstrap; warning: string | null }>>(),
-  activate: vi.fn(), clear: vi.fn(), restore: vi.fn(async (): Promise<RuntimeBootstrap | null> => null),
+  activate: vi.fn(), clear: vi.fn(), restore: vi.fn<(options?: Readonly<{ allowDiskRestore?: boolean }>) => Promise<RuntimeBootstrap | null>>(async () => null),
 }));
 const update = vi.hoisted(() => ({ read: vi.fn(), listen: vi.fn(), start: vi.fn(), cancel: vi.fn() }));
 vi.mock("../../src/native-bridge/desktopUpdate", () => ({ readDesktopUpdate: update.read, listenDesktopUpdate: update.listen, startDesktopUpdate: update.start, cancelDesktopUpdate: update.cancel }));
@@ -648,6 +648,53 @@ describe("network failures preserve authentication", () => {
     await entry.connectDesktop(null, "", false);
     runInAction(() => { entry.current!.local_connection.state = "stopping_runtime"; });
     expect(entry.phase).toBe("entry");
+    entry.dispose();
+  });
+
+  it("syncs restored remote target metadata and clears saved session on explicit logout or auth expiry", async () => {
+    const restored: RuntimeBootstrap = {
+      ...bootstrap("https://remote.example:7240"),
+      target_kind: "remote",
+      binding_id: "restored-binding",
+      capabilities: { ...bootstrap("https://remote.example:7240").capabilities, mode: "enterprise" },
+    };
+    native.restore.mockResolvedValueOnce(restored);
+    const entry = new ApplicationConnectionStore(new RootStore());
+    await entry.initialize();
+    expect(entry.phase).toBe("workspace");
+    expect(entry.target).toBe("remote");
+    expect(entry.address).toBe("https://remote.example:7240");
+    expect(entry.mode).toBe("enterprise");
+    expect(native.begin).not.toHaveBeenCalled();
+
+    // Auth expiry clears saved session.
+    runInAction(() => { entry.current!.local_connection.last_error_code = "authentication_required"; });
+    expect(native.begin).toHaveBeenLastCalledWith({ clearSaved: true });
+
+    // Re-enter and explicitly sign out -> clears saved session as well.
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ local_ended: true, center_revocation_confirmed: true }), { status: 200, headers: { "Content-Type": "application/json" } })));
+    await entry.connectDesktop(null, "", false);
+    native.begin.mockClear();
+    entry.requestLogout();
+    await entry.signOut(true);
+    expect(native.begin).toHaveBeenCalledWith({ clearSaved: true });
+    expect(entry.phase).toBe("entry");
+    entry.dispose();
+  });
+
+  it("restores saved session automatically after manual local runtime upgrade", async () => {
+    const entry = new ApplicationConnectionStore(new RootStore());
+    native.local.mockRejectedValueOnce({ code: "runtime_upgrade_required", message: "需要完成本机更新" });
+    await entry.initialize();
+    await vi.waitFor(() => expect(entry.local_state).toBe("upgrade_required"));
+
+    const upgraded = bootstrap("http://local");
+    native.upgrade.mockResolvedValueOnce(upgraded);
+    native.restore.mockResolvedValueOnce({ ...upgraded, target_kind: "local", binding_id: "after-upgrade" });
+    await entry.upgradeAndRestoreLocal();
+    expect(native.upgrade).toHaveBeenCalledOnce();
+    expect(native.restore).toHaveBeenLastCalledWith({ allowDiskRestore: true });
+    expect(entry.phase).toBe("workspace");
     entry.dispose();
   });
 });
