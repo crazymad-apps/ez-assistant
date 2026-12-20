@@ -107,9 +107,9 @@ with zipfile.ZipFile(sys.argv[3],'w') as z:
     cards.last().boundingBox(),
     copy.boundingBox(),
   ]);
-  expect(reply_bounds!.y + reply_bounds!.height).toBeLessThanOrEqual(first_bounds!.y);
   expect(first_bounds!.y + first_bounds!.height).toBeLessThanOrEqual(second_bounds!.y);
-  expect(second_bounds!.y + second_bounds!.height).toBeLessThanOrEqual(copy_bounds!.y);
+  expect(second_bounds!.y + second_bounds!.height).toBeLessThanOrEqual(reply_bounds!.y);
+  expect(reply_bounds!.y + reply_bounds!.height).toBeLessThanOrEqual(copy_bounds!.y);
   const initial_viewport = page.viewportSize()!;
   const iframe = card.locator('iframe[title="应用界面"]');
   const body = frame(0).locator('body');

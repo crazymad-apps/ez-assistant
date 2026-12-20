@@ -58,6 +58,7 @@ impl VolatileRuntimeStore {
                     run_id: card.run_id,
                     anchor_message_id: assistant_protocol::MessageId::new(anchor.as_str())
                         .map_err(|_| conflict("card anchor invalid"))?,
+                    tool_call_id: Some(card.tool_call_id.clone()),
                     title: card.title,
                     source: card.source,
                     position: state.next_card_position,

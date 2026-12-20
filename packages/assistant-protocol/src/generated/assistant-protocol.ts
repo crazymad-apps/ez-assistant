@@ -2240,7 +2240,7 @@ export type MessageCardSource = { "type": "plugin", name: string, entry_id: stri
 /**
  * 查询只返回位置与展示身份；HTML、初始数据、私有结果和快照仅在受权挂载时读取。
  */
-export type MessageCardSummary = { card_id: string, owner: ConversationOwner, run_id: RunId | null, anchor_message_id: MessageId, title: string, source: MessageCardSource, position: number, snapshot_revision: number, inherited: boolean, awaiting_interaction: boolean, };
+export type MessageCardSummary = { card_id: string, owner: ConversationOwner, run_id: RunId | null, anchor_message_id: MessageId, tool_call_id: ToolCallId | null, title: string, source: MessageCardSource, position: number, snapshot_revision: number, inherited: boolean, awaiting_interaction: boolean, };
 
 /**
  * 用户对助手消息的反馈。

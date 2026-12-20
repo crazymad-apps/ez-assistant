@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
-use crate::{ConversationOwner, McpServerTarget, McpUiResource, MessageId, RunId};
+use crate::{ConversationOwner, McpServerTarget, McpUiResource, MessageId, RunId, ToolCallId};
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
 #[ts(export_to = "assistant-protocol.ts")]
@@ -31,6 +31,8 @@ pub struct MessageCardSummary {
     pub owner: ConversationOwner,
     pub run_id: Option<RunId>,
     pub anchor_message_id: MessageId,
+    #[serde(default)]
+    pub tool_call_id: Option<ToolCallId>,
     pub title: String,
     pub source: MessageCardSource,
     pub position: u64,

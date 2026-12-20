@@ -24,7 +24,7 @@ struct Payload {
 }
 
 const SUMMARY_COLUMNS: &str =
-    "position,card_id,run_id,anchor_message_id,title,source_json,snapshot_revision,inherited";
+    "position,card_id,run_id,anchor_message_id,tool_call_id,title,source_json,snapshot_revision,inherited";
 
 /// 目标 Session 尚未提交；只复制保留正文/子历史的卡片与最新快照，不继承页面实例或执行身份。
 pub(super) fn copy_for_fork(
@@ -253,6 +253,7 @@ type SummaryRow = (
     String,
     String,
     String,
+    String,
     i64,
     bool,
 );
@@ -267,6 +268,7 @@ fn read_summary_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SummaryRow> {
         row.get(5)?,
         row.get(6)?,
         row.get(7)?,
+        row.get(8)?,
     ))
 }
 
@@ -282,12 +284,16 @@ fn summary(row: SummaryRow, owner: ConversationOwner) -> StorageResult<MessageCa
             .map_err(|_| invalid_data("card run invalid"))?,
         anchor_message_id: assistant_protocol::MessageId::new(row.3)
             .map_err(|_| invalid_data("card anchor invalid"))?,
-        title: row.4,
-        source: serde_json::from_str(&row.5)
+        tool_call_id: Some(
+            assistant_protocol::ToolCallId::new(row.4)
+                .map_err(|_| invalid_data("card call invalid"))?,
+        ),
+        title: row.5,
+        source: serde_json::from_str(&row.6)
             .map_err(|e| internal_error("card source invalid", e))?,
-        snapshot_revision: u64::try_from(row.6)
+        snapshot_revision: u64::try_from(row.7)
             .map_err(|_| invalid_data("card revision invalid"))?,
-        inherited: row.7,
+        inherited: row.8,
         awaiting_interaction: false,
     })
 }
@@ -299,7 +305,7 @@ fn read_card(
 ) -> StorageResult<Option<StoredMessageCard>> {
     let (session, child) = message_card_owner(owner);
     let sql = format!(
-        "SELECT {SUMMARY_COLUMNS},receipt_id,tool_call_id,payload_json,snapshot_schema,snapshot_json FROM message_cards WHERE session_id=?1 AND child_key=?2 AND card_id=?3"
+        "SELECT {SUMMARY_COLUMNS},receipt_id,payload_json,snapshot_schema,snapshot_json FROM message_cards WHERE session_id=?1 AND child_key=?2 AND card_id=?3"
     );
     let row = connection
         .query_row(
@@ -312,7 +318,6 @@ fn read_card(
             |row| {
                 Ok((
                     read_summary_row(row)?,
-                    row.get::<_, String>(8)?,
                     row.get::<_, String>(9)?,
                     row.get::<_, String>(10)?,
                     row.get::<_, Option<String>>(11)?,
@@ -322,7 +327,7 @@ fn read_card(
         )
         .optional()
         .map_err(|e| internal_error("card could not be read", e))?;
-    row.map(|(record, receipt, call, payload, schema, json)| {
+    row.map(|(record, receipt, payload, schema, json)| {
         let payload: Payload = serde_json::from_str(&payload)
             .map_err(|e| internal_error("card payload invalid", e))?;
         let snapshot = match (schema, json) {
@@ -334,11 +339,15 @@ fn read_card(
             (None, None) => None,
             _ => return Err(invalid_data("snapshot binding invalid")),
         };
+        let card_summary = summary(record, owner.clone())?;
+        let tool_call_id = card_summary
+            .tool_call_id
+            .clone()
+            .ok_or_else(|| invalid_data("card call invalid"))?;
         Ok(StoredMessageCard {
-            summary: summary(record, owner.clone())?,
+            summary: card_summary,
             receipt_id: receipt,
-            tool_call_id: assistant_protocol::ToolCallId::new(call)
-                .map_err(|_| invalid_data("card call invalid"))?,
+            tool_call_id,
             arguments: payload.arguments,
             tool_result: payload.tool_result,
             source_fingerprint: payload.source_fingerprint,

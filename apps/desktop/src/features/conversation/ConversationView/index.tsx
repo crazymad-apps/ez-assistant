@@ -35,7 +35,7 @@ import { attachLiveTurn, groupConversationTurns, type ConversationRow } from "./
 import { EmptyConversation, UserMessage } from "./MessageViews";
 import { ProcessingTurn } from "./ProcessingTurn";
 import { ConversationNavigation } from "./ConversationNavigation";
-import { MessageCards } from '../../message-cards';
+import { useMessageCards, type MessageCardsQuery } from '../../message-cards';
 import { createQuotedTextSnapshot, quoteSourceRange } from "../quoteSelection";
 import { ConversationMarkdownContent } from "../../resource-workspace/ConversationMarkdownContent";
 import { isPreviewableResource } from "../../resource-workspace/ResourceWorkspaceStore";
@@ -549,32 +549,55 @@ export const ConversationView = observer(function ConversationView({ navigation_
             source_session={store.projection.sessionSummary(sourceSessionId(row.message.source))}
           />
         )
-      : (
-          <div className={styles.turn_with_tasks} key={`${history?.generation}:${row.key}`}>
-            <ProcessingTurn
-              cards={owner && !rows.slice(row_index + 1).some((next) =>
-                next.type === 'assistant_turn' && (child_task_id !== null || (row.run_id !== null && next.run_id === row.run_id)))
-                ? <MessageCards owner={owner} run_id={row.run_id} message_ids={row.messages.map(message => message.message_id)} />
-                : null}
-              child_tasks={!child_task_id && row.run_id
-                ? child_task_items.filter((item) => item.task.parent_run_id === row.run_id)
-                : []}
-              live_run={row.live_run ?? null}
-              task={child_task_id ? child_view?.task.task : undefined}
-              reveal_message_id={reveal_message_id}
-              awaiting_approval={child_task_id ? Boolean(child_view?.approval_ids.length) : session_view?.approvals?.items.some((approval) => approval.run_id === row.run_id)}
-              awaiting_feedback={!child_task_id && !!session_id && store.feedback.waiting(session_id)?.run_id === row.run_id}
-              messages={row.messages}
-              on_child_open={!child_task_id && session_id
-                ? (item) => void store.openChildTask(session_id, item.task.child_task_id)
-                : undefined}
-              onFork={setForkPoint}
-              show_fork={session?.role !== "controller"}
-              onLiveToolClick={openLiveToolDetail}
-              onToolClick={openToolDetail}
-            />
-          </div>
-        ); })
+      : (() => {
+          const is_last_segment_for_run = !rows.slice(row_index + 1).some((next) =>
+            next.type === 'assistant_turn' && (child_task_id !== null || (row.run_id !== null && next.run_id === row.run_id)));
+          const earlier_same_run_message_ids = !child_task_id && row.run_id !== null
+            ? rows
+                .slice(0, row_index)
+                .flatMap((previous) =>
+                  previous.type === 'assistant_turn' && previous.run_id === row.run_id
+                    ? previous.messages.map((message) => message.message_id)
+                    : [],
+                )
+            : [];
+          const message_ids = row.messages.map((message) => message.message_id);
+          const cards_query: MessageCardsQuery | null = !owner
+            ? null
+            : is_last_segment_for_run
+              ? {
+                  owner,
+                  run_id: row.run_id,
+                  message_ids,
+                  ...(earlier_same_run_message_ids.length > 0 ? { exclude_message_ids: earlier_same_run_message_ids } : {}),
+                }
+              : child_task_id === null && message_ids.length > 0
+                ? { owner, run_id: null, message_ids }
+                : null;
+          return (
+            <div className={styles.turn_with_tasks} key={`${history?.generation}:${row.key}`}>
+              <ConversationTurnRow
+                cards_query={cards_query}
+                child_tasks={!child_task_id && row.run_id
+                  ? child_task_items.filter((item) => item.task.parent_run_id === row.run_id)
+                  : []}
+                live_run={row.live_run ?? null}
+                task={child_task_id ? child_view?.task.task : undefined}
+                reveal_message_id={reveal_message_id}
+                awaiting_approval={child_task_id ? Boolean(child_view?.approval_ids.length) : session_view?.approvals?.items.some((approval) => approval.run_id === row.run_id)}
+                awaiting_feedback={!child_task_id && !!session_id && store.feedback.waiting(session_id)?.run_id === row.run_id}
+                messages={row.messages}
+                on_child_open={!child_task_id && session_id
+                  ? (item) => void store.openChildTask(session_id, item.task.child_task_id)
+                  : undefined}
+                onFork={setForkPoint}
+                show_fork={session?.role !== "controller"}
+                onLiveToolClick={openLiveToolDetail}
+                onToolClick={openToolDetail}
+              />
+            </div>
+          );
+        })(); })
   );
 
   function editReason(message: UserMessageSnapshot): string | undefined {
@@ -793,6 +816,24 @@ export const ConversationView = observer(function ConversationView({ navigation_
       )}
       </PresenceBoundary>
     </div>
+  );
+});
+
+const ConversationTurnRow = observer(function ConversationTurnRow(
+  props: Readonly<
+    Omit<Parameters<typeof ProcessingTurn>[0], "cards" | "card_items" | "card_owner" | "render_card"> & {
+      cards_query: MessageCardsQuery | null;
+    }
+  >,
+) {
+  const { cards_query, ...turn_props } = props;
+  const card_items = useMessageCards(cards_query);
+  return (
+    <ProcessingTurn
+      {...turn_props}
+      card_items={cards_query ? card_items : null}
+      card_owner={cards_query?.owner ?? null}
+    />
   );
 });
 
