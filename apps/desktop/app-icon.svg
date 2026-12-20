@@ -1,27 +1,96 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
-  <title id="title">EZ Assistant</title>
-  <desc id="desc">A quiet rocket-shaped void inside a planet on a restrained black app-icon plate.</desc>
+  <title id="title">Moki</title>
+  <desc id="desc">Moki matte cream IP symbol on a forest-sage app icon plate.</desc>
 
   <defs>
-    <linearGradient id="plate" x1="112" y1="76" x2="408" y2="448" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#181818" />
-      <stop offset="0.55" stop-color="#0C0C0C" />
-      <stop offset="1" stop-color="#050505" />
+    <linearGradient id="moki-plate" x1="72" y1="48" x2="440" y2="464" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4D785B" />
+      <stop offset="52%" stop-color="#3B6047" />
+      <stop offset="100%" stop-color="#274230" />
     </linearGradient>
 
-    <mask id="quiet-cutout" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
-      <rect width="512" height="512" fill="white" />
-      <path
-        d="M256 150C222 188 207 233 218 279L188 313Q177 328 199 332L230 328L248 362Q256 377 264 362L282 328L313 332Q335 328 324 313L294 279C305 233 290 188 256 150Z"
-        fill="black"
-      />
-      <circle cx="256" cy="226" r="19" fill="white" />
-      <circle cx="343" cy="188" r="9.5" fill="black" />
-    </mask>
+    <radialGradient id="moki-plate-glow" cx="35%" cy="22%" r="68%">
+      <stop offset="0%" stop-color="#86BA98" stop-opacity="0.30" />
+      <stop offset="55%" stop-color="#4D785B" stop-opacity="0.06" />
+      <stop offset="100%" stop-color="#1E3425" stop-opacity="0" />
+    </radialGradient>
+
+    <clipPath id="moki-sculpt-clip">
+      <path d="M 0 -50 C 31 -50, 45.8 -37.5, 46.6 -7 C 46.8 2, 47.4 7, 51.2 15.5 C 54.6 23, 55.2 29.5, 51.8 33 C 48.8 36, 45.2 34.2, 43.8 30.8 C 40.8 44.5, 27.5 50, 0 50 C -27.5 50, -40.8 44.5, -43.8 30.8 C -45.2 34.2, -48.8 36, -51.8 33 C -55.2 29.5, -54.6 23, -51.2 15.5 C -47.4 7, -46.8 2, -46.6 -7 C -45.8 -37.5, -31 -50, 0 -50 Z" />
+    </clipPath>
+
+    <radialGradient id="moki-cream-main" cx="63%" cy="24%" fx="66%" fy="20%" r="83%">
+      <stop offset="0%" stop-color="#FCF4E3" />
+      <stop offset="22%" stop-color="#F8E9D0" />
+      <stop offset="50%" stop-color="#F0DEC2" />
+      <stop offset="76%" stop-color="#E5CEAE" />
+      <stop offset="93%" stop-color="#DAC09B" />
+      <stop offset="100%" stop-color="#D0B28A" />
+    </radialGradient>
+
+    <radialGradient id="moki-matte-dome" cx="55%" cy="19%" r="40%">
+      <stop offset="0%" stop-color="#FFFDF8" stop-opacity="0.58" />
+      <stop offset="55%" stop-color="#FCF2DF" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#FCF2DF" stop-opacity="0" />
+    </radialGradient>
+
+    <linearGradient id="moki-belly-ao" x1="65%" y1="14%" x2="18%" y2="98%">
+      <stop offset="0%" stop-color="#FFF8EB" stop-opacity="0" />
+      <stop offset="53%" stop-color="#E5CEAE" stop-opacity="0.14" />
+      <stop offset="83%" stop-color="#D2B48C" stop-opacity="0.46" />
+      <stop offset="100%" stop-color="#BF9C70" stop-opacity="0.72" />
+    </linearGradient>
+
+    <radialGradient id="moki-teal-3d" cx="40%" cy="27%" fx="36%" fy="23%" r="85%">
+      <stop offset="0%" stop-color="#C4E6D1" />
+      <stop offset="36%" stop-color="#A1D7BE" />
+      <stop offset="72%" stop-color="#86C9B1" />
+      <stop offset="100%" stop-color="#6AA891" />
+    </radialGradient>
+
+    <linearGradient id="moki-foot-l" x1="52%" y1="0%" x2="48%" y2="100%">
+      <stop offset="0%" stop-color="#B39066" />
+      <stop offset="34%" stop-color="#D5B68E" />
+      <stop offset="68%" stop-color="#E8D0AF" />
+      <stop offset="100%" stop-color="#BD9C73" />
+    </linearGradient>
+
+    <linearGradient id="moki-foot-r" x1="52%" y1="0%" x2="48%" y2="100%">
+      <stop offset="0%" stop-color="#B69368" />
+      <stop offset="32%" stop-color="#DCBE97" />
+      <stop offset="66%" stop-color="#EFE0C4" />
+      <stop offset="100%" stop-color="#C3A278" />
+    </linearGradient>
+
+    <linearGradient id="moki-eye-3d" x1="35%" y1="0%" x2="65%" y2="100%">
+      <stop offset="0%" stop-color="#284447" />
+      <stop offset="32%" stop-color="#1A3437" />
+      <stop offset="100%" stop-color="#0E2022" />
+    </linearGradient>
+
+    <radialGradient id="moki-shadow-wide" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#14261A" stop-opacity="0.46" />
+      <stop offset="52%" stop-color="#1B3223" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#1B3223" stop-opacity="0" />
+    </radialGradient>
   </defs>
 
-  <!-- 81.25% optical plate with a 9.375% transparent Dock safe area. -->
-  <rect x="48" y="48" width="416" height="416" rx="92" fill="url(#plate)" />
+  <rect x="48" y="48" width="416" height="416" rx="92" fill="url(#moki-plate)" />
+  <rect x="48" y="48" width="416" height="416" rx="92" fill="url(#moki-plate-glow)" />
 
-  <circle cx="256" cy="256" r="140" fill="#F5F5F1" mask="url(#quiet-cutout)" />
+  <g transform="translate(256 258) scale(2.42) translate(-90 -99)">
+    <ellipse cx="90" cy="156.5" rx="46" ry="7.5" fill="url(#moki-shadow-wide)" />
+    <path d="M 60 132 C 58.5 141, 59.5 150, 66.5 153.2 C 73.5 156.2, 83.5 154, 85.8 148 C 87.2 143.5, 86.5 137, 85.5 132 Z" fill="url(#moki-foot-l)" />
+    <path d="M 94.5 132 C 93.5 137, 92.8 143.5, 94.2 148 C 96.5 154, 106.5 156.2, 113.5 153.2 C 120.5 150, 121.5 141, 120 132 Z" fill="url(#moki-foot-r)" />
+    <g transform="translate(90 93)">
+      <path d="M 0 -50 C 31 -50, 45.8 -37.5, 46.6 -7 C 46.8 2, 47.4 7, 51.2 15.5 C 54.6 23, 55.2 29.5, 51.8 33 C 48.8 36, 45.2 34.2, 43.8 30.8 C 40.8 44.5, 27.5 50, 0 50 C -27.5 50, -40.8 44.5, -43.8 30.8 C -45.2 34.2, -48.8 36, -51.8 33 C -55.2 29.5, -54.6 23, -51.2 15.5 C -47.4 7, -46.8 2, -46.6 -7 C -45.8 -37.5, -31 -50, 0 -50 Z" fill="url(#moki-cream-main)" />
+      <path d="M 0 -50 C 31 -50, 45.8 -37.5, 46.6 -7 C 46.8 2, 47.4 7, 51.2 15.5 C 54.6 23, 55.2 29.5, 51.8 33 C 48.8 36, 45.2 34.2, 43.8 30.8 C 40.8 44.5, 27.5 50, 0 50 C -27.5 50, -40.8 44.5, -43.8 30.8 C -45.2 34.2, -48.8 36, -51.8 33 C -55.2 29.5, -54.6 23, -51.2 15.5 C -47.4 7, -46.8 2, -46.6 -7 C -45.8 -37.5, -31 -50, 0 -50 Z" fill="url(#moki-matte-dome)" />
+      <path d="M 0 -50 C 31 -50, 45.8 -37.5, 46.6 -7 C 46.8 2, 47.4 7, 51.2 15.5 C 54.6 23, 55.2 29.5, 51.8 33 C 48.8 36, 45.2 34.2, 43.8 30.8 C 40.8 44.5, 27.5 50, 0 50 C -27.5 50, -40.8 44.5, -43.8 30.8 C -45.2 34.2, -48.8 36, -51.8 33 C -55.2 29.5, -54.6 23, -51.2 15.5 C -47.4 7, -46.8 2, -46.6 -7 C -45.8 -37.5, -31 -50, 0 -50 Z" fill="url(#moki-belly-ao)" />
+      <g clip-path="url(#moki-sculpt-clip)">
+        <path d="M 1.5 -52 H 54 V -11.5 C 37 -25.5, 19.5 -39.5, 1.5 -52 Z" fill="url(#moki-teal-3d)" />
+      </g>
+      <rect x="-17.7" y="-14.7" width="8.4" height="16.4" rx="4.2" fill="url(#moki-eye-3d)" />
+      <rect x="11.4" y="-14.7" width="8.2" height="16.4" rx="4.1" fill="url(#moki-eye-3d)" />
+    </g>
+  </g>
 </svg>

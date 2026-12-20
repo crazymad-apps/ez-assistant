@@ -1,0 +1,22 @@
+.wordmark {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  color: var(--ez-text);
+  line-height: 0;
+  user-select: none;
+
+  svg {
+    display: block;
+    width: auto;
+    height: 100%;
+    overflow: visible;
+  }
+}
+
+.character {
+  display: block;
+  flex: 0 0 auto;
+  object-fit: contain;
+  user-select: none;
+}

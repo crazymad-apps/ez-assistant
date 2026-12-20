@@ -74,8 +74,8 @@ export type AppearancePreferences = Readonly<{
 
 export const DEFAULT_APPEARANCE_PREFERENCES: AppearancePreferences = Object.freeze({
   mode: "system",
-  light_theme_id: "default_light",
-  dark_theme_id: "default_dark",
+  light_theme_id: "moki_light",
+  dark_theme_id: "moki_dark",
   accent_preset: "theme",
   custom_accent_hex: "#f97316",
   font_size: "md",
@@ -282,8 +282,8 @@ export function defaultsFromTheme(theme_id: AppearanceThemeId): AppearancePrefer
   return {
     ...DEFAULT_APPEARANCE_PREFERENCES,
     mode: color_mode,
-    light_theme_id: color_mode === "light" ? theme_id : "default_light",
-    dark_theme_id: color_mode === "dark" ? theme_id : "default_dark",
+    light_theme_id: color_mode === "light" ? theme_id : "moki_light",
+    dark_theme_id: color_mode === "dark" ? theme_id : "moki_dark",
   };
 }
 

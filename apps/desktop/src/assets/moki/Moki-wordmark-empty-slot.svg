@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 424 190" role="img" aria-label="Moki wordmark with empty o slot while Moki wanders">
+  <title>Moki wordmark empty slot (M _ k i)</title>
+  <!-- Identical M, k, i coordinates to Moki-wordmark.svg (424x190) for zero-jitter break-out & tuck-in -->
+  <g id="wordmark-letters" fill="none" stroke="#303331" stroke-width="18" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 34 145 V 41 L 81 101 L 128 41 V 145"/>
+    <path d="M 299 145 V 40 M 304 107 L 348 74 M 316 99 L 355 145"/>
+    <path d="M 388 85 V 145"/>
+  </g>
+  <circle cx="388" cy="51" r="11" fill="#303331"/>
+  <!-- Faint resting footprint pad shadow inside the o gap while Moki is away -->
+  <ellipse id="moki-slot-resting-pad" cx="213.5" cy="154.5" rx="34" ry="5" fill="#CFC6B4" opacity="0.24"/>
+</svg>

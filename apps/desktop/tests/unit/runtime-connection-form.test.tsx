@@ -1,9 +1,12 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { runInAction } from "mobx";
 import { describe, expect, it, vi } from "vitest";
 import { ApplicationConnectionStore } from "../../src/features/runtime-access/ApplicationConnectionStore";
+import { DesktopEntryPage } from "../../src/features/runtime-access/DesktopEntryPage";
 import { RuntimeConnectionForm } from "../../src/features/runtime-access/RuntimeConnectionForm";
 import { WebLoginPage } from "../../src/features/runtime-access/WebLoginPage";
+import { AppearanceProvider } from "../../src/stores/AppearanceContext";
+import { AppearanceStore } from "../../src/stores/AppearanceStore";
 import { RootStore } from "../../src/stores/RootStore";
 
 vi.mock("@tauri-apps/api/core", async (importOriginal) => ({
@@ -131,6 +134,152 @@ describe("Runtime switch form", () => {
     fireEvent.submit(view.container.querySelector("form")!);
     expect(connect).not.toHaveBeenCalled();
     view.unmount(); connection.dispose();
+  });
+
+  it("renders Moki 55/45 split-screen entry with interactive IP pose, theme switcher, and password visibility toggle", () => {
+    const connection = new ApplicationConnectionStore(new RootStore());
+    const appearance = new AppearanceStore();
+    runInAction(() => {
+      connection.phase = "entry";
+      connection.mode = "enterprise";
+      connection.local_state = "ready";
+    });
+    const view = render(
+      <AppearanceProvider store={appearance}>
+        <DesktopEntryPage connection={connection} />
+      </AppearanceProvider>,
+    );
+
+    expect(screen.getByRole("heading", { name: "懂你，也办得到。" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "登录 Moki" })).toBeVisible();
+    expect(view.container.querySelector('[data-moki-character="wave"]')).toBeInTheDocument();
+
+    // Password reveal toggle works cleanly without breaking form labels.
+    const pwd = screen.getByLabelText("账号密码");
+    expect(pwd).toHaveAttribute("type", "password");
+    fireEvent.click(screen.getByRole("button", { name: "显示密码" }));
+    expect(pwd).toHaveAttribute("type", "text");
+    fireEvent.click(screen.getByRole("button", { name: "隐藏密码" }));
+    expect(pwd).toHaveAttribute("type", "password");
+
+    // Clicking Moki cycles its interactive pose.
+    const mascotBtn = screen.getByRole("button", { name: "切换 Moki 展示动作与标语" });
+    fireEvent.click(mascotBtn);
+    expect(view.container.querySelector('[data-moki-character]')).not.toHaveAttribute("data-moki-character", "wave");
+
+    // Theme switch toggles between light and dark directly from the login page.
+    fireEvent.click(screen.getByRole("button", { name: "切换到深色外观" }));
+    expect(appearance.preset.color_mode).toBe("dark");
+    fireEvent.click(screen.getByRole("button", { name: "切换到浅色外观" }));
+    expect(appearance.preset.color_mode).toBe("light");
+
+    // Real connection states drive Moki's pose (e.g. organization selection -> present).
+    act(() => {
+      runInAction(() => {
+        connection.organization_selection = {
+          selection_token: "fixture-token",
+          organizations: [{ id: "org-1", name: "莫器实验室" }],
+        };
+      });
+    });
+    expect(screen.getByRole("heading", { name: "选择工作组织" })).toBeVisible();
+    expect(view.container.querySelector('[data-moki-character="present"]')).toBeInTheDocument();
+
+    view.unmount();
+    appearance.dispose();
+    connection.dispose();
+  });
+
+  it("reacts to password focus, password reveal peek, typing, and capability card clicks on the login stage", async () => {
+    const connection = new ApplicationConnectionStore(new RootStore());
+    const appearance = new AppearanceStore();
+    runInAction(() => {
+      connection.phase = "entry";
+      connection.mode = "enterprise";
+      connection.local_state = "ready";
+    });
+    const view = render(
+      <AppearanceProvider store={appearance}>
+        <DesktopEntryPage connection={connection} />
+      </AppearanceProvider>,
+    );
+
+    const stage = view.container.querySelector("[data-moki-mood]")!;
+    expect(stage).toHaveAttribute("data-moki-mood", "idle");
+
+    // 聚焦账号输入框 -> Moki 进入倾听注视态
+    const username = screen.getByLabelText("企业账号");
+    fireEvent.focus(username);
+    fireEvent.change(username, { target: { value: "luke" } });
+    expect(stage).toHaveAttribute("data-moki-mood", "typing");
+    expect(screen.getByText("认真听着呢，慢慢输不急～")).toBeInTheDocument();
+
+    // 聚焦密码输入框 -> Moki 害羞闭眼捂脸
+    const pwd = screen.getByLabelText("账号密码");
+    fireEvent.focus(pwd);
+    expect(stage).toHaveAttribute("data-moki-mood", "password-hidden");
+    expect(screen.getByText("捂住眼睛啦，绝对不偷看！")).toBeInTheDocument();
+
+    // 点击“显示密码” -> Moki 悄悄放下一只手偷瞄一眼
+    fireEvent.click(screen.getByRole("button", { name: "显示密码" }));
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+    });
+    expect(stage).toHaveAttribute("data-moki-mood", "password-peek");
+    expect(screen.getByText("咦，自己打开的哦？那我只瞄半眼～")).toBeInTheDocument();
+
+    // 切回隐藏密码 -> 重新乖乖闭眼
+    fireEvent.click(screen.getByRole("button", { name: "隐藏密码" }));
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+    });
+    expect(stage).toHaveAttribute("data-moki-mood", "password-hidden");
+
+    // 失焦后点击左侧能力卡片 -> 卡片高亮并触发 Moki 萌物悄悄话
+    fireEvent.blur(pwd);
+    expect(stage).toHaveAttribute("data-moki-mood", "idle");
+    const pillarBtn = screen.getByRole("button", { name: /本地隐私执行/ });
+    fireEvent.click(pillarBtn);
+    expect(pillarBtn).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("你的小秘密和文件都锁在本地，我嘴超严的！")).toBeInTheDocument();
+
+    view.unmount();
+    appearance.dispose();
+    connection.dispose();
+  });
+
+  it("autonomously switches Moki idle mood and thought at randomized intervals when untouched", () => {
+    vi.useFakeTimers();
+    const connection = new ApplicationConnectionStore(new RootStore());
+    const appearance = new AppearanceStore();
+    runInAction(() => {
+      connection.phase = "entry";
+      connection.mode = "enterprise";
+      connection.local_state = "ready";
+    });
+    const view = render(
+      <AppearanceProvider store={appearance}>
+        <DesktopEntryPage connection={connection} />
+      </AppearanceProvider>,
+    );
+
+    const stage = view.container.querySelector("[data-moki-idle-mood]")!;
+    const initialMood = stage.getAttribute("data-moki-idle-mood");
+    const initialText = screen.getByRole("status").textContent;
+
+    // 推进 4.5s（覆盖首轮随机区间 2.2s~4.2s），无需点击 Moki 应自主切换动作与内心独白
+    act(() => {
+      vi.advanceTimersByTime(4500);
+    });
+    const nextMood = stage.getAttribute("data-moki-idle-mood");
+    const nextText = screen.getByRole("status").textContent;
+    expect(nextText).not.toBe(initialText);
+    expect(nextMood).not.toBe(initialMood);
+
+    view.unmount();
+    appearance.dispose();
+    connection.dispose();
+    vi.useRealTimers();
   });
 
 });

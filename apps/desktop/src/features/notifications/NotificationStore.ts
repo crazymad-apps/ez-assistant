@@ -282,7 +282,7 @@ export class NotificationStore {
       }
       const close = await this.platform.show(
         crypto.randomUUID(),
-        'EZ Assistant 测试通知',
+        'Moki 测试通知',
         '点击返回应用。',
         () => {
           if (!this.#disposed) void this.platform.focus().catch(() => this.#failure('无法聚焦应用窗口。'));

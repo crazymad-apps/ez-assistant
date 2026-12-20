@@ -34,6 +34,7 @@ export class NavigationStore {
   target_device: string | null = null;
   selected_session_id: SessionId | null = null;
   selected_draft_key: NewSessionDraftKey | null = null;
+  draft_visit_id = 0;
   selected_child_task_id: ChildTaskId | null = null;
   list_mode: "active" | "archived" = "active";
   left_sidebar_open = true;
@@ -61,6 +62,7 @@ export class NavigationStore {
       target_device: observable,
       selected_session_id: observable,
       selected_draft_key: observable,
+      draft_visit_id: observable,
       selected_child_task_id: observable,
       list_mode: observable,
       left_sidebar_open: observable,
@@ -200,10 +202,17 @@ export class NavigationStore {
   }
 
   /** 选择一个纯客户端草稿；它不进入 Session 导航历史，也不伪造 Conversation location。 */
-  selectDraft(key: NewSessionDraftKey, target_device = this.target_device): void {
+  selectDraft(
+    key: NewSessionDraftKey,
+    target_device = this.target_device,
+    bump_visit = true,
+  ): void {
     this.target_device = target_device;
     this.selected_session_id = null;
     this.selected_draft_key = key;
+    if (bump_visit) {
+      this.draft_visit_id += 1;
+    }
     this.selected_child_task_id = null;
     this.conversation_anchor_message_id = null;
   }

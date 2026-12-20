@@ -12,3 +12,7 @@ export function useAppearance(): AppearanceStore {
   if (!store) throw new Error('AppearanceProvider is missing');
   return store;
 }
+
+export function useOptionalAppearance(): AppearanceStore | null {
+  return useContext(AppearanceContext);
+}

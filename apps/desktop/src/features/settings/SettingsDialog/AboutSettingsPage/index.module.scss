@@ -15,11 +15,9 @@
   text-align: center;
 }
 
-.logo {
-  display: block;
-  width: 56px;
-  height: 56px;
-  flex: 0 0 auto;
+.wordmark {
+  display: inline-flex;
+  margin-bottom: 2px;
 }
 
 .brand_copy {

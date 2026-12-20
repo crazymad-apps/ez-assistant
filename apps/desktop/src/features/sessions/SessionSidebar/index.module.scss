@@ -20,7 +20,7 @@
   min-height: 42px;
   align-items: center;
   justify-content: flex-end;
-  padding: 0 12px;
+  padding: 0 10px;
 }
 
 :global(html[data-platform="windows"]) .native_control_region,
@@ -28,17 +28,48 @@
   justify-content: flex-start;
 }
 
-:global(html[data-platform="macos"]) .native_control_region {
-  // 原生交通灯的命中区由系统控制，导航组从其右侧开始。
-  padding-left: 72px;
-  padding-right: 8px;
+:global(html[data-platform="macos"]:not([data-window-fullscreen="true"])) .native_control_region {
+  // 非全屏时原生交通灯的命中区由系统控制，导航组从其右侧开始；全屏无交通灯时贴最左侧对齐。
+  padding-left: 76px;
+  padding-right: 10px;
+}
+
+.brand_mode_row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px 10px 14px;
+  min-height: 44px;
+}
+
+.wordmark_launcher {
+  display: inline-flex;
+  height: auto;
+  min-height: 0;
+  align-items: center;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border: 0;
+  border-radius: var(--ez-radius-small);
+  background: transparent;
+  cursor: pointer;
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+
+  &:hover {
+    transform: scale(1.035);
+  }
+
+  &:active {
+    transform: scale(0.97);
+  }
 }
 
 .primary_actions {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 4px 12px 6px;
+  padding: 2px 12px 6px;
 }
 
 .quick_action {

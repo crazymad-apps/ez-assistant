@@ -3,8 +3,8 @@
   "bundle": {
     "targets": ["deb"],
     "category": "Utility",
-    "shortDescription": "EZ Assistant Desktop",
-    "longDescription": "EZ Assistant desktop application with bundled local Runtime Host and smart device support.",
+    "shortDescription": "Moki Desktop",
+    "longDescription": "Moki desktop application with bundled local Runtime Host and smart device support.",
     "icon": [
       "icons/32x32.png",
       "icons/64x64.png",
@@ -23,7 +23,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "EZ Assistant",
+        "title": "Moki",
         "width": 1000,
         "height": 700,
         "minWidth": 920,

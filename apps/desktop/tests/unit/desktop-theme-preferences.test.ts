@@ -49,11 +49,11 @@ describe('theme storage through existing desktop preferences bridge', () => {
   });
 
   it('falls back from unknown values without normalizing storage on reads', () => {
-    expect(loadDesktopTheme()).toEqual({ theme_id: 'default_light', recovered_unknown: false });
+    expect(loadDesktopTheme()).toEqual({ theme_id: 'moki_light', recovered_unknown: false });
     expect(localStorage.length).toBe(0);
     for (const value of ['', 'dark', 'null', 'constructor', '__proto__']) {
       localStorage.setItem('ez-assistant:theme', value);
-      expect(loadDesktopTheme()).toEqual({ theme_id: 'default_light', recovered_unknown: true });
+      expect(loadDesktopTheme()).toEqual({ theme_id: 'moki_light', recovered_unknown: true });
       expect(localStorage.getItem('ez-assistant:theme')).toBe(value);
       expect(() => saveDesktopTheme(value as ThemeId)).toThrow();
     }
@@ -94,7 +94,7 @@ describe('theme storage through existing desktop preferences bridge', () => {
   });
 
   it('exposes only immutable built-in metadata and rejects prototype keys', () => {
-    expect(Object.keys(THEME_PRESETS)).toHaveLength(15);
+    expect(Object.keys(THEME_PRESETS)).toHaveLength(17);
     expect(Object.isFrozen(THEME_PRESETS)).toBe(true);
     for (const preset of Object.values(THEME_PRESETS)) {
       expect(Object.isFrozen(preset)).toBe(true);

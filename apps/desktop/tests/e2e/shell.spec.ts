@@ -124,7 +124,7 @@ test("loads real workspaces and sessions from the temporary Runtime Host", async
   }, { serialized_bootstrap: bootstrap, workspace_directory: new_workspace, compatibility_headers });
 
   await page.goto("/");
-  await expect(page).toHaveTitle("EZ Assistant");
+  await expect(page).toHaveTitle("Moki");
   await expect(page.locator("[data-runtime-entry]")).toBeVisible();
   await expect(page.locator("[data-dots-state='ready'] canvas")).toHaveCount(1);
   await page.screenshot({ path: test.info().outputPath("desktop-entry.png"), animations: "disabled" });

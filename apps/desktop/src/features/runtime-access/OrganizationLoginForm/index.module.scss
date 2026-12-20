@@ -1,11 +1,39 @@
+.field_group {
+  display: grid;
+  gap: 7px;
+}
+
+.label {
+  color: var(--ez-text-secondary);
+  font-size: var(--ez-font-small);
+  font-weight: 500;
+}
+
 .field[data-variant="field"] {
-  padding-inline: 12px;
-  border-radius: 9px;
+  padding-inline: 13px;
+  border-radius: 10px;
+}
+
+.empty {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--ez-border);
+  border-radius: 10px;
+  background: var(--ez-surface-subtle);
+  color: var(--ez-text-secondary);
+  font-size: var(--ez-font-small);
+  line-height: 1.55;
 }
 
 .actions {
   display: grid;
-  gap: 8px;
+  gap: 10px;
+}
+
+.submit {
+  width: 100%;
+  justify-content: space-between;
+  padding: 0 18px;
 }
 
 .back[data-button-variant="text"] {
@@ -19,5 +47,7 @@
     text-decoration: underline;
   }
 
-  &:focus-visible { outline: 2px solid var(--ez-focus); }
+  &:focus-visible {
+    outline: 2px solid var(--ez-focus);
+  }
 }

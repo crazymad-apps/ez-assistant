@@ -204,7 +204,7 @@ export const AppearanceSettingsPage = observer(function AppearanceSettingsPage()
               {prefs.show_message_timestamps ? <time>刚刚</time> : null}
             </div>
             <div className={styles.preview_prose_wrap}>
-              <p>实时预览强调色、正文字体、字号与行高排版效果。Welcome to EZ Assistant.</p>
+              <p>实时预览强调色、正文字体、字号与行高排版效果。Welcome to Moki.</p>
             </div>
             <pre className={styles.preview_code} style={preview_code_style}>
               <code>

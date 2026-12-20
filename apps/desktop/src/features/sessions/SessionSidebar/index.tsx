@@ -9,6 +9,8 @@ import { DeviceSelector } from "../DeviceSelector";
 import { observer } from "mobx-react-lite";
 import { useState } from "react";
 import { Icon } from "../../../components/Icon";
+import { MokiWordmark } from "../../../components/MokiBrand";
+import { useMokiWander } from "../../../components/MokiWander";
 import { Collapse } from "../../../components/Collapse";
 import { Tooltip } from "../../../components/Tooltip";
 import { useRootStore } from "../../../stores/RootStoreContext";
@@ -32,6 +34,7 @@ export const SessionSidebar = observer(function SessionSidebar({ hidden = false,
   on_conversation?: () => void;
 }>) {
   const store = useRootStore();
+  const { wandering: moki_wandering, triggerWander: trigger_moki_wander } = useMokiWander();
   const assistant_mode = store.assistants.mode === "assistant";
   const scroll_ref = useSidebarDrag(store);
   const [reset_scope, setResetScope] = useState<ResetSidebarOrderRequest | null>(null);
@@ -66,8 +69,21 @@ export const SessionSidebar = observer(function SessionSidebar({ hidden = false,
       <div className={styles.native_control_region} data-tauri-drag-region="deep">
         <SessionNavigation assistant_mode={assistant_mode} on_search={on_search} on_toggle={on_toggle} sidebar_open />
       </div>
-      <div className={styles.primary_actions}>
+      <div className={styles.brand_mode_row}>
+        <button
+          aria-label={moki_wandering ? "喊 Moki 回到标志位置" : "点击让 Moki 跳出来打招呼"}
+          className={styles.wordmark_launcher}
+          data-moki-wordmark-home="true"
+          data-wandering={moki_wandering ? "true" : undefined}
+          onClick={trigger_moki_wander}
+          title={moki_wandering ? "点一下喊 Moki 回家" : "点一点，让 Moki 跳出来打招呼"}
+          type="button"
+        >
+          <MokiWordmark empty={moki_wandering} height={28} variant={assistant_mode ? "standing" : "wave"} />
+        </button>
         <ModePicker on_change={() => on_conversation?.()} />
+      </div>
+      <div className={styles.primary_actions}>
         {assistant_mode ? <button className={styles.quick_action} disabled={!store.assistants.client} onClick={() => store.assistants.openDialog({kind: "create"})} type="button"><Icon name="plus" size={17} />新建助理</button> : <button
           aria-label="新建会话"
           aria-current={!schedules_open && store.navigation.selected_draft_key === draftKeyForWorkspace(null) ? "page" : undefined}
@@ -117,7 +133,7 @@ export const SessionSidebar = observer(function SessionSidebar({ hidden = false,
 
       {!assistant_mode && order.visibleError && <p role="alert" className={styles.order_error}>{order.visibleError}</p>}
       {/* 拖拽监听只在挂载时注册一次，两种模式都要挂上；助理列表没有拖拽把手，不会触发排序。 */}
-      <div className={styles.session_scroll} ref={scroll_ref}>
+      <div className={styles.session_scroll} data-moki-perch="sidebar-scroll-top" ref={scroll_ref}>
           {assistant_mode ? <><GroupList on_select={() => on_conversation?.()} /><AssistantList on_select={() => on_conversation?.()} /></> : <>
             {(store.local_files.desktop ? store.pins.value.items.length > 0 || !!store.pins.error : pinned.length > 0) && <section aria-label="置顶会话" className={styles.pinned_section}>
               <div className={styles.section_header}>
@@ -140,7 +156,7 @@ export const SessionSidebar = observer(function SessionSidebar({ hidden = false,
               </Collapse>
             </section>}
             <DeviceSelector />
-            <div className={styles.section_header}>
+            <div className={styles.section_header} data-moki-perch="sidebar-ledge">
               <button
                 aria-expanded={workspace_section_open}
                 className={styles.section_label}

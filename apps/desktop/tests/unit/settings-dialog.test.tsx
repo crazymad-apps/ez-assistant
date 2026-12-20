@@ -50,7 +50,7 @@ describe('SettingsDialog model management', () => {
     const view = renderDialog(store, appearance);
     const user = userEvent.setup();
     expect(screen.getByRole('group', { name: '配色方案' })).toBeVisible();
-    expect(within(screen.getByRole('group', { name: '配色方案' })).getAllByRole('radio')).toHaveLength(15);
+    expect(within(screen.getByRole('group', { name: '配色方案' })).getAllByRole('radio')).toHaveLength(17);
     expect(screen.getByText('仅此浏览器的当前站点')).toBeVisible();
     const monokai = screen.getByRole('radio', { name: 'Monokai' });
     await user.click(monokai);
@@ -103,7 +103,7 @@ describe('SettingsDialog model management', () => {
     const user = userEvent.setup();
 
     await user.click(screen.getByRole('button', { name: '深色' }));
-    expect(document.documentElement.dataset.theme).toBe('default_dark');
+    expect(document.documentElement.dataset.theme).toBe('moki_dark');
     expect(document.documentElement.dataset.colorMode).toBe('dark');
 
     await user.click(screen.getByRole('radio', { name: '活力橙' }));

@@ -223,7 +223,7 @@ const GroupChatView = observer(function GroupChatView({ group }: { group: Assist
       </div>
       <div className={styles.composer_dock} ref={dock}>
         {copy_error && <p role="alert" className={styles.copy_error}>{copy_error}</p>}
-        <div className={`${styles.compose} ${composerStyles.surface}`} ref={composer}>
+        <div className={`${styles.compose} ${composerStyles.surface}`} data-moki-composer-perch="true" ref={composer}>
           <div className={styles.draft_context}>
             {chat.quote && (
               <div className={styles.draft_quote}>

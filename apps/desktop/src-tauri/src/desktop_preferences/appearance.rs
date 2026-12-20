@@ -103,14 +103,16 @@ mod tests {
     fn all_presets_have_valid_native_colors_and_explicit_modes() {
         let catalog: BTreeMap<String, serde_json::Value> =
             serde_json::from_str(THEME_PRESETS).expect("valid preset catalog");
-        assert_eq!(catalog.len(), 15);
+        assert_eq!(catalog.len(), 17);
         for (id, mode, color) in [
+            ("moki_light", Theme::Light, Color(253, 253, 252, 255)),
             ("default_light", Theme::Light, Color(255, 255, 255, 255)),
             ("paper_warm", Theme::Light, Color(250, 248, 245, 255)),
             ("github_light", Theme::Light, Color(255, 255, 255, 255)),
             ("catppuccin_latte", Theme::Light, Color(239, 241, 245, 255)),
             ("rose_pine_dawn", Theme::Light, Color(250, 244, 237, 255)),
             ("solarized_light", Theme::Light, Color(253, 246, 227, 255)),
+            ("moki_dark", Theme::Dark, Color(20, 22, 20, 255)),
             ("default_dark", Theme::Dark, Color(20, 21, 24, 255)),
             ("github_dark_dimmed", Theme::Dark, Color(34, 39, 46, 255)),
             ("catppuccin_mocha", Theme::Dark, Color(30, 30, 46, 255)),

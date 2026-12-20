@@ -3,6 +3,12 @@ import { useCallback, useEffect, useState } from 'react';
 import type { AssistantSnapshot, ModelSelection, ReasoningEffortKey } from '@ez-assistant/protocol';
 import { Icon } from '../../components/Icon';
 import { ContextMenu, type ContextMenuLocation } from '../../components/ContextMenu';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '../../components/DropdownMenu';
 import { useRootStore } from '../../stores/RootStoreContext';
 import { ModelPicker } from '../settings/ModelPicker';
 import { effortCategories, useModelEfforts } from '../settings/ModelPicker/reasoningEffort';
@@ -14,47 +20,52 @@ const MODES = [
   ['assistant', '助理模式', 'bot', '把工作交给助理'],
 ] as const;
 
-/** 分段开关：两种模式常驻可见，一次点击切换；方向键在两段之间切换。 */
+/** Moki 品牌两行头部模式下拉：与左侧 Moki 动态字标联动切换协作/助理模式。 */
 export const ModePicker = observer(function ModePicker({
   on_change,
 }: {
   on_change(): void;
 }) {
   const { assistants } = useRootStore();
+  const current = MODES.find(([id]) => id === assistants.mode) ?? MODES[0];
   const select = (id: (typeof MODES)[number][0]) => {
     if (assistants.mode === id) return;
     assistants.setMode(id);
     on_change();
   };
   return (
-    <div role="radiogroup" aria-label="工作模式" className={styles.mode_switch}>
-      {MODES.map(([id, label, icon, description], index) => {
-        const checked = assistants.mode === id;
-        return (
-          <button
-            key={id}
-            type="button"
-            role="radio"
-            aria-checked={checked}
-            tabIndex={checked ? 0 : -1}
-            title={description}
-            data-mode={id}
-            className={styles.mode_segment}
-            onClick={() => select(id)}
-            onKeyDown={(event) => {
-              if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
-              event.preventDefault();
-              const next = MODES[1 - index][0];
-              select(next);
-              event.currentTarget.parentElement?.querySelector<HTMLElement>(`[data-mode="${next}"]`)?.focus();
-            }}
-          >
-            <Icon name={icon} size={15} />
-            {label}
-          </button>
-        );
-      })}
-    </div>
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label={`工作模式：${current[1]}`}
+        className={styles.mode_dropdown_trigger}
+        data-mode-trigger={current[0]}
+      >
+        <span>{current[1]}</span>
+        <Icon name="chevron-down" size={14} />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" aria-label="工作模式" className={styles.mode_dropdown_menu}>
+        {MODES.map(([id, label, icon, description]) => {
+          const checked = assistants.mode === id;
+          return (
+            <DropdownMenuItem
+              key={id}
+              aria-current={checked ? "true" : undefined}
+              className={styles.mode_dropdown_item}
+              data-mode={id}
+              data-selected={checked ? "true" : "false"}
+              onSelect={() => select(id)}
+            >
+              <Icon name={icon} size={15} />
+              <span className={styles.mode_dropdown_copy}>
+                <strong>{label}</strong>
+                <small>{description}</small>
+              </span>
+              {checked && <Icon name="check" size={14} />}
+            </DropdownMenuItem>
+          );
+        })}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 });
 

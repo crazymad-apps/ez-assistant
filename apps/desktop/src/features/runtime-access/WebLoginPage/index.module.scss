@@ -3,53 +3,148 @@
 .login {
   width: 100%;
 }
+
 .form {
   display: grid;
-  gap: 18px;
+  gap: 16px;
 }
+
 .field {
   display: grid;
-  gap: 9px;
+  gap: 7px;
 }
+
 .field label {
   color: var(--ez-text-secondary);
-  font-size: 12px;
+  font-size: var(--ez-font-small);
+  font-weight: 500;
 }
-.field input {
+
+.field > input,
+.password_field > input {
+  width: 100%;
   min-width: 0;
   height: var(--ez-control-height-large);
   border: 1px solid var(--ez-border-strong);
-  border-radius: 9px;
-  padding: 0 12px;
+  border-radius: 10px;
+  padding: 0 13px;
   background: var(--ez-surface);
   color: var(--ez-text);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--ez-font-base);
+  transition: border-color var(--ez-motion-fast) ease;
+
+  &::placeholder {
+    color: var(--ez-text-muted);
+  }
 }
-.field input:focus {
+
+.field > input:focus,
+.password_field > input:focus {
   @include fields.focus-border;
 }
+
+.password_field {
+  position: relative;
+  display: flex;
+  align-items: center;
+
+  > input {
+    padding-right: 40px;
+  }
+}
+
+.password_toggle {
+  --ez-control-default-height: var(--ez-control-height-small);
+  position: absolute;
+  right: 7px;
+  display: inline-flex;
+  width: var(--ez-control-height);
+  height: var(--ez-control-height);
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ez-radius-small);
+  background: transparent;
+  color: var(--ez-text-muted);
+  cursor: pointer;
+  transition: color var(--ez-motion-fast) ease, background-color var(--ez-motion-fast) ease;
+
+  &:hover {
+    color: var(--ez-text);
+    background: var(--ez-surface-subtle);
+  }
+}
+
 .submit {
   width: 100%;
   justify-content: space-between;
-  padding: 0 16px;
+  padding: 0 18px;
+  margin-top: 2px;
 }
+
 .feedback {
-  font-size: 12px;
-  line-height: 1.6;
+  display: grid;
+  gap: 8px;
+  font-size: var(--ez-font-small);
+  line-height: 1.55;
   overflow-wrap: anywhere;
+}
+
+.feedback p {
+  margin: 0;
+}
+
+.warning {
+  padding: 10px 13px;
+  border: 1px solid var(--ez-primary-border);
+  border-radius: 10px;
+  background: var(--ez-primary-soft);
+  color: var(--ez-primary-text);
+}
+
+.error {
+  padding: 10px 13px;
+  border: 1px solid color-mix(in srgb, var(--ez-danger) 28%, transparent);
+  border-radius: 10px;
+  background: var(--ez-danger-soft);
   color: var(--ez-danger);
 }
-.feedback p {
-  margin: 0 0 6px;
+
+.gate_card,
+.loading_card {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--ez-border);
+  border-radius: 12px;
+  background: var(--ez-surface-subtle);
+
+  strong {
+    color: var(--ez-text);
+    font-size: var(--ez-font-base);
+    font-weight: 600;
+  }
+
+  p {
+    margin: 0;
+    color: var(--ez-text-secondary);
+    font-size: var(--ez-font-small);
+    line-height: 1.55;
+  }
 }
+
 .loading {
-  min-height: 120px;
+  min-height: 76px;
   margin: 0;
   display: grid;
   place-items: center;
   color: var(--ez-text-secondary);
-  font-size: 13px;
+  font-size: var(--ez-font-base);
+  text-align: center;
 }
 
-.feedback:empty { display: none; }
+.feedback:empty {
+  display: none;
+}

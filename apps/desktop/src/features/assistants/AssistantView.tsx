@@ -509,7 +509,7 @@ const Chat = observer(function Chat({ item, change_model }: { item: AssistantLis
           )
         )}
         {copy_error && <p role="alert" className={styles.copy_error}>{copy_error}</p>}
-        <div className={`${styles.compose} ${composerStyles.surface}`} ref={composer}>
+        <div className={`${styles.compose} ${composerStyles.surface}`} data-moki-composer-perch="true" ref={composer}>
           <div className={styles.draft_context}>
             {chat.quote && (
               <div className={styles.draft_quote}>

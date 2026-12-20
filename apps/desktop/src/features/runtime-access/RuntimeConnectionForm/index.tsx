@@ -20,6 +20,7 @@ export const RuntimeConnectionForm = observer(function RuntimeConnectionForm({ c
   const [origin, setOrigin] = useState(connection.address);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [show_password, setShowPassword] = useState(false);
   const [remember, setRemember] = useState(false);
   const [keychain, setKeychain] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -50,12 +51,22 @@ export const RuntimeConnectionForm = observer(function RuntimeConnectionForm({ c
   if (local_upgrade) submit_label = "更新并重启";
   if (connection.pending) submit_label = current?.error_message ?? connection.progress;
   let local_label = "本机 Runtime 启动失败";
-  if (connection.local_state === "ready") local_label = "本机 Runtime 可连接";
-  if (connection.local_state === "starting") local_label = "正在启动 Runtime，首次更新可能需要几分钟…";
-  if (local_upgrade) local_label = "本机 Runtime 待更新";
+  let local_status_tone: "ready" | "starting" | "upgrade" | "failed" = "failed";
+  if (connection.local_state === "ready") {
+    local_label = "本机 Runtime 可连接";
+    local_status_tone = "ready";
+  }
+  if (connection.local_state === "starting") {
+    local_label = "正在启动 Runtime，首次更新可能需要几分钟…";
+    local_status_tone = "starting";
+  }
+  if (local_upgrade) {
+    local_label = "本机 Runtime 待更新";
+    local_status_tone = "upgrade";
+  }
   useEffect(() => { let active = true; void getDesktopPlatform().then((platform) => { if (active) setKeychain(platform === "macos"); }); return () => { active = false; read_owner.current += 1; }; }, []);
   useEffect(() => { setOrigin(connection.address); }, [connection.address]);
-  useEffect(() => { read_owner.current += 1; setPassword(""); setUsername(""); setRemember(false); }, [connection.credentials_epoch]);
+  useEffect(() => { read_owner.current += 1; setPassword(""); setShowPassword(false); setUsername(""); setRemember(false); }, [connection.credentials_epoch]);
   useEffect(() => {
     focus_restored.current = false;
   }, [connection.login_options_notice, connection.credentials_epoch]);
@@ -117,29 +128,48 @@ export const RuntimeConnectionForm = observer(function RuntimeConnectionForm({ c
     event.preventDefault();
     if (submit_disabled) return;
     read_owner.current += 1;
+    setShowPassword(false);
     if (local_upgrade) { void connection.upgradeLocal().catch(() => undefined); return; }
     if (connection.mode === "enterprise") setPassword("");
     void connection.connectDesktop(connection.target === "local" ? null : origin.trim(), password, remember, username);
   }}>
     <div className={styles.selector} ref={selector_ref} role="group" aria-label="Runtime 目标">
       <span aria-hidden="true" className={styles.selector_indicator} ref={selector_indicator_ref} />
-      <button type="button" disabled={connection.updates.installing || connection.login_options_busy} aria-pressed={connection.target === "local"} onClick={() => connection.chooseTarget("local")}><Icon name="terminal" size={17} />本机 Runtime</button>
-      <button type="button" disabled={connection.updates.installing || connection.login_options_busy} aria-pressed={connection.target === "remote"} onClick={() => connection.chooseTarget("remote")}><Icon name="globe" size={17} />其他 Runtime</button>
+      <button type="button" disabled={connection.updates.installing || connection.login_options_busy} aria-pressed={connection.target === "local"} onClick={() => connection.chooseTarget("local")}><Icon name="terminal" size={16} />本机 Runtime</button>
+      <button type="button" disabled={connection.updates.installing || connection.login_options_busy} aria-pressed={connection.target === "remote"} onClick={() => connection.chooseTarget("remote")}><Icon name="globe" size={16} />其他 Runtime</button>
     </div>
     <div className={styles.target} ref={target_ref}>
       {connection.target === "local" ? <div className={styles.local}>
-        <span className={styles.device}><Icon name="terminal" size={21} /></span>
-        <div className={styles.local_copy}><strong>这台电脑</strong><p><span className={styles.status} data-ready={connection.local_state === "ready"} />{local_label}</p></div>
+        <span className={styles.device}><Icon name="terminal" size={20} /></span>
+        <div className={styles.local_copy}>
+          <div className={styles.local_heading}>
+            <strong>这台电脑</strong>
+            <span className={styles.mode_pill}>{connection.mode === "enterprise" ? "企业模式" : "个人模式"}</span>
+          </div>
+          <p><span className={styles.status} data-ready={connection.local_state === "ready"} data-state={local_status_tone} />{local_label}</p>
+        </div>
         {!settings && connection.desktop && connection.phase !== "workspace" && <Button className={styles.options} variant="text" disabled={connection.pending} onClick={() => void connection.openLoginOptions()}><Icon name="settings" size={15} />登录选项</Button>}
       </div> : <div className={styles.remote}>
         <label htmlFor="runtime-origin">Host 地址</label>
-        <input disabled={connection.updates.installing || connection.login_options_busy} id="runtime-origin" autoComplete="url" placeholder="http://192.168.1.20:7240" value={origin} onBlur={() => { void connection.discoverTarget(origin); void readPassword(); }} onChange={(event) => { read_owner.current += 1; setOrigin(event.target.value); setPassword(""); setRemember(false); setNotice(null); }} required />
+        <input disabled={connection.updates.installing || connection.login_options_busy} id="runtime-origin" autoComplete="url" placeholder="http://192.168.1.20:7240" value={origin} onBlur={() => { void connection.discoverTarget(origin); void readPassword(); }} onChange={(event) => { read_owner.current += 1; setOrigin(event.target.value); setPassword(""); setShowPassword(false); setRemember(false); setNotice(null); }} required />
       </div>}
-      {!settings && connection.login_options_notice && <p className={styles.hint} role="status">{connection.login_options_notice}</p>}
+      {!settings && connection.login_options_notice && <p className={styles.status_banner} role="status">{connection.login_options_notice}</p>}
       {!update_required && !local_upgrade && (connection.target === "remote" || connection.mode === "enterprise") && <div className={styles.remote}>
         {connection.mode === "enterprise" && <><label htmlFor="runtime-username">企业账号</label><input id="runtime-username" autoComplete="username" placeholder="输入企业账号" value={username} onChange={(event) => setUsername(event.target.value)} required /></>}
         <label htmlFor="runtime-password">{connection.mode === "enterprise" ? "账号密码" : "访问密码"}</label>
-        <input placeholder="请输入" id="runtime-password" type="password" autoComplete="off" value={password} onChange={(event) => { read_owner.current += 1; setPassword(event.target.value); }} required />
+        <div className={styles.password_field}>
+          <input placeholder="请输入" id="runtime-password" type={show_password ? "text" : "password"} autoComplete="off" value={password} onChange={(event) => { read_owner.current += 1; setPassword(event.target.value); }} required />
+          <button
+            aria-label={show_password ? "隐藏密码" : "显示密码"}
+            aria-pressed={show_password}
+            className={styles.password_toggle}
+            onClick={() => setShowPassword((value) => !value)}
+            tabIndex={-1}
+            type="button"
+          >
+            <Icon name={show_password ? "eye-off" : "eye"} size={16} />
+          </button>
+        </div>
         {keychain && connection.mode !== "enterprise" && connection.target === "remote" && <label className={styles.remember}><Checkbox checked={remember} onChange={(event) => setRemember(event.target.checked)} />记住密码</label>}
       </div>}
     </div>
@@ -154,8 +184,8 @@ export const RuntimeConnectionForm = observer(function RuntimeConnectionForm({ c
     <div className={styles.feedback} aria-live="polite">
       {!update_required && error && <p className={styles.error} role="alert">{error}</p>}
       {!update_required && local_failed && <Button size="small" disabled={Boolean(connection.login_options)} onClick={() => void connection.startLocal().catch(() => undefined)}>重试启动</Button>}
-      {!update_required && notice && <p>{notice}</p>}
-      {!update_required && connection.warning && <p>{connection.warning}</p>}
+      {!update_required && notice && <p className={styles.notice_text}>{notice}</p>}
+      {!update_required && connection.warning && <p className={styles.notice_text}>{connection.warning}</p>}
     </div>
   </form>;
 });

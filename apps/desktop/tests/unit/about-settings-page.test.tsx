@@ -104,7 +104,7 @@ describe("SettingsDialog About tab", () => {
     expect(screen.getByRole("heading", { name: "关于" })).toBeVisible();
 
     const version_region = screen.getByRole("region", { name: "版本信息" });
-    expect(version_region).toHaveTextContent("EZ Assistant");
+    expect(version_region).toHaveTextContent("Moki");
     expect(version_region).toHaveTextContent(`客户端 v${__APP_VERSION__}`);
     expect(version_region).toHaveTextContent(`Runtime v${__APP_VERSION__}`);
 
@@ -130,7 +130,7 @@ describe("SettingsDialog About tab", () => {
 
     await waitFor(() => expect(copy_spy).toHaveBeenCalledTimes(1));
     const copied_text = copy_spy.mock.calls[0]?.[0] ?? "";
-    expect(copied_text).toContain("应用: EZ Assistant");
+    expect(copied_text).toContain("应用: Moki");
     expect(copied_text).toContain("客户端: Desktop");
     expect(copied_text).toContain(`客户端版本: v${__APP_VERSION__}`);
     expect(copied_text).toContain("客户端系统: macOS");

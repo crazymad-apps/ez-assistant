@@ -25,8 +25,8 @@ export const OrganizationLoginForm = observer(function OrganizationLoginForm({
       if (selected) void connection.selectOrganization(selected.id);
     }}>
       {selected ? (
-        <>
-          <strong>选择组织</strong>
+        <div className={styles.field_group}>
+          <strong className={styles.label}>选择组织</strong>
           <SelectionPopover
             aria_label="选择组织"
             trigger_variant="field"
@@ -39,12 +39,13 @@ export const OrganizationLoginForm = observer(function OrganizationLoginForm({
             disabled={connection.pending}
             on_select={(id) => { setChoice(id); setOpen(false); }}
           />
-        </>
-      ) : <p role="status">当前账号没有可用的组织，请联系管理员。</p>}
+        </div>
+      ) : <p className={styles.empty} role="status">当前账号没有可用的组织，请联系管理员。</p>}
       <div className={styles.actions}>
         {selected && (
-          <Button disabled={connection.pending} size="large" type="submit" variant="primary">
+          <Button className={styles.submit} disabled={connection.pending} size="large" type="submit" variant="primary">
             {connection.pending ? "正在进入…" : "进入组织"}
+            <span aria-hidden="true">→</span>
           </Button>
         )}
         <Button className={styles.back} type="button" size="small" variant="text" disabled={connection.pending} onClick={() => connection.cancelOrganizationSelection()}>

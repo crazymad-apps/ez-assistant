@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>EZ Assistant 需要访问局域网以发现并连接附近的智能终端设备。</string>
+	<string>Moki 需要访问局域网以发现并连接附近的智能终端设备。</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_ez-device._tcp</string>

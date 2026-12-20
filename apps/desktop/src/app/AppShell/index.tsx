@@ -6,6 +6,7 @@ import { AssistantInfoPanel } from "../../features/assistants/AssistantInfoPanel
 import { GroupInfoPanel } from "../../features/assistants/AssistantInfoPanel/GroupInfoPanel";
 import { GroupView } from "../../features/assistants/GroupView";
 import { ConnectionNotice } from "../../components/ConnectionNotice";
+import { MokiWanderProvider } from "../../components/MokiWander";
 import { useAppMessage } from "../../components/AppMessage";
 import { DesktopWindowControls } from "../../features/desktop-lifecycle/DesktopWindowControls";
 import { HostDirectoryDialog } from "../../features/workspaces/HostDirectoryDialog";
@@ -24,6 +25,8 @@ import { ConversationSearchDialog } from "../../features/sessions/ConversationSe
 import { WorkspaceEditorDialog } from "../../features/workspaces/WorkspaceEditorDialog";
 import {
   getDesktopPlatform,
+  isDesktopWindowFullscreen,
+  listenDesktopWindowFullscreen,
   type DesktopPlatform,
 } from "../../native-bridge/desktopLifecycle";
 import { useRootStore } from "../../stores/RootStoreContext";
@@ -55,12 +58,51 @@ export const AppShell = observer(function AppShell() {
 
   useEffect(() => {
     let active = true;
+    let unlisten_fullscreen: (() => void) | undefined;
+    const timers: number[] = [];
+
+    const applyFullscreen = (fullscreen: boolean) => {
+      if (!active) return;
+      document.documentElement.dataset.windowFullscreen = fullscreen ? "true" : "false";
+    };
+
+    const syncFullscreen = () => {
+      void isDesktopWindowFullscreen()
+        .then(applyFullscreen)
+        .catch(() => undefined);
+    };
+
+    const handleResize = () => {
+      syncFullscreen();
+      // macOS 原生全屏过渡动画结束后再复核一次，避免 Resize 早于 styleMask 切换。
+      timers.push(window.setTimeout(syncFullscreen, 200));
+      timers.push(window.setTimeout(syncFullscreen, 650));
+    };
+
     void getDesktopPlatform().then((platform) => {
       if (!active) return;
       document.documentElement.dataset.platform = platform;
       setDesktopPlatform(platform);
+      if (platform === "macos") {
+        syncFullscreen();
+        void listenDesktopWindowFullscreen(applyFullscreen)
+          .then((unlisten) => {
+            if (active) unlisten_fullscreen = unlisten;
+            else unlisten();
+          })
+          .catch(() => undefined);
+        window.addEventListener("resize", handleResize);
+      } else {
+        delete document.documentElement.dataset.windowFullscreen;
+      }
     });
-    return () => { active = false; };
+
+    return () => {
+      active = false;
+      unlisten_fullscreen?.();
+      window.removeEventListener("resize", handleResize);
+      for (const id of timers) window.clearTimeout(id);
+    };
   }, [navigation]);
 
   useLayoutEffect(() => {
@@ -116,6 +158,12 @@ export const AppShell = observer(function AppShell() {
     store.plugin_operations.consumeNotification(pending_plugin_notice.id);
   }, [pending_plugin_notice, show_message, store]);
   const sidebar_expanded = navigation.effective_left_sidebar_open;
+  const can_moki_wander = sidebar_expanded
+    && !assistant_settings
+    && !store.settings.is_open
+    && !search_dialog_open
+    && !store.directory_picker
+    && !store.workspace_editor;
   const assistant_debug = store.assistants.debug_open && store.assistants.debug_switch.enabled;
   function assistantMiddle() {
     if (group_selected) return <GroupView />;
@@ -123,6 +171,7 @@ export const AppShell = observer(function AppShell() {
   }
 
   return (
+    <MokiWanderProvider canWander={can_moki_wander}>
     <main
       className={styles.app_shell}
       data-left-sidebar={sidebar_expanded}
@@ -211,6 +260,7 @@ export const AppShell = observer(function AppShell() {
       )}
       <div id="overlay-root" ref={overlay_root_ref} />
     </main>
+    </MokiWanderProvider>
   );
 });
 

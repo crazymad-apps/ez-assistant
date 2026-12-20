@@ -1,7 +1,7 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { observer } from "mobx-react-lite";
 import { useEffect, useRef, useState } from "react";
-import appLogo from "../../../../../app-icon.svg";
+import { MokiWordmark } from "../../../../components/MokiBrand";
 import { Button } from "../../../../components/Button";
 import { Icon } from "../../../../components/Icon";
 import { getDesktopPlatform, type DesktopPlatform } from "../../../../native-bridge/desktopLifecycle";
@@ -178,10 +178,10 @@ export const AboutSettingsPage = observer(function AboutSettingsPage(props: Abou
     <SettingsPageContainer title="关于">
       <div className={styles.root}>
         <section aria-label="版本信息" className={styles.hero}>
-          <img alt="" aria-hidden="true" className={styles.logo} draggable={false} src={appLogo} />
+          <MokiWordmark className={styles.wordmark} height={46} variant="wave" />
           <div className={styles.brand_copy}>
-            <h4 className={styles.product_name}>EZ Assistant</h4>
-            <p className={styles.copyright}>Copyright © 2026 EZ Assistant. 保留所有权利。</p>
+            <h4 className={styles.product_name}>莫器 · Moki</h4>
+            <p className={styles.copyright}>Copyright © 2026 Moki. 保留所有权利。</p>
           </div>
           <div className={styles.version_bar}>
             <span className={styles.version_pill}>

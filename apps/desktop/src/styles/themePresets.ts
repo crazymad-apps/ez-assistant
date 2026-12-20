@@ -22,8 +22,8 @@ export type ThemePreset = {
   readonly syntax: Readonly<typeof presets.default_light.syntax>;
 };
 
-export const DEFAULT_THEME_ID: ThemeId = "default_light";
-export const DEFAULT_DARK_THEME_ID: ThemeId = "default_dark";
+export const DEFAULT_THEME_ID: ThemeId = "moki_light";
+export const DEFAULT_DARK_THEME_ID: ThemeId = "moki_dark";
 
 /** 仅为应用内置常量；用户偏好只保存标识，原生校验也读取这同一份表。 */
 export const THEME_PRESETS: Readonly<Record<ThemeId, ThemePreset>> = Object.freeze(

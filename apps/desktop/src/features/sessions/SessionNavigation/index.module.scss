@@ -5,6 +5,15 @@
   gap: 2px;
 }
 
+.navigation[data-sidebar-open="true"] {
+  width: 100%;
+  flex: 1 1 auto;
+}
+
+.navigation[data-sidebar-open="true"] .sidebar_toggle {
+  margin-right: auto;
+}
+
 .icon_button {
   width: var(--ez-control-height-small);
   height: var(--ez-control-height-small);
@@ -27,16 +36,16 @@
   font-size: var(--ez-font-small);
 }
 
-// Web 的客户端平台标记为 unsupported；连接的 Host 平台不决定窗口装饰。
+// 侧栏展开时第二行已呈现 Moki 品牌字标；收起后 Windows/Web 顶栏保留图标。
 .app_logo {
   display: none;
-  width: 24px;
-  height: 24px;
-  flex: 0 0 24px;
-  margin-right: 8px;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  margin-right: 6px;
   pointer-events: none;
   user-select: none;
 }
 
-:global(html[data-platform="windows"]) .app_logo,
-:global(html[data-platform="unsupported"]) .app_logo { display: block; }
+:global(html[data-platform="windows"]) .navigation[data-sidebar-open="false"] .app_logo,
+:global(html[data-platform="unsupported"]) .navigation[data-sidebar-open="false"] .app_logo { display: block; }
