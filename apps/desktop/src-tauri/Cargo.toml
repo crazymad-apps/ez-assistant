@@ -55,7 +55,7 @@ plist = { version = "=1.10.0", default-features = false }
 # 复用 Tauri/Wry 已有的 Apple 绑定版本；用于网页快照、图片编码及句柄生命周期。
 objc2 = "=0.6.4"
 block2 = "=0.6.2"
-objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSData", "NSDictionary", "NSError", "NSValue", "NSURL", "NSString"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSData", "NSDictionary", "NSError", "NSObject", "NSValue", "NSURL", "NSString"] }
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSView", "NSWindow"] }
 objc2-web-kit = { version = "=0.3.2", default-features = false, features = ["std", "WKWebView", "WKSnapshotConfiguration", "WKUserContentController", "block2"] }
 

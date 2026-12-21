@@ -236,12 +236,21 @@ export class AppController {
       return { status: 'reloading', error: '工作台正在刷新加载中，请稍后重试。' };
     }
     const expected_generation = this.#generation;
+    const SCREENSHOT_CAPTURE_TIMEOUT_MS = 4500;
     const captureScreenshot = async (): Promise<CapturedRectImage | null> => {
       if (!include_screenshot || !this.#screenshot_capturer) return null;
+      let timer: ReturnType<typeof setTimeout> | null = null;
       try {
-        return await this.#screenshot_capturer();
+        return await Promise.race([
+          this.#screenshot_capturer(),
+          new Promise<null>((resolve) => {
+            timer = setTimeout(() => resolve(null), SCREENSHOT_CAPTURE_TIMEOUT_MS);
+          }),
+        ]);
       } catch {
         return null;
+      } finally {
+        if (timer) clearTimeout(timer);
       }
     };
     if (this.target.type === 'external') {

@@ -89,6 +89,9 @@ pub struct CapturedRectImage {
     pub base64: String,
 }
 
+const MAX_RECT_IMAGE_BYTES: usize = 560 * 1024;
+const RECT_SNAPSHOT_TIMEOUT_SECS: u64 = 4;
+
 #[cfg(target_os = "macos")]
 pub(super) async fn preview_rect(
     view: &tauri::Webview,
@@ -96,16 +99,40 @@ pub(super) async fn preview_rect(
     y: f64,
     width: f64,
     height: f64,
+    viewport: Option<(f64, f64)>,
     permit: tokio::sync::OwnedSemaphorePermit,
 ) -> Option<CapturedRectImage> {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
-    let (send, mut receive) = tokio::sync::mpsc::channel::<(&'static str, Vec<u8>)>(1);
-    view.with_webview(move |platform| start_snapshot_rect(platform, x, y, width, height, send, permit))
-        .ok()?;
-    let (media_type, bytes) =
-        tokio::time::timeout(std::time::Duration::from_secs(2), receive.recv())
-            .await
-            .ok()??;
+    let (send, mut receive) = tokio::sync::mpsc::channel::<Result<Vec<u8>, String>>(1);
+    view.with_webview(move |platform| {
+        start_snapshot_rect(platform, x, y, width, height, viewport, send, permit)
+    })
+    .ok()?;
+    let tiff_bytes = match tokio::time::timeout(
+        std::time::Duration::from_secs(RECT_SNAPSHOT_TIMEOUT_SECS),
+        receive.recv(),
+    )
+    .await
+    {
+        Ok(Some(Ok(bytes))) => bytes,
+        Ok(Some(Err(reason))) => {
+            eprintln!("[moki-screenshot] webview rect snapshot failed: {reason}");
+            return None;
+        }
+        Ok(None) => {
+            eprintln!("[moki-screenshot] webview rect snapshot channel closed without image");
+            return None;
+        }
+        Err(_) => {
+            eprintln!(
+                "[moki-screenshot] webview rect snapshot timed out after {RECT_SNAPSHOT_TIMEOUT_SECS}s"
+            );
+            return None;
+        }
+    };
+    let (media_type, bytes) = tokio::task::spawn_blocking(move || encode_snapshot_rect_tiff(&tiff_bytes))
+        .await
+        .ok()??;
     Some(CapturedRectImage {
         media_type: media_type.to_owned(),
         base64: STANDARD.encode(bytes),
@@ -119,9 +146,43 @@ pub(super) async fn preview_rect(
     _y: f64,
     _width: f64,
     _height: f64,
+    _viewport: Option<(f64, f64)>,
     _permit: tokio::sync::OwnedSemaphorePermit,
 ) -> Option<CapturedRectImage> {
     None
+}
+
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn encode_snapshot_rect_tiff(tiff_bytes: &[u8]) -> Option<(&'static str, Vec<u8>)> {
+    use objc2::{AnyThread, rc::autoreleasepool, runtime::AnyObject};
+    use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImageCompressionFactor};
+    use objc2_foundation::{NSData, NSDictionary, NSNumber};
+
+    const JPEG_QUALITY_LADDER: [f64; 5] = [0.78, 0.62, 0.46, 0.32, 0.20];
+
+    autoreleasepool(|_| {
+        let data = NSData::with_bytes(tiff_bytes);
+        // SAFETY: `data` 是本次调用拥有的有效 TIFF 字节；NSBitmapImageRep 在独立 autoreleasepool
+        // 中解码并仅传出 owned Vec<u8>，不共享主线程 UI 对象。
+        let bitmap = NSBitmapImageRep::initWithData(NSBitmapImageRep::alloc(), &data)?;
+        for quality in JPEG_QUALITY_LADDER {
+            let factor = NSNumber::new_f64(quality);
+            let factor_obj: &AnyObject = factor.as_ref();
+            let props =
+                NSDictionary::from_slices(&[unsafe { NSImageCompressionFactor }], &[factor_obj]);
+            let Some(jpeg) = (unsafe {
+                bitmap.representationUsingType_properties(NSBitmapImageFileType::JPEG, &props)
+            }) else {
+                continue;
+            };
+            if jpeg.len() <= MAX_RECT_IMAGE_BYTES {
+                return Some(("image/jpeg", jpeg.to_vec()));
+            }
+        }
+        eprintln!("[moki-screenshot] encoded JPEG still exceeded {MAX_RECT_IMAGE_BYTES} bytes");
+        None
+    })
 }
 
 #[cfg(target_os = "macos")]
@@ -132,27 +193,27 @@ fn start_snapshot_rect(
     y: f64,
     width: f64,
     height: f64,
-    send: tokio::sync::mpsc::Sender<(&'static str, Vec<u8>)>,
+    viewport: Option<(f64, f64)>,
+    send: tokio::sync::mpsc::Sender<Result<Vec<u8>, String>>,
     permit: tokio::sync::OwnedSemaphorePermit,
 ) {
     use block2::RcBlock;
-    use objc2::{AnyThread, MainThreadMarker};
-    use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage};
-    use objc2_foundation::{NSDictionary, NSError, NSNumber};
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSImage;
+    use objc2_foundation::{NSError, NSNumber};
     use objc2_web_kit::WKSnapshotConfiguration;
 
-    const MAX_PNG_BYTES: usize = 420 * 1024;
-    const MAX_IMAGE_BYTES: usize = 560 * 1024;
-
     let Some(main_thread) = MainThreadMarker::new() else {
+        let _ = send.try_send(Err("not_main_thread".into()));
         return;
     };
     let Some(native) = NativeView::take(platform) else {
+        let _ = send.try_send(Err("native_view_unavailable".into()));
         return;
     };
     let webview = &native.view;
     // SAFETY: NativeView 使对象在本次主线程调用期间有效；截图区域严格裁剪到当前 WKWebView bounds 内，
-    // 图像字节转为 owned Vec 后再跨线程发送。
+    // 主线程回调只拷贝原始 TIFF 字节后立刻返回，重度 JPEG 编码交给后台 blocking 线程池，避免卡住 WebKit IPC。
     unsafe {
         let bounds = webview.bounds();
         if !bounds.size.width.is_finite()
@@ -160,56 +221,59 @@ fn start_snapshot_rect(
             || bounds.size.width < 16.
             || bounds.size.height < 16.
         {
+            let _ = send.try_send(Err("invalid_webview_bounds".into()));
             return;
         }
-        let bx = x.clamp(0.0, bounds.size.width);
-        let by = y.clamp(0.0, bounds.size.height);
-        let bw = width.clamp(0.0, (bounds.size.width - bx).max(0.0));
-        let bh = height.clamp(0.0, (bounds.size.height - by).max(0.0));
+        let (zoom, top_inset) = match viewport {
+            Some((vw, vh)) if vw.is_finite() && vh.is_finite() && vw >= 1.0 && vh >= 1.0 => {
+                let z = bounds.size.width / vw;
+                let inset = (bounds.size.height - vh * z).max(0.0);
+                (z, inset)
+            }
+            _ => (1.0, 0.0),
+        };
+        let mapped_x = x * zoom;
+        let mapped_y = top_inset + y * zoom;
+        let mapped_w = width * zoom;
+        let mapped_h = height * zoom;
+        let bx = mapped_x.clamp(0.0, bounds.size.width);
+        let by = mapped_y.clamp(0.0, bounds.size.height);
+        let bw = mapped_w.clamp(0.0, (bounds.size.width - bx).max(0.0));
+        let bh = mapped_h.clamp(0.0, (bounds.size.height - by).max(0.0));
         if !bw.is_finite() || !bh.is_finite() || bw < 16.0 || bh < 16.0 {
+            let _ = send.try_send(Err("capture_rect_out_of_bounds".into()));
             return;
         }
         let mut capture_rect = bounds;
-        capture_rect.origin.x = bx;
-        capture_rect.origin.y = by;
+        capture_rect.origin.x = bounds.origin.x + bx;
+        capture_rect.origin.y = bounds.origin.y + by;
         capture_rect.size.width = bw;
         capture_rect.size.height = bh;
 
         let configuration = WKSnapshotConfiguration::new(main_thread);
         configuration.setRect(capture_rect);
-        // 限制长边 <= 768 逻辑像素（Retina 1536px），清晰度足够且体积远低于命令体上限。
-        let target_width = bw * (768.0 / bw.max(bh)).min(1.0);
+        // 限制长边 <= 640 逻辑像素（Retina 1280px），清晰度足够多模态识图且体积/耗时大幅下降。
+        let target_width = bw * (640.0 / bw.max(bh)).min(1.0);
         configuration.setSnapshotWidth(Some(&NSNumber::new_f64(target_width)));
         configuration.setAfterScreenUpdates(false);
-        let completion = RcBlock::new(move |image: *mut NSImage, _error: *mut NSError| {
+        let completion = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
             let _keep_permit = &permit;
             if send.is_closed() {
                 return;
             }
+            if let Some(err) = error.as_ref() {
+                let _ = send.try_send(Err(err.localizedDescription().to_string()));
+                return;
+            }
             let Some(image) = image.as_ref() else {
+                let _ = send.try_send(Err("snapshot_image_nil".into()));
                 return;
             };
             let Some(tiff) = image.TIFFRepresentation() else {
+                let _ = send.try_send(Err("snapshot_tiff_nil".into()));
                 return;
             };
-            let Some(bitmap) = NSBitmapImageRep::initWithData(NSBitmapImageRep::alloc(), &tiff)
-            else {
-                return;
-            };
-            let empty_props = NSDictionary::new();
-            if let Some(png) =
-                bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &empty_props)
-                && png.len() <= MAX_PNG_BYTES
-            {
-                let _ = send.try_send(("image/png", png.to_vec()));
-                return;
-            }
-            if let Some(jpeg) =
-                bitmap.representationUsingType_properties(NSBitmapImageFileType::JPEG, &empty_props)
-                && jpeg.len() <= MAX_IMAGE_BYTES
-            {
-                let _ = send.try_send(("image/jpeg", jpeg.to_vec()));
-            }
+            let _ = send.try_send(Ok(tiff.to_vec()));
         });
         webview.takeSnapshotWithConfiguration_completionHandler(Some(&configuration), &completion);
     }
@@ -318,5 +382,60 @@ fn stop_page(platform: tauri::webview::PlatformWebview) {
         view.setNavigationDelegate(None);
         view.setUIDelegate(None);
         let _ = view.loadHTMLString_baseURL(&NSString::from_str(""), None);
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[allow(unsafe_code)]
+    fn encode_snapshot_rect_tiff_compresses_noisy_photo_within_budget() {
+        use objc2::AnyThread;
+        use objc2_app_kit::{NSBitmapFormat, NSBitmapImageRep, NSCalibratedRGBColorSpace};
+
+        let width: isize = 1280;
+        let height: isize = 960;
+        let mut pixels = vec![0u8; (width * height * 4) as usize];
+        // 生成高熵伪随机彩色噪点图，模拟最坏情况的照片墙位图（PNG 远超 2 MiB）。
+        let mut state: u32 = 0x1234_5678;
+        for chunk in pixels.chunks_exact_mut(4) {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            chunk[0] = (state >> 24) as u8;
+            chunk[1] = (state >> 16) as u8;
+            chunk[2] = (state >> 8) as u8;
+            chunk[3] = 255;
+        }
+        let tiff_bytes = unsafe {
+            let mut planes = [pixels.as_mut_ptr()];
+            let rep = NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bitmapFormat_bytesPerRow_bitsPerPixel(
+                NSBitmapImageRep::alloc(),
+                planes.as_mut_ptr(),
+                width,
+                height,
+                8,
+                4,
+                true,
+                false,
+                NSCalibratedRGBColorSpace,
+                NSBitmapFormat::empty(),
+                width * 4,
+                32,
+            )
+            .expect("bitmap rep");
+            rep.TIFFRepresentation().expect("tiff").to_vec()
+        };
+
+        let (media_type, jpeg) =
+            encode_snapshot_rect_tiff(&tiff_bytes).expect("adaptive JPEG should succeed");
+        assert_eq!(media_type, "image/jpeg");
+        assert!(
+            jpeg.len() <= MAX_RECT_IMAGE_BYTES,
+            "encoded JPEG {} bytes exceeded {}",
+            jpeg.len(),
+            MAX_RECT_IMAGE_BYTES
+        );
+        assert!(jpeg.starts_with(&[0xff, 0xd8, 0xff]), "valid JPEG SOI header");
     }
 }

@@ -17,6 +17,7 @@ export function captureMainWebviewRect(bounds: BrowserBounds): Promise<CapturedR
     y: bounds.y,
     width: bounds.width,
     height: bounds.height,
+    viewport: { width: window.innerWidth, height: window.innerHeight },
   }).catch(() => null);
 }
 

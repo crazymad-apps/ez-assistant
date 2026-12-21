@@ -95,15 +95,12 @@
             const h = window.innerHeight || document.documentElement?.clientHeight || 0;
             return w <= 0 && h <= 0;
           }
-          function isHidden(el) {
+          const ITEM_CONTAINER_SELECTOR = 'article, figure, [role="listitem"], [role="row"], [class*="card" i], [class*="item" i], li';
+          function isAncestryHidden(el) {
             if (!el || el.nodeType !== 1 || el === highlightEl) return true;
             if (el.hidden || el.getAttribute('aria-hidden') === 'true') return true;
             const style = window.getComputedStyle(el);
-            if (!style || style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return true;
-            if (!isContainerHidden()) {
-              const rect = el.getBoundingClientRect();
-              return rect.width <= 0 && rect.height <= 0;
-            }
+            if (!style || style.display === 'none' || style.visibility === 'hidden') return true;
             let cur = el.parentElement;
             for (let depth = 0; cur && depth < 12; depth++, cur = cur.parentElement) {
               if (cur.hidden || cur.getAttribute('aria-hidden') === 'true') return true;
@@ -111,6 +108,57 @@
               if (pStyle && (pStyle.display === 'none' || pStyle.visibility === 'hidden')) return true;
             }
             return false;
+          }
+          function isHidden(el) {
+            if (isAncestryHidden(el)) return true;
+            const style = window.getComputedStyle(el);
+            if (!style || style.opacity === '0') return true;
+            if (!isContainerHidden()) {
+              const rect = el.getBoundingClientRect();
+              return rect.width <= 0 && rect.height <= 0;
+            }
+            return false;
+          }
+          function findItemContainer(el) {
+            if (!el || !el.parentElement || !el.parentElement.closest) return null;
+            let cur = el.parentElement.closest(ITEM_CONTAINER_SELECTOR);
+            while (cur) {
+              if (cur !== el && !isHidden(cur) && !isSensitiveEl(cur)) {
+                if (cur.querySelectorAll(ITEM_CONTAINER_SELECTOR).length <= 6) return cur;
+              }
+              cur = cur.parentElement && cur.parentElement.closest ? cur.parentElement.closest(ITEM_CONTAINER_SELECTOR) : null;
+            }
+            return null;
+          }
+          function extractItemTitle(container) {
+            if (!container) return '';
+            const titleEl = container.querySelector('h1, h2, h3, h4, figcaption, strong, [class*="title" i], [class*="name" i]');
+            if (titleEl && !isSensitiveEl(titleEl)) {
+              const t = clean(titleEl.innerText || titleEl.textContent, 64);
+              if (t) return t;
+            }
+            const img = container.querySelector('img');
+            if (img) {
+              const alt = clean(img.alt || img.title || '', 64);
+              if (alt) return alt;
+            }
+            const raw = clean(container.innerText || container.textContent, 120);
+            if (raw) return clean(raw.split(/[\\n\\r]+/)[0] || raw, 64);
+            return '';
+          }
+          function isHoverRevealControl(el) {
+            if (!el || el.nodeType !== 1 || isAncestryHidden(el) || isSensitiveEl(el)) return false;
+            const tag = el.tagName.toLowerCase();
+            const role = (el.getAttribute('role') || '').toLowerCase();
+            const isPrimary = tag === 'button' || (tag === 'a' && el.hasAttribute('href')) || role === 'button' || el.hasAttribute('data-action');
+            if (!isPrimary) return false;
+            const style = window.getComputedStyle(el);
+            if (!style || style.opacity !== '0') return false;
+            if (!isContainerHidden()) {
+              const rect = el.getBoundingClientRect();
+              if (rect.width < 8 || rect.height < 8) return false;
+            }
+            return Boolean(findItemContainer(el));
           }
           function inViewport(el) {
             try {
@@ -219,13 +267,40 @@
               const limit = Math.min(nodes.length, 240);
               for (let i = 0; i < limit; i++) {
                 const el = nodes[i];
-                if (seen.has(el) || isHidden(el) || isSensitiveEl(el)) continue;
+                if (seen.has(el) || isSensitiveEl(el)) continue;
+                const hoverReveal = isHidden(el) ? isHoverRevealControl(el) : false;
+                if (isHidden(el) && !hoverReveal) continue;
                 const tag = el.tagName.toLowerCase();
                 if (tag === 'input' && (el.getAttribute('type') || '').toLowerCase() === 'hidden') continue;
                 const label = interactiveLabel(el);
                 if (!label) continue;
                 seen.add(el);
-                raw.push({ el, kind: interactiveKind(el), label, value: interactiveValue(el), selected: isSelectedEl(el), disabled: Boolean(el.disabled || el.getAttribute('aria-disabled') === 'true'), in_viewport: inViewport(el) });
+                const container = findItemContainer(el);
+                const containerTitle = container ? extractItemTitle(container) : '';
+                raw.push({
+                  el,
+                  kind: interactiveKind(el),
+                  label,
+                  containerTitle,
+                  hoverReveal,
+                  value: interactiveValue(el),
+                  selected: isSelectedEl(el),
+                  disabled: Boolean(el.disabled || el.getAttribute('aria-disabled') === 'true'),
+                  in_viewport: inViewport(el),
+                });
+              }
+              const labelCounts = new Map();
+              for (let i = 0; i < raw.length; i++) {
+                const key = raw[i].label;
+                labelCounts.set(key, (labelCounts.get(key) || 0) + 1);
+              }
+              for (let i = 0; i < raw.length; i++) {
+                const item = raw[i];
+                if (!item.containerTitle) continue;
+                const duplicateLabel = (labelCounts.get(item.label) || 0) > 1;
+                if ((duplicateLabel || item.hoverReveal) && !item.label.includes(item.containerTitle)) {
+                  item.label = clean(item.label + ' · ' + item.containerTitle, 100);
+                }
               }
               const cardNodes = document.querySelectorAll(cardSelector);
               const cardLimit = Math.min(cardNodes.length, 160);
@@ -234,7 +309,11 @@
                 if (seen.has(el) || isHidden(el) || isSensitiveEl(el)) continue;
                 const style = window.getComputedStyle(el);
                 if (!style || style.cursor !== 'pointer') continue;
-                if (el.querySelector('button, a[href], input, textarea, select')) continue;
+                let hasCollectedChild = false;
+                for (const s of seen) {
+                  if (s !== el && el.contains(s)) { hasCollectedChild = true; break; }
+                }
+                if (hasCollectedChild) continue;
                 const label = interactiveLabel(el);
                 if (!label) continue;
                 seen.add(el);
@@ -313,7 +392,7 @@
             const el = refMap.get(refId);
             if (!el || !el.isConnected) return { error: '目标元素已失效或已被重新渲染，请先重新读取工作台快照。', stale: true };
             if (isSensitiveEl(el)) return { error: '安全策略禁止操作敏感或鉴权输入字段。', stale: false };
-            if (isHidden(el)) return { error: '目标元素当前已隐藏不可见。', stale: true };
+            if (isHidden(el) && !isHoverRevealControl(el)) return { error: '目标元素当前已隐藏不可见。', stale: true };
             if (el.disabled || el.getAttribute('aria-disabled') === 'true') return { error: '目标控件当前处于禁用状态。', stale: false };
             return { el };
           }
@@ -372,6 +451,13 @@
                   if (!target.el) { failedStatus = target.stale ? 'stale_ref' : 'error'; failedError = target.error; stepResults.push({ index: i, op, ref: refId, ok: false, error: target.error }); break; }
                   const el = target.el;
                   try { el.scrollIntoView({ block: 'center', inline: 'nearest' }); } catch {}
+                  if (isHoverRevealControl(el)) {
+                    const container = findItemContainer(el);
+                    if (container) {
+                      try { container.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false })); } catch {}
+                      try { container.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); } catch {}
+                    }
+                  }
                   flashHighlight(el);
                   try { el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true })); } catch {}
                   el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
@@ -436,6 +522,13 @@
                   if (!target.el) { failedStatus = target.stale ? 'stale_ref' : 'error'; failedError = target.error; stepResults.push({ index: i, op, ref: refId, ok: false, error: target.error }); break; }
                   const el = target.el;
                   try { el.scrollIntoView({ block: 'center', inline: 'nearest' }); } catch {}
+                  if (isHoverRevealControl(el)) {
+                    const container = findItemContainer(el);
+                    if (container) {
+                      try { container.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false })); } catch {}
+                      try { container.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); } catch {}
+                    }
+                  }
                   flashHighlight(el);
                   const current = Boolean(isSelectedEl(el));
                   const desired = typeof step.checked === 'boolean' ? step.checked : !current;
@@ -515,7 +608,6 @@
             const seenHeadings = new Set();
             const forms = [];
             const items = [];
-            const seenItems = new Set();
             let truncated = false;
             const loading = Boolean(document.querySelector('[aria-busy="true"], [role="progressbar"]'));
             try {
@@ -560,13 +652,21 @@
               }
             } catch {}
             try {
-              const itemSelector = 'article, figure, [role="listitem"], [role="row"], [class*="card" i], [class*="item" i], li';
+              const itemSelector = ITEM_CONTAINER_SELECTOR;
               const candidates = document.querySelectorAll(itemSelector);
+              const acceptedEls = new Set();
+              const itemsByTitle = new Map();
               const limit = Math.min(candidates.length, 300);
               for (let i = 0; i < limit; i++) {
                 const el = candidates[i];
                 if (isHidden(el) || isSensitiveEl(el)) continue;
                 if (el.querySelectorAll(itemSelector).length > 6) continue;
+                let insideAccepted = false;
+                let anc = el.parentElement;
+                for (let depth = 0; anc && depth < 6; depth++, anc = anc.parentElement) {
+                  if (acceptedEls.has(anc)) { insideAccepted = true; break; }
+                }
+                if (insideAccepted) continue;
                 const img = el.querySelector('img');
                 const titleEl = el.querySelector('h1, h2, h3, h4, figcaption, strong, [class*="title" i], [class*="name" i]');
                 const rawText = clean(el.innerText || el.textContent, 360);
@@ -581,16 +681,23 @@
                 }
                 const imageAlt = img ? clean(img.alt || '', 120) || undefined : undefined;
                 const imageSrc = img ? safeImgSrc(img) : undefined;
-                const dedupKey = title + '|' + (imageSrc || '');
-                if (seenItems.has(dedupKey)) continue;
-                seenItems.add(dedupKey);
-                items.push({
+                const existing = itemsByTitle.get(title);
+                if (existing) {
+                  if (!existing.image_src && imageSrc) existing.image_src = imageSrc;
+                  if (!existing.image_alt && imageAlt) existing.image_alt = imageAlt;
+                  if (!existing.detail && detail) existing.detail = detail;
+                  continue;
+                }
+                const entry = {
                   title,
                   ...(detail ? { detail } : {}),
                   ...(imageAlt ? { image_alt: imageAlt } : {}),
                   ...(imageSrc ? { image_src: imageSrc } : {}),
                   in_viewport: inViewport(el),
-                });
+                };
+                acceptedEls.add(el);
+                itemsByTitle.set(title, entry);
+                items.push(entry);
               }
               if (items.length === 0) {
                 const imgs = document.querySelectorAll('img');

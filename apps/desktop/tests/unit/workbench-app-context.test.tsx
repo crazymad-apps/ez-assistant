@@ -310,4 +310,159 @@ describe("Workbench app context & inspection", () => {
 
     store.dispose();
   });
+
+  it("isolates hanging screenshot capture so DOM snapshot still succeeds cleanly", async () => {
+    vi.useFakeTimers();
+    try {
+      const client = {
+        address: "http://127.0.0.1:7322",
+        command: vi.fn(async (command: RuntimeCommand) => ({ type: command.type, payload: undefined })),
+      } as unknown as RuntimeClient;
+
+      const controller = new AppController(
+        { type: "plugin", name: "hibrush", entry_id: "hibrush-studio" },
+        undefined,
+        {},
+        () => client,
+        "app:app-timeout",
+      );
+      await controller.load(false, { type: "session", session_id: "s_shot" }).catch(() => undefined);
+      controller.setConnectionState("connected");
+      controller.setInspector(async () => sampleSnapshot(7));
+      // 模拟原生截图永不返回，不应拖垮 DOM 快照
+      controller.setScreenshotCapturer(() => new Promise(() => undefined));
+
+      const promise = controller.inspectDom({ ready_wait_ms: 50, include_screenshot: true });
+      await vi.advanceTimersByTimeAsync(4600);
+      const outcome = await promise;
+      expect(outcome.status).toBe("ok");
+      expect(outcome.snapshot?.snapshot_seq).toBe(7);
+      expect(outcome.screenshot_base64).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("collects hover-reveal card buttons with card titles, deduplicates card-body items, and allows clicking them in sandbox proxy", async () => {
+    const fsMod = (await import(/* @vite-ignore */ "node:" + "fs")) as {
+      readFileSync: (p: string, enc: string) => string;
+    };
+    const proxySource = fsMod.readFileSync("../runtime-host/src/http/ui_sandbox/proxy.js", "utf8");
+    const startMarker = "const lifecycle = `<script>(() => {";
+    const endMarker = "        })()<` + \"/script>\";";
+    const startIdx = proxySource.indexOf(startMarker);
+    const endIdx = proxySource.indexOf(endMarker);
+    expect(startIdx).toBeGreaterThan(-1);
+    expect(endIdx).toBeGreaterThan(startIdx);
+    const rawScript =
+      "(() => {" +
+      proxySource
+        .slice(startIdx + startMarker.length, endIdx)
+        .replace("${JSON.stringify(click_nonce)}", "null")
+        .replace("${JSON.stringify(inspect_nonce)}", "\"test-nonce\"")
+        .replace("document.currentScript.remove();", "")
+        .replace(/\\\\/g, "\\") +
+      "})();";
+
+    document.body.innerHTML = `
+      <main>
+        <article class="card">
+          <div class="thumb-wrap">
+            <img src="https://hibrush.logicstorm.cn/1.jpg" alt="1. 旅行愿望手帐" />
+            <button class="thumb-fab" style="opacity:0">填入表单</button>
+          </div>
+          <div class="card-body"><div class="card-title">1. 旅行愿望手帐</div></div>
+        </article>
+        <article class="card">
+          <div class="thumb-wrap">
+            <img src="https://hibrush.logicstorm.cn/4.jpg" alt="4. 室内斜角俯视手持智能手机镜面自拍" />
+            <button class="thumb-fab" style="opacity:0">填入表单</button>
+          </div>
+          <div class="card-body"><div class="card-title">4. 室内斜角俯视手持智能手机镜面自拍</div></div>
+        </article>
+      </main>
+    `;
+
+    // Give cards & buttons non-zero layout boxes in jsdom
+    for (const el of Array.from(document.querySelectorAll("article, button, img, div"))) {
+      Object.defineProperty(el, "getBoundingClientRect", {
+        configurable: true,
+        value: () => ({ left: 10, top: 10, right: 200, bottom: 200, width: 190, height: 190 }),
+      });
+    }
+
+    const clickedTitles: string[] = [];
+    for (const btn of Array.from(document.querySelectorAll("button.thumb-fab"))) {
+      btn.addEventListener("click", () => {
+        const title = btn.closest("article")?.querySelector(".card-title")?.textContent ?? "";
+        clickedTitles.push(title);
+      });
+    }
+
+    const posted: Array<Record<string, unknown>> = [];
+    const origPostMessage = window.parent.postMessage.bind(window.parent);
+    vi.spyOn(window.parent, "postMessage").mockImplementation((msg: unknown) => {
+      posted.push(msg as Record<string, unknown>);
+    });
+
+    try {
+      // Execute the injected sandbox collector script
+      // eslint-disable-next-line @typescript-eslint/no-implied-eval
+      new Function(rawScript)();
+
+      // 1. Trigger inspect-page
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source: window.parent,
+          data: {
+            jsonrpc: "2.0",
+            method: "ez-assistant/internal/inspect-page",
+            params: { nonce: "test-nonce", id: 1 },
+          },
+        }),
+      );
+      const inspectMsg = posted.find((m) => m.method === "ez-assistant/internal/inspect-page-result") as
+        | { params: { snapshot: UiAppDomSnapshot } }
+        | undefined;
+      expect(inspectMsg).toBeDefined();
+      const snap = inspectMsg!.params.snapshot;
+
+      // card + nested card-body must be deduplicated into exactly 2 items with image_src
+      expect(snap.visible_items).toHaveLength(2);
+      expect(snap.visible_items.every((item) => Boolean(item.image_src))).toBe(true);
+
+      // hover-reveal opacity:0 buttons must be collected and labeled with their parent card title
+      const card4Btn = snap.interactive_elements.find((e) =>
+        e.label.includes("填入表单") && e.label.includes("4. 室内斜角俯视手持智能手机镜面自拍"),
+      );
+      expect(card4Btn).toBeDefined();
+
+      // 2. Click card #4's hover-reveal button via act-page
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source: window.parent,
+          data: {
+            jsonrpc: "2.0",
+            method: "ez-assistant/internal/act-page",
+            params: {
+              nonce: "test-nonce",
+              id: 2,
+              snapshot_seq: snap.snapshot_seq,
+              steps: [{ op: "click", ref: card4Btn!.ref }],
+            },
+          },
+        }),
+      );
+      await new Promise((r) => setTimeout(r, 350));
+      const actMsg = posted.find((m) => m.method === "ez-assistant/internal/act-page-result") as
+        | { params: { outcome: { status: string } } }
+        | undefined;
+      expect(actMsg?.params.outcome.status).toBe("ok");
+      expect(clickedTitles).toEqual(["4. 室内斜角俯视手持智能手机镜面自拍"]);
+    } finally {
+      window.parent.postMessage = origPostMessage;
+      vi.restoreAllMocks();
+      document.body.innerHTML = "";
+    }
+  });
 });

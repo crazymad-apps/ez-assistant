@@ -42,7 +42,15 @@ export const ResourceApp = observer(function ResourceApp({
   useEffect(() => {
     controller.setScreenshotCapturer(async () => {
       const node = surface_ref.current;
-      if (!node || !show_tool_approval) return null;
+      const current_tab = group.tabs.find(
+        (tab) => tab.type === 'app' && workspace.apps.get(tab.appId) === controller,
+      );
+      const is_visible =
+        workspace.active_group === group &&
+        current_tab?.type === 'app' &&
+        group.active_tab_key === `app:${current_tab.appId}` &&
+        root.navigation.right_sidebar_open;
+      if (!node || !is_visible) return null;
       const rect = node.getBoundingClientRect();
       if (rect.width < 16 || rect.height < 16) return null;
       return captureMainWebviewRect({
@@ -53,7 +61,7 @@ export const ResourceApp = observer(function ResourceApp({
       });
     });
     return () => controller.setScreenshotCapturer(null);
-  }, [controller, show_tool_approval]);
+  }, [controller, group, workspace, root]);
   let status = '未连接';
   if (controller.source && connection_state === 'connected') status = '已连接';
   else if (controller.source && connection_state !== 'error') status = '连接中';

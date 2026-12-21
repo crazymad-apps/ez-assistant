@@ -512,6 +512,7 @@ pub async fn capture_main_webview_rect(
     y: f64,
     width: f64,
     height: f64,
+    viewport: Option<BrowserViewport>,
 ) -> Result<Option<platform::CapturedRectImage>, String> {
     require_main(&caller)?;
     if !x.is_finite() || !y.is_finite() || !width.is_finite() || !height.is_finite() {
@@ -524,7 +525,8 @@ pub async fn capture_main_webview_rect(
     let Ok(permit) = manager.capture_gate.clone().try_acquire_owned() else {
         return Ok(None);
     };
-    Ok(platform::preview_rect(&caller, x, y, width, height, permit).await)
+    let viewport_size = viewport.map(|v| (v.width, v.height));
+    Ok(platform::preview_rect(&caller, x, y, width, height, viewport_size, permit).await)
 }
 
 impl BrowserBounds {

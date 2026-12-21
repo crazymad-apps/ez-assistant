@@ -46,6 +46,7 @@ const MAX_ACT_RESULT_BYTES: usize = 32 * 1024;
 const MAX_SCREENSHOT_BASE64_BYTES: usize = 800 * 1024;
 const MAX_ACT_STEPS: usize = 5;
 const INSPECT_TIMEOUT: Duration = Duration::from_secs(4);
+const INSPECT_WITH_SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(7);
 const ACT_TIMEOUT: Duration = Duration::from_secs(6);
 
 fn effective_access_mode(entry: &SessionUiAppEntry) -> UiAppAccessMode {
@@ -813,12 +814,17 @@ impl Tool for ReadUiAppContextTool {
                 focus_tab: focus_tab.then_some(true),
             });
 
+            let inspect_timeout = if want_screenshot {
+                INSPECT_WITH_SCREENSHOT_TIMEOUT
+            } else {
+                INSPECT_TIMEOUT
+            };
             let inspect_outcome = tokio::select! {
                 biased;
                 () = context.cancellation.cancelled() => {
                     return Err(ToolError::execution("ui app context read cancelled"));
                 }
-                result = tokio::time::timeout(INSPECT_TIMEOUT, receiver) => result,
+                result = tokio::time::timeout(inspect_timeout, receiver) => result,
             };
 
             match inspect_outcome {
