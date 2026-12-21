@@ -887,6 +887,7 @@ pub(super) struct RunCompilationResources<'a> {
     pub(super) assistant_runtime: Option<std::sync::Weak<AssistantRuntime>>,
     pub(super) schedule_runtime: Option<std::sync::Weak<AssistantRuntime>>,
     pub(super) mcp_image_materializer: Arc<dyn McpImageMaterializer>,
+    pub(super) ui_app_context: Arc<super::ui_app_context::UiAppContextRegistry>,
 }
 
 /// 为新操作读取最新固定模型参数，不隐式联网；活动 Run 继续持有自身冻结绑定。
@@ -1086,6 +1087,7 @@ const RECEPTION_SELF_SERVICE_TOOLS: &[&str] = &[
     "read_skill_reference",
     "publish_card",
     "open_ui_app",
+    "read_ui_app_context",
     "declare_artifact",
     "update_plan",
     "update_goal",
@@ -1674,6 +1676,31 @@ pub(super) async fn compile_run_agent(
                     .map_err(|_| RuntimeError::InternalStateUnavailable {
                         component: "ui app tool definition",
                     })?,
+            );
+            let workbench_image_directory = (compiled.capabilities.tool_image_projection
+                != agent_model::ToolImageProjection::Unsupported)
+                .then(|| session.environment().session_tool_image_directory.clone());
+            tool_assembly.contribute(
+                RunToolContribution::tool(super::ui_app_context::ReadUiAppContextTool::new(
+                    session.id().clone(),
+                    resources.ui_app_context.clone(),
+                    authorization.events.clone(),
+                    workbench_image_directory,
+                    resources.mcp_image_materializer.clone(),
+                ))
+                .map_err(|_| RuntimeError::InternalStateUnavailable {
+                    component: "ui app context tool definition",
+                })?,
+            );
+            tool_assembly.contribute(
+                RunToolContribution::tool(super::ui_app_context::ActUiAppTool::new(
+                    session.id().clone(),
+                    resources.ui_app_context.clone(),
+                    authorization.events.clone(),
+                ))
+                .map_err(|_| RuntimeError::InternalStateUnavailable {
+                    component: "ui app act tool definition",
+                })?,
             );
         }
         // 管理工具只进入非联系人父 Run，不受连接目录或 mcp_scope 限制，也不复制到 child_base_tools。

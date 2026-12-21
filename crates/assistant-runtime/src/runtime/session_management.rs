@@ -504,6 +504,8 @@ impl AssistantRuntime {
             },
             generation: 1,
         });
+        self.ui_app_context
+            .register_fork_parent(session_id.clone(), source.id().clone());
         Ok(ForkSessionResult { session: summary })
     }
 
@@ -605,6 +607,7 @@ impl AssistantRuntime {
         session_id: &assistant_protocol::SessionId,
     ) -> RuntimeResult<()> {
         self.ui_tools.retire_session(session_id);
+        self.ui_app_context.retire_session(session_id);
         self.sessions
             .write()
             .map_err(|_| RuntimeError::InternalStateUnavailable {
@@ -840,6 +843,7 @@ impl AssistantRuntime {
             state.archived_at_ms = Some(changed_at_ms);
         }
         self.ui_tools.retire_session(&request.session_id);
+        self.ui_app_context.retire_session(&request.session_id);
         drop(_mutation);
         self.invalidate_report_targets(assistant_protocol::ScheduleReportTarget::Session {
             session_id: request.session_id.clone(),

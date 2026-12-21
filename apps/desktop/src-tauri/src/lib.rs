@@ -120,6 +120,7 @@ pub fn run() {
                 browser_resource::act_on_resource_browser,
                 browser_resource::layout_resource_browser,
                 browser_resource::capture_resource_browser,
+                browser_resource::capture_main_webview_rect,
                 browser_resource::resource_browser_url,
                 browser_resource::close_resource_browser,
                 health,

@@ -34,6 +34,7 @@ mod memory;
 pub(crate) mod model;
 mod model_management;
 mod ui;
+pub(crate) mod ui_app_context;
 mod ui_tools;
 pub use model_management::ExternalModelPublication;
 mod message_edit;
@@ -147,6 +148,7 @@ pub struct AssistantRuntime {
     delete_confirmations: Mutex<BTreeMap<DeleteConfirmationToken, PendingDeleteConfirmation>>,
     card_instances: AsyncMutex<BTreeMap<String, cards::MountedCard>>,
     ui_tools: Arc<ui_tools::UiTools>,
+    ui_app_context: Arc<ui_app_context::UiAppContextRegistry>,
     store: Arc<dyn RuntimeStore>,
     operation_gate: Arc<AsyncRwLock<()>>,
     model_binding_gate: Arc<AsyncRwLock<()>>,
@@ -378,6 +380,7 @@ impl AssistantRuntime {
             delete_confirmations: Mutex::new(BTreeMap::new()),
             card_instances: AsyncMutex::new(BTreeMap::new()),
             ui_tools: Arc::new(ui_tools::UiTools::default()),
+            ui_app_context: Arc::new(ui_app_context::UiAppContextRegistry::default()),
             store,
             operation_gate: Arc::new(AsyncRwLock::new(())),
             model_binding_gate: Arc::new(AsyncRwLock::new(())),

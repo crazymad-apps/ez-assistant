@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { observer } from 'mobx-react-lite';
 import { Button } from '../../../components/Button';
 import { InlineIconButton } from '../../../components/InlineIconButton';
+import { captureMainWebviewRect } from '../../../native-bridge/resourceBrowser';
 import { McpAppView } from '../../mcp-apps';
 import { useAppLinks } from '../../mcp-apps/useAppLinks';
 import { useRootStore } from '../../../stores/RootStoreContext';
@@ -20,6 +21,7 @@ export const ResourceApp = observer(function ResourceApp({
 }) {
   const root = useRootStore();
   const [connection_state, setConnectionState] = useState('connecting');
+  const surface_ref = useRef<HTMLDivElement>(null);
   const revision = root.reading_projection.card_sources_changed;
   const stale = root.reading_projection.is_stale;
   const client = workspace.client;
@@ -37,17 +39,74 @@ export const ResourceApp = observer(function ResourceApp({
   useEffect(() => {
     if (links) controller.attach(links);
   }, [links, controller]);
+  useEffect(() => {
+    controller.setScreenshotCapturer(async () => {
+      const node = surface_ref.current;
+      const current_tab = group.tabs.find(
+        (tab) => tab.type === 'app' && workspace.apps.get(tab.appId) === controller,
+      );
+      const is_visible =
+        workspace.active_group === group &&
+        current_tab?.type === 'app' &&
+        group.active_tab_key === `app:${current_tab.appId}` &&
+        root.navigation.right_sidebar_open;
+      if (!node || !is_visible) return null;
+      const rect = node.getBoundingClientRect();
+      if (rect.width < 16 || rect.height < 16) return null;
+      return captureMainWebviewRect({
+        x: rect.left,
+        y: rect.top,
+        width: rect.width,
+        height: rect.height,
+      });
+    });
+    return () => controller.setScreenshotCapturer(null);
+  }, [controller, group, workspace, root]);
   let status = '未连接';
   if (controller.source && connection_state === 'connected') status = '已连接';
   else if (controller.source && connection_state !== 'error') status = '连接中';
+  const access_ui =
+    controller.access_mode === 'interactive'
+      ? {
+          icon: 'sparkles' as const,
+          label: '可读可操：Moki 可查看并操作此工作台（点击切换为仅可读）',
+          className: styles.access_interactive,
+          pressed: true,
+        }
+      : controller.access_mode === 'read_only'
+        ? {
+            icon: 'eye' as const,
+            label: '仅可读：Moki 仅可查看此工作台，禁止操控（点击暂停共享）',
+            className: styles.access_readonly,
+            pressed: true,
+          }
+        : {
+            icon: 'eye-off' as const,
+            label: '已暂停共享：Moki 无法查看或操作此工作台（点击恢复可读可操）',
+            className: styles.access_off,
+            pressed: false,
+          };
   return (
     <div className={styles.app} aria-label={`应用：${controller.title}`}>
       <header className={styles.toolbar}>
         <span>{controller.title}</span>
         <small>{controller.origin}</small>
         <small aria-label="应用连接状态">{status}</small>
+        <InlineIconButton
+          icon={access_ui.icon}
+          label={access_ui.label}
+          aria-pressed={access_ui.pressed}
+          className={access_ui.className}
+          onClick={() => controller.cycleAccessMode()}
+        />
         <InlineIconButton icon="refresh" label="重新连接应用" onClick={() => void controller.load()} />
       </header>
+      {controller.active_operation && (
+        <div className={styles.agent_activity} role="status" aria-live="polite">
+          <span className={styles.agent_activity_dot} aria-hidden="true" />
+          <span>{controller.active_operation}</span>
+        </div>
+      )}
       {controller.pending && <p role="status">正在读取应用…</p>}
       {(controller.error || stale) && <p role="alert">{controller.error ?? '连接恢复后可重新连接应用'}</p>}
       {controller.target.type === 'external' && !controller.source && !stale && (
@@ -68,9 +127,16 @@ export const ResourceApp = observer(function ResourceApp({
         </div>
       )}
       {controller.source && links && (
-        <div className={styles.surface}>
+        <div className={styles.surface} ref={surface_ref}>
           <McpAppView
-            on_state_change={(state) => setConnectionState(state.status)}
+            on_state_change={(state) => {
+              setConnectionState(state.status);
+              controller.setConnectionState(state.status);
+            }}
+            on_model_context={(update) => controller.reportModelContext(update)}
+            on_declared_actions={(actions) => controller.reportDeclaredActions(actions)}
+            inspect_ref={(inspect) => controller.setInspector(inspect)}
+            act_ref={(actuator) => controller.setActuator(actuator)}
             source={controller.source}
             links={links}
             tool_page={controller.tool_page}

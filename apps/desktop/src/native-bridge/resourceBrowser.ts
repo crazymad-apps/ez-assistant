@@ -1,5 +1,5 @@
 import { invokeRuntime as invoke } from "./runtimeConnection";
-import { Channel, isTauri } from "@tauri-apps/api/core";
+import { Channel, invoke as invokeNative, isTauri } from "@tauri-apps/api/core";
 
 export type BrowserEvent =
   | Readonly<{ type: "load_started" | "loaded" | "popup"; url: string }>
@@ -8,6 +8,18 @@ export type BrowserEvent =
 export type BrowserBounds = Readonly<{ x: number; y: number; width: number; height: number }>;
 export type BrowserAction = "back" | "forward" | "reload" | "stop" | "focus";
 export type BrowserPreview = Readonly<{ url: string; image: string }>;
+export type CapturedRectImage = Readonly<{ media_type: string; base64: string }>;
+
+export function captureMainWebviewRect(bounds: BrowserBounds): Promise<CapturedRectImage | null> {
+  if (!isTauri()) return Promise.resolve(null);
+  return invokeNative<CapturedRectImage | null>("capture_main_webview_rect", {
+    x: bounds.x,
+    y: bounds.y,
+    width: bounds.width,
+    height: bounds.height,
+    viewport: { width: window.innerWidth, height: window.innerHeight },
+  }).catch(() => null);
+}
 
 export function captureResourceBrowser(browser_id: string): Promise<BrowserPreview | null> {
   if (!isTauri()) return Promise.resolve(null);

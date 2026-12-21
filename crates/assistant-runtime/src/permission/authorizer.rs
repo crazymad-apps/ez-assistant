@@ -337,6 +337,9 @@ impl RuntimeToolAuthorizer {
         if invocation
             .facts::<crate::cards::UiAppAuthorizationFacts>()
             .is_some()
+            || invocation
+                .facts::<crate::runtime::ui_app_context::UiAppReadAuthorizationFacts>()
+                .is_some()
         {
             return ToolAuthorization::Allow;
         }
@@ -393,6 +396,11 @@ impl RuntimeToolAuthorizer {
         let background = invocation.facts::<crate::runtime::BackgroundManagementFacts>();
         if self.variant == AgentVariant::Plan && background.is_some_and(|facts| facts.write) {
             return deny("Plan cannot stop background runs");
+        }
+        let ui_app_act =
+            invocation.facts::<crate::runtime::ui_app_context::UiAppActAuthorizationFacts>();
+        if self.variant == AgentVariant::Plan && ui_app_act.is_some() {
+            return deny("Plan cannot operate workbench apps");
         }
         // 授权器按解析后的结构化 facts 判断，未知 facts 默认拒绝；不能退回到工具名或原始
         // JSON 猜测权限，否则新工具可能意外绕过现有策略。
@@ -525,6 +533,11 @@ impl RuntimeToolAuthorizer {
         if allow_rule {
             return ToolAuthorization::Allow;
         }
+        if ui_app_act.is_some_and(|facts| facts.destructive) {
+            return self
+                .resolve_or_consume_grant(invocation, batch, &paths, ApprovalMode::Ask)
+                .await;
+        }
         match self.current_approval_mode() {
             None => deny("session approval mode is unavailable"),
             Some(ApprovalMode::Ask) => {
@@ -617,6 +630,13 @@ impl RuntimeToolAuthorizer {
             if let Err(failure) = registry.validate_invocation(&facts.invocation).await {
                 return Some(deny(mcp_failure_code(failure.kind)));
             }
+        }
+        if self.variant == AgentVariant::Plan
+            && invocation
+                .facts::<crate::runtime::ui_app_context::UiAppActAuthorizationFacts>()
+                .is_some()
+        {
+            return Some(deny("Plan cannot operate workbench apps"));
         }
         if self.variant == AgentVariant::Plan && !self.plan_mutations_are_safe(invocation).await {
             return Some(deny("tool call became denied while approval was pending"));

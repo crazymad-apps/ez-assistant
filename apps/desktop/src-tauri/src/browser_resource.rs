@@ -505,6 +505,30 @@ pub async fn capture_resource_browser(
     Ok(image.map(|image| BrowserPreview { url, image }))
 }
 
+#[tauri::command]
+pub async fn capture_main_webview_rect(
+    caller: Webview,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    viewport: Option<BrowserViewport>,
+) -> Result<Option<platform::CapturedRectImage>, String> {
+    require_main(&caller)?;
+    if !x.is_finite() || !y.is_finite() || !width.is_finite() || !height.is_finite() {
+        return Err("invalid_capture_bounds".into());
+    }
+    if width < 16.0 || height < 16.0 {
+        return Ok(None);
+    }
+    let manager = caller.state::<BrowserResourceManager>();
+    let Ok(permit) = manager.capture_gate.clone().try_acquire_owned() else {
+        return Ok(None);
+    };
+    let viewport_size = viewport.map(|v| (v.width, v.height));
+    Ok(platform::preview_rect(&caller, x, y, width, height, viewport_size, permit).await)
+}
+
 impl BrowserBounds {
     fn in_native_viewport(
         self,

@@ -14,6 +14,7 @@ import type {
   MessageId,
   SessionId,
   SessionResourceLocator,
+  SessionUiAppEntry,
   ToolFileReference,
 } from "@ez-assistant/protocol";
 import { registerLocalFileUri, type RegisteredLocalResource } from "../../native-bridge/nativeResource";
@@ -113,6 +114,8 @@ export class ResourceWorkspaceStore {
   #next_browser_id = 1;
   #next_resource_key = 1;
   readonly #resource_keys = new Map<string, string>();
+  readonly #sync_timers = new Map<string, ReturnType<typeof setTimeout>>();
+  readonly #last_synced_apps = new Map<string, string>();
 
   constructor(
     private readonly getClient: () => RuntimeClient | null = () => null,
@@ -306,9 +309,18 @@ export class ResourceWorkspaceStore {
       return this.apps.get(existing.appId)!;
     }
     const appId = `app-${this.#next_app_id++}`;
-    const controller = new AppController(normalized,instance_key,arguments_value,this.getClient);
+    const tab_id = `app:${appId}`;
+    const controller = new AppController(
+      normalized,
+      instance_key,
+      arguments_value,
+      this.getClient,
+      tab_id,
+      () => this.scheduleSyncSessionUiApps(owner.scope_key),
+    );
     this.apps.set(appId,controller);
     this.openTab({type:"app",appId},owner);
+    this.scheduleSyncSessionUiApps(owner.scope_key);
     return controller;
   }
 
@@ -493,6 +505,8 @@ export class ResourceWorkspaceStore {
       const key = this.pageKey(group, tab);
       if (this.cached_pages.has(key)) this.cached_pages.set(key, { key, group, tab });
     }
+    this.scheduleSyncSessionUiApps(nextKey);
+    if (oldKey.startsWith("session:")) this.scheduleSyncSessionUiApps(oldKey);
     if (this.current_scope_key === oldKey) this.current_scope_key = nextKey;
   }
 
@@ -621,6 +635,7 @@ export class ResourceWorkspaceStore {
         if (failed.size) this.browser_error = `${failed.size} 个本地文件已不存在或无法访问，未恢复这些标签。`;
       } finally { this.#restoring = false; }
       this.#touchActivePage();
+      this.syncAllSessionUiApps();
     });
   }
 
@@ -678,6 +693,7 @@ export class ResourceWorkspaceStore {
     group.active_tab_key = key;
     group.focused_tab_key = key;
     if (group === this.active_group) this.#touchActivePage();
+    this.scheduleSyncSessionUiApps(group.scope_key);
   }
 
   activateTab(key: string): void {
@@ -685,6 +701,7 @@ export class ResourceWorkspaceStore {
     this.active_tab_key = key;
     this.focused_tab_key = key;
     this.#touchActivePage();
+    this.scheduleSyncSessionUiApps(this.active_group.scope_key);
   }
 
   focusTab(key: string): void {
@@ -752,12 +769,120 @@ export class ResourceWorkspaceStore {
     if (group.active_tab_key === key) group.active_tab_key = fallback_key;
     if (group.focused_tab_key === key) group.focused_tab_key = fallback_key;
     this.#touchActivePage();
+    this.scheduleSyncSessionUiApps(group.scope_key);
     return this.focused_tab_key;
+  }
+
+  findAppController(session_id: SessionId, tab_id: string): AppController | null {
+    const group = this.groups.get(`session:${session_id}`);
+    if (!group) return null;
+    for (const tab of group.tabs) {
+      if (tab.type === "app" && resourceTabKey(tab) === tab_id) {
+        return this.apps.get(tab.appId) ?? null;
+      }
+    }
+    return null;
+  }
+
+  focusAppTab(session_id: SessionId, tab_id: string): boolean {
+    const group = this.groups.get(`session:${session_id}`);
+    if (!group || group.closing) return false;
+    const exists = group.tabs.some((tab) => tab.type === "app" && resourceTabKey(tab) === tab_id);
+    if (!exists) return false;
+    group.active_tab_key = tab_id;
+    group.focused_tab_key = tab_id;
+    if (group === this.active_group) this.#touchActivePage();
+    this.scheduleSyncSessionUiApps(group.scope_key);
+    return true;
+  }
+
+  scheduleSyncSessionUiApps(scope_key: ResourceScopeKey): void {
+    if (this.#restoring || this.shutting_down || !scope_key.startsWith("session:")) return;
+    const session_id = scope_key.slice(8);
+    if (!session_id) return;
+    const existing = this.#sync_timers.get(session_id);
+    if (existing) clearTimeout(existing);
+    const timer = setTimeout(() => {
+      this.#sync_timers.delete(session_id);
+      void this.#syncSessionUiAppsNow(session_id);
+    }, 100);
+    this.#sync_timers.set(session_id, timer);
+  }
+
+  async flushSessionUiAppsSync(session_id: SessionId): Promise<void> {
+    if (this.shutting_down) return;
+    const pending = this.#sync_timers.get(session_id);
+    if (pending) {
+      clearTimeout(pending);
+      this.#sync_timers.delete(session_id);
+    }
+    await this.#syncSessionUiAppsNow(session_id);
+  }
+
+  syncAllSessionUiApps(): void {
+    if (this.shutting_down) return;
+    this.#last_synced_apps.clear();
+    for (const scope_key of this.groups.keys()) {
+      if (scope_key.startsWith("session:")) {
+        this.scheduleSyncSessionUiApps(scope_key);
+      }
+    }
+  }
+
+  async #syncSessionUiAppsNow(session_id: SessionId): Promise<void> {
+    const client = this.getClient();
+    if (!client) return;
+    const group = this.groups.get(`session:${session_id}`);
+    const apps: SessionUiAppEntry[] = [];
+    if (group && !group.closing) {
+      for (const tab of group.tabs) {
+        if (tab.type !== "app") continue;
+        const controller = this.apps.get(tab.appId);
+        if (!controller) continue;
+        const tab_id = resourceTabKey(tab);
+        const plugin_name = controller.target.type === "plugin" ? controller.target.name : undefined;
+        const entry_id = controller.target.type === "external" ? undefined : controller.target.entry_id;
+        const server_key = controller.target.type === "mcp" ? controller.target.target.server_key : undefined;
+        apps.push({
+          tab_id,
+          title: controller.title,
+          origin: controller.origin,
+          ...(plugin_name ? { plugin_name } : {}),
+          ...(entry_id ? { entry_id } : {}),
+          ...(server_key ? { server_key } : {}),
+          ...(controller.tool_page?.instance_id ? { tool_instance_id: controller.tool_page.instance_id } : {}),
+          active: group.active_tab_key === tab_id,
+          readable: controller.readable,
+          access_mode: controller.access_mode,
+          is_external: controller.target.type === "external",
+          generation: controller.generation,
+          connection_state: controller.connection_state,
+        });
+      }
+    }
+    const serialized = JSON.stringify(apps);
+    const previous = this.#last_synced_apps.get(session_id);
+    if (apps.length === 0 && !previous) return;
+    if (previous === serialized) return;
+    if (apps.length === 0) this.#last_synced_apps.delete(session_id);
+    else this.#last_synced_apps.set(session_id, serialized);
+    try {
+      await client.command({
+        type: "sync_session_ui_apps",
+        payload: { session_id, apps },
+      });
+    } catch {
+      // 网络波动或旧版 Runtime 不支持时允许下次状态变化重试。
+      if (apps.length > 0) this.#last_synced_apps.delete(session_id);
+    }
   }
 
   disconnectTerminals = (): void => { for (const app of this.apps.values()) app.disconnect(); for (const desktop of this.desktops.values()) desktop.disconnect(); for (const terminal of this.terminals.values()) terminal.disconnect(); };
 
   dispose(): void {
+    for (const timer of this.#sync_timers.values()) clearTimeout(timer);
+    this.#sync_timers.clear();
+    this.#last_synced_apps.clear();
     this.disconnectTerminals();
     for (const app of this.apps.values()) app.disconnect();
     this.apps.clear();

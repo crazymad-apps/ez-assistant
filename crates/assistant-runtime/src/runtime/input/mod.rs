@@ -67,6 +67,7 @@ struct QueueDriverContext {
     schedule_runtime: Option<std::sync::Weak<AssistantRuntime>>,
     mcp_config_store: Arc<crate::mcp::McpConfigStore>,
     mcp_image_materializer: Arc<dyn crate::McpImageMaterializer>,
+    ui_app_context: Arc<super::ui_app_context::UiAppContextRegistry>,
     events: ObservationCoordinator,
     root_cancellation: CancellationToken,
     tasks: Arc<super::tasks::RuntimeTasks>,
@@ -220,6 +221,7 @@ impl AssistantRuntime {
             schedule_runtime: self.scheduler.runtime(),
             mcp_config_store: self.mcp_service.config_store.clone(),
             mcp_image_materializer: self.mcp_service.image_materializer.clone(),
+            ui_app_context: self.ui_app_context.clone(),
             events: self.event_sender.clone(),
             root_cancellation: self.root_cancellation.clone(),
             tasks: self.tasks.clone(),
@@ -631,6 +633,7 @@ async fn run_queue(context: QueueDriverContext, session: Arc<SessionController>)
                     assistant_runtime: context.assistant_runtime.clone(),
                     schedule_runtime: context.schedule_runtime.clone(),
                     mcp_image_materializer: context.mcp_image_materializer.clone(),
+                    ui_app_context: context.ui_app_context.clone(),
                 },
                 RunAuthorizationInput {
                     input_id: next.0.clone(),
@@ -884,6 +887,15 @@ async fn run_queue(context: QueueDriverContext, session: Arc<SessionController>)
                             return;
                         }
                     }
+                }
+                if let Some(message) = &mut message
+                    && context
+                        .ui_app_context
+                        .inject_turn_context(session.id(), message)
+                        .is_err()
+                {
+                    fault_driver(&session);
+                    return;
                 }
                 if next.1.stored.agent_shell_target.is_some()
                     && let Some(message) = &mut message

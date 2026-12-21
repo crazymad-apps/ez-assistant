@@ -230,6 +230,12 @@ export class RootStore {
         if (event.event.type === "ui_app_open_requested") {
           this.handleUiAppOpenRequested(null, event.event);
         }
+        if (event.event.type === "ui_app_inspect_requested") {
+          void this.handleUiAppInspectRequested(null, event.event);
+        }
+        if (event.event.type === "ui_app_act_requested") {
+          void this.handleUiAppActRequested(null, event.event);
+        }
         if (this.navigation.target_device) return;
         this.conversation_navigation.observe(event.event, this.#local_runtime.client);
         this.feedback.setScope(this.notificationScope());
@@ -285,6 +291,12 @@ export class RootStore {
         this.#publishRuntimeEvent(source, event.event);
         if (event.event.type === "ui_app_open_requested") {
           this.handleUiAppOpenRequested(device, event.event);
+        }
+        if (event.event.type === "ui_app_inspect_requested") {
+          void this.handleUiAppInspectRequested(device, event.event);
+        }
+        if (event.event.type === "ui_app_act_requested") {
+          void this.handleUiAppActRequested(device, event.event);
         }
         if (this.navigation.target_device !== device) return;
         this.conversation_navigation.observe(event.event, this.#runtime.client);
@@ -668,6 +680,134 @@ export class RootStore {
     }
   }
 
+  async #ensureWorkbenchTabVisible(
+    device: string | null,
+    workspace: ResourceWorkspaceStore,
+    session_id: SessionId,
+    tab_id: string,
+  ): Promise<void> {
+    if (this.navigation.target_device !== device) return;
+    if (this.navigation.selected_session_id !== session_id) return;
+    const was_open = this.navigation.right_sidebar_open;
+    const was_active = workspace.active_tab_key === tab_id;
+    if (!was_open) this.openRightSidebar();
+    if (!was_active) workspace.focusAppTab(session_id, tab_id);
+    if (!was_open || !was_active) {
+      await new Promise<void>((resolve) => {
+        let settled = false;
+        const done = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(fallbackTimer);
+          resolve();
+        };
+        // 窗口退到后台或被遮挡时 WKWebView 会暂停 rAF，必须设置短超时兜底避免卡死。
+        const fallbackTimer = setTimeout(done, 80);
+        if (typeof requestAnimationFrame === "function") {
+          requestAnimationFrame(() => requestAnimationFrame(done));
+        }
+      });
+    }
+  }
+
+  async handleUiAppInspectRequested(
+    device: string | null,
+    event: Extract<RuntimeEvent, { type: "ui_app_inspect_requested" }>,
+  ): Promise<void> {
+    const context = device ? this.network.contexts.get(device) : null;
+    const workspace = device ? context?.resources : this.local_resource_workspace;
+    const client = device ? context?.runtime.client : this.#local_runtime.client;
+    if (!client) return;
+    if (!workspace || workspace.shutting_down) {
+      await client
+        .command({
+          type: "respond_ui_app_inspect",
+          payload: { request_id: event.request_id, status: "unavailable", error: "工作台不可用" },
+        })
+        .catch(() => undefined);
+      return;
+    }
+    const controller = workspace.findAppController(event.session_id, event.tab_id);
+    if (!controller) {
+      await client
+        .command({
+          type: "respond_ui_app_inspect",
+          payload: { request_id: event.request_id, status: "unavailable", error: "未找到对应工作台标签页" },
+        })
+        .catch(() => undefined);
+      return;
+    }
+    if (event.focus_tab || event.include_screenshot) {
+      await this.#ensureWorkbenchTabVisible(device, workspace, event.session_id, event.tab_id);
+    }
+    const outcome = await controller.inspectDom({
+      include_screenshot: Boolean(event.include_screenshot),
+    });
+    await client
+      .command({
+        type: "respond_ui_app_inspect",
+        payload: {
+          request_id: event.request_id,
+          status: outcome.status,
+          ...(outcome.snapshot ? { snapshot: outcome.snapshot } : {}),
+          ...(outcome.screenshot_media_type ? { screenshot_media_type: outcome.screenshot_media_type } : {}),
+          ...(outcome.screenshot_base64 ? { screenshot_base64: outcome.screenshot_base64 } : {}),
+          ...(outcome.error ? { error: outcome.error } : {}),
+        },
+      })
+      .catch((error) => {
+        console.warn("[moki-workbench] respond_ui_app_inspect failed:", error);
+      });
+  }
+
+  async handleUiAppActRequested(
+    device: string | null,
+    event: Extract<RuntimeEvent, { type: "ui_app_act_requested" }>,
+  ): Promise<void> {
+    const context = device ? this.network.contexts.get(device) : null;
+    const workspace = device ? context?.resources : this.local_resource_workspace;
+    const client = device ? context?.runtime.client : this.#local_runtime.client;
+    if (!client) return;
+    if (!workspace || workspace.shutting_down) {
+      await client
+        .command({
+          type: "respond_ui_app_act",
+          payload: { request_id: event.request_id, status: "unavailable", error: "工作台不可用" },
+        })
+        .catch(() => undefined);
+      return;
+    }
+    const controller = workspace.findAppController(event.session_id, event.tab_id);
+    if (!controller) {
+      await client
+        .command({
+          type: "respond_ui_app_act",
+          payload: { request_id: event.request_id, status: "unavailable", error: "未找到对应工作台标签页" },
+        })
+        .catch(() => undefined);
+      return;
+    }
+    if (event.focus_tab !== false) {
+      await this.#ensureWorkbenchTabVisible(device, workspace, event.session_id, event.tab_id);
+    }
+    const outcome = await controller.act(event.action, event.expected_generation);
+    await client
+      .command({
+        type: "respond_ui_app_act",
+        payload: {
+          request_id: event.request_id,
+          status: outcome.status,
+          ...(outcome.step_results ? { step_results: outcome.step_results } : {}),
+          ...(outcome.action_result ? { action_result: outcome.action_result } : {}),
+          ...(outcome.snapshot ? { snapshot: outcome.snapshot } : {}),
+          ...(outcome.error ? { error: outcome.error } : {}),
+        },
+      })
+      .catch((error) => {
+        console.warn("[moki-workbench] respond_ui_app_act failed:", error);
+      });
+  }
+
   get intervention() { return this.#run_interaction.intervention; }
 
   connect(bootstrap?: RuntimeBootstrap): Promise<void> {
@@ -696,6 +836,7 @@ export class RootStore {
     const draft_key = this.navigation.selected_draft_key;
     if (draft_key) void this.#loadNewSessionDraftSkills(draft_key);
     await this.#restoreResourceSnapshot();
+    this.local_resource_workspace.syncAllSessionUiApps();
     await this.retryPinImport();
   }
 
@@ -1255,6 +1396,7 @@ export class RootStore {
       runInAction(() => {
         // 物化已可靠成功，先转移标签 owner 再改导航；活跃 PTY/浏览器不重新创建。
         this.resource_workspace.transferDraft(key, result.session.session_id);
+        void this.resource_workspace.flushSessionUiAppsSync(result.session.session_id);
         this.new_session_drafts.remove(key);
         if (this.navigation.selected_draft_key === key) this.navigation.selectSession(result.session.session_id, false);
         if (result.session.workspace_id) {
@@ -1500,6 +1642,7 @@ export class RootStore {
     on_accepted?: () => void,
   ): Promise<boolean> {
     this.transient_focus.clear();
+    await this.reading_resources.flushSessionUiAppsSync(session_id);
     return this.#run_interaction.submitInput(
       session_id,
       message,

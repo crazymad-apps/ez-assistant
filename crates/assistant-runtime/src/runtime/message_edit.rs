@@ -244,6 +244,8 @@ impl AssistantRuntime {
         input.message =
             crate::work_plan::inject_claimed_context(Some(input.message), plan.as_ref())?
                 .ok_or(RuntimeError::UserMessageNotEditable)?;
+        self.ui_app_context
+            .inject_turn_context(session.id(), &mut input.message)?;
         let mut prefix = current.messages;
         let removed = prefix.split_off(original.ordinal);
         let retained: BTreeSet<_> = prefix
@@ -313,6 +315,7 @@ impl AssistantRuntime {
                 assistant_runtime: self.assistant_runtime.get().cloned(),
                 schedule_runtime: self.scheduler.runtime(),
                 mcp_image_materializer: self.mcp_service.image_materializer.clone(),
+                ui_app_context: self.ui_app_context.clone(),
             },
             RunAuthorizationInput {
                 input_id: input_id.clone(),

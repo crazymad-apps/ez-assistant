@@ -43,6 +43,9 @@ pub(crate) fn fact_kind(invocation: &ResolvedToolInvocation) -> InvocationFactKi
         || invocation
             .facts::<crate::runtime::ScheduleManagementFacts>()
             .is_some()
+        || invocation
+            .facts::<crate::runtime::ui_app_context::UiAppActAuthorizationFacts>()
+            .is_some()
     {
         InvocationFactKind::General
     } else {
@@ -81,6 +84,9 @@ pub(crate) fn matches_rule_with_paths(
                         .is_some_and(|_| invocation.tool_name().as_str() == matcher.tool_name)
                     || invocation
                         .facts::<crate::runtime::BackgroundManagementFacts>()
+                        .is_some_and(|_| invocation.tool_name().as_str() == matcher.tool_name)
+                    || invocation
+                        .facts::<crate::runtime::ui_app_context::UiAppActAuthorizationFacts>()
                         .is_some_and(|_| invocation.tool_name().as_str() == matcher.tool_name)
             }
             PermissionMatcher::File(matcher) => {
