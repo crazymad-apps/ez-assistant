@@ -32,14 +32,21 @@ describe('AppToolApprovalDialog', () => {
     cleanup();
   });
 
-  it('supports allow_session in session scope', async () => {
+  it('supports allow_session and allow_always in session scope', async () => {
     const decide = vi.fn().mockResolvedValue(undefined);
-    render(<AppToolApprovalDialog prompt={createPrompt({ type: 'session', session_id: 's_1' }, decide)} />);
+    const { unmount } = render(<AppToolApprovalDialog prompt={createPrompt({ type: 'session', session_id: 's_1' }, decide)} />);
 
     const allowAll = screen.getByRole('button', { name: '本会话允许全部' });
     fireEvent.click(allowAll);
 
     await waitFor(() => expect(decide).toHaveBeenCalledWith('allow_session'));
+
+    unmount();
+
+    const decideAlways = vi.fn().mockResolvedValue(undefined);
+    render(<AppToolApprovalDialog prompt={createPrompt({ type: 'session', session_id: 's_1' }, decideAlways)} />);
+    fireEvent.click(screen.getByRole('button', { name: '始终允许' }));
+    await waitFor(() => expect(decideAlways).toHaveBeenCalledWith('allow_always'));
   });
 
   it('supports allow_once and deny in draft scope', async () => {

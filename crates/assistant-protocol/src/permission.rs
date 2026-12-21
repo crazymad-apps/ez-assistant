@@ -201,3 +201,38 @@ pub struct RevokePermissionGrantResult {
     pub revoked: bool,
     pub grant_id: String,
 }
+
+/// 持久化「始终允许」的应用 MCP 服务授权记录；同时适用于应用工作台与会话内 Agent 调用。
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[ts(export_to = "assistant-protocol.ts")]
+pub struct McpAlwaysGrantSnapshot {
+    pub server_key: crate::McpServerKey,
+    pub app_title: String,
+    pub granted_at_ms: i64,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[ts(export_to = "assistant-protocol.ts")]
+pub struct ListMcpAlwaysGrantsRequest {}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[ts(export_to = "assistant-protocol.ts")]
+pub struct ListMcpAlwaysGrantsResult {
+    pub grants: Vec<McpAlwaysGrantSnapshot>,
+}
+
+/// 撤销单条或全部「始终允许」的应用 MCP 服务授权；`server_key` 为空时撤销全部。
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[ts(export_to = "assistant-protocol.ts")]
+pub struct RevokeMcpAlwaysGrantRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub server_key: Option<crate::McpServerKey>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[ts(export_to = "assistant-protocol.ts")]
+pub struct RevokeMcpAlwaysGrantResult {
+    pub revoked: bool,
+    pub grants: Vec<McpAlwaysGrantSnapshot>,
+}

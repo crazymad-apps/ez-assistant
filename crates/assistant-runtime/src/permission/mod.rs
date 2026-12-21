@@ -81,6 +81,14 @@ pub struct PermissionFileLoad {
     pub diagnostics: Vec<PermissionSourceDiagnostic>,
 }
 
+/// 持久化「始终允许」的应用 MCP 服务记录。
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct StoredMcpAlwaysGrant {
+    pub server_key: assistant_protocol::McpServerKey,
+    pub app_title: String,
+    pub granted_at_ms: i64,
+}
+
 /// 权限文件端口的统一 Future。
 pub type PermissionStoreFuture<'a, Output> =
     Pin<Box<dyn Future<Output = Result<Output, StoreError>> + Send + 'a>>;
@@ -98,11 +106,23 @@ pub trait PermissionFileStore: Send + Sync {
         expected_revision: &PermissionFileRevision,
         content: Vec<u8>,
     ) -> PermissionStoreFuture<'_, PermissionFileRevision>;
+
+    fn load_mcp_always_grants(&self) -> PermissionStoreFuture<'_, Vec<StoredMcpAlwaysGrant>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn save_mcp_always_grants(
+        &self,
+        _grants: Vec<StoredMcpAlwaysGrant>,
+    ) -> PermissionStoreFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 /// 嵌入式 Runtime 与单元测试使用的易失权限文件端口。
 pub(crate) struct VolatilePermissionFileStore {
     files: Mutex<BTreeMap<PermissionFileScope, (PermissionFileRevision, Vec<u8>)>>,
+    mcp_always_grants: Mutex<Vec<StoredMcpAlwaysGrant>>,
     next_revision: AtomicU64,
 }
 
@@ -110,6 +130,7 @@ impl Default for VolatilePermissionFileStore {
     fn default() -> Self {
         Self {
             files: Mutex::new(BTreeMap::new()),
+            mcp_always_grants: Mutex::new(Vec::new()),
             next_revision: AtomicU64::new(1),
         }
     }
@@ -176,6 +197,39 @@ impl PermissionFileStore for VolatilePermissionFileStore {
                 ));
                 files.insert(scope.clone(), (revision.clone(), content));
                 Ok(revision)
+            });
+        Box::pin(async move { result })
+    }
+
+    fn load_mcp_always_grants(&self) -> PermissionStoreFuture<'_, Vec<StoredMcpAlwaysGrant>> {
+        let result = self
+            .mcp_always_grants
+            .lock()
+            .map_err(|_| {
+                StoreError::new(
+                    crate::StoreErrorKind::Unavailable,
+                    "volatile permission store is unavailable",
+                )
+            })
+            .map(|grants| grants.clone());
+        Box::pin(async move { result })
+    }
+
+    fn save_mcp_always_grants(
+        &self,
+        grants: Vec<StoredMcpAlwaysGrant>,
+    ) -> PermissionStoreFuture<'_, ()> {
+        let result = self
+            .mcp_always_grants
+            .lock()
+            .map_err(|_| {
+                StoreError::new(
+                    crate::StoreErrorKind::Unavailable,
+                    "volatile permission store is unavailable",
+                )
+            })
+            .map(|mut stored| {
+                *stored = grants;
             });
         Box::pin(async move { result })
     }

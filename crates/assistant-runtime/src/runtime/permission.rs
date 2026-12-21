@@ -2,13 +2,14 @@
 
 use assistant_protocol::{
     CreatePermissionGrantRequest, CreatePermissionGrantResult, GetPermissionDocumentRequest,
-    GetPermissionDocumentResult, GetWorkspaceRequest, ListPermissionGrantsRequest,
-    ListPermissionGrantsResult, PermissionDiagnostic, PermissionDocumentScope,
-    PermissionFileStatus, PermissionFileSummary, PermissionGrantSnapshot, PermissionScope,
+    GetPermissionDocumentResult, GetWorkspaceRequest, ListMcpAlwaysGrantsRequest,
+    ListMcpAlwaysGrantsResult, ListPermissionGrantsRequest, ListPermissionGrantsResult,
+    McpAlwaysGrantSnapshot, PermissionDiagnostic, PermissionDocumentScope, PermissionFileStatus,
+    PermissionFileSummary, PermissionGrantSnapshot, PermissionScope,
     ReloadControllerPermissionsRequest, ReloadControllerPermissionsResult,
     ReloadPermissionsRequest, ReloadPermissionsResult, ReplacePermissionDocumentRequest,
-    ReplacePermissionDocumentResult, RevokePermissionGrantRequest, RevokePermissionGrantResult,
-    RuntimeEvent,
+    ReplacePermissionDocumentResult, RevokeMcpAlwaysGrantRequest, RevokeMcpAlwaysGrantResult,
+    RevokePermissionGrantRequest, RevokePermissionGrantResult, RuntimeEvent,
 };
 
 use super::{AssistantRuntime, now_ms};
@@ -59,6 +60,40 @@ impl AssistantRuntime {
         self.drain_exact_rule_approvals(&scope, &candidate_rules);
         Ok(ReplacePermissionDocumentResult {
             document: snapshot_from_load(&load),
+        })
+    }
+
+    pub async fn list_mcp_always_grants(
+        &self,
+        _request: ListMcpAlwaysGrantsRequest,
+    ) -> RuntimeResult<ListMcpAlwaysGrantsResult> {
+        let _operation = self.operation_gate.read().await;
+        self.ensure_running()?;
+        let grants = self
+            .permission_coordinator
+            .list_mcp_always_grants()?
+            .into_iter()
+            .map(mcp_always_grant_to_protocol)
+            .collect();
+        Ok(ListMcpAlwaysGrantsResult { grants })
+    }
+
+    pub async fn revoke_mcp_always_grant(
+        &self,
+        request: RevokeMcpAlwaysGrantRequest,
+    ) -> RuntimeResult<RevokeMcpAlwaysGrantResult> {
+        let _operation = self.operation_gate.read().await;
+        self.ensure_running()?;
+        let (revoked, grants) = self
+            .permission_coordinator
+            .revoke_mcp_always(request.server_key.as_ref())
+            .await?;
+        Ok(RevokeMcpAlwaysGrantResult {
+            revoked,
+            grants: grants
+                .into_iter()
+                .map(mcp_always_grant_to_protocol)
+                .collect(),
         })
     }
 
@@ -308,5 +343,13 @@ fn project_permission_grant(grant: &StoredPermissionGrant) -> PermissionGrantSna
         note: grant.note.clone(),
         created_at_ms: grant.created_at_ms,
         consumed_at_ms: grant.consumed_at_ms,
+    }
+}
+
+fn mcp_always_grant_to_protocol(grant: crate::StoredMcpAlwaysGrant) -> McpAlwaysGrantSnapshot {
+    McpAlwaysGrantSnapshot {
+        server_key: grant.server_key,
+        app_title: grant.app_title,
+        granted_at_ms: grant.granted_at_ms,
     }
 }

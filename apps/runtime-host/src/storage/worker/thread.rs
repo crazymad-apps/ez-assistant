@@ -798,6 +798,12 @@ pub(super) fn run_worker(
                     &content,
                 ));
             }
+            Command::LoadMcpAlwaysGrants { reply } => {
+                let _ = reply.send(engine.load_mcp_always_grants());
+            }
+            Command::SaveMcpAlwaysGrants { grants, reply } => {
+                let _ = reply.send(engine.save_mcp_always_grants(&grants));
+            }
             Command::ListPermissionGrants {
                 include_exhausted,
                 reply,

@@ -435,6 +435,8 @@ pub enum ApprovalDecision {
     AllowSession,
     /// 写入已绑定 Workspace 权限文件后允许当前调用。
     AllowWorkspace,
+    /// 持久化始终允许该应用对应的 MCP 服务（跨会话、重启后免确认，可在设置中撤销）。
+    AllowAlways,
     /// 拒绝当前 Tool Call，不产生持久规则。
     Deny,
 }

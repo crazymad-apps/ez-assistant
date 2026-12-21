@@ -559,7 +559,28 @@ impl AssistantRuntime {
         &self,
         request: assistant_protocol::UninstallPluginRequest,
     ) -> RuntimeResult<assistant_protocol::PluginOperationSnapshot> {
-        self.plugin.begin_uninstall(request).await
+        let plugin_mcp_keys: Vec<assistant_protocol::McpServerKey> = self
+            .plugin
+            .list()
+            .await
+            .ok()
+            .and_then(|list| {
+                list.plugins
+                    .into_iter()
+                    .find(|item| item.name == request.name)
+            })
+            .map(|item| {
+                item.mcp
+                    .into_iter()
+                    .filter_map(|name| assistant_protocol::McpServerKey::new(name).ok())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let snapshot = self.plugin.begin_uninstall(request).await?;
+        for key in &plugin_mcp_keys {
+            let _ = self.permission_coordinator.revoke_mcp_always(Some(key)).await;
+        }
+        Ok(snapshot)
     }
 
     /// 在 Host 开放入口前替换附加 Channel 输出端口。

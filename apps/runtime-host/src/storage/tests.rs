@@ -7278,6 +7278,64 @@ fn permission_loader_rejects_symlinks_and_non_regular_files() {
 }
 
 #[test]
+fn mcp_always_grants_round_trip_with_private_permissions() {
+    use assistant_protocol::McpServerKey;
+    use assistant_runtime::StoredMcpAlwaysGrant;
+
+    let root = TempDir::new().expect("tempdir");
+    let engine = open_engine(&root);
+    assert!(
+        engine
+            .load_mcp_always_grants()
+            .expect("empty load")
+            .is_empty()
+    );
+
+    let grants = vec![
+        StoredMcpAlwaysGrant {
+            server_key: McpServerKey::new("trade-doc-guard").expect("key"),
+            app_title: "单证风控工作台".to_owned(),
+            granted_at_ms: 1_700_000_000_001,
+        },
+        StoredMcpAlwaysGrant {
+            server_key: McpServerKey::new("hibrush").expect("key"),
+            app_title: "Hibrush 工作台".to_owned(),
+            granted_at_ms: 1_700_000_000_002,
+        },
+    ];
+    engine
+        .save_mcp_always_grants(&grants)
+        .expect("save mcp always grants");
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(root.path().join("ui-tool-grants.json"))
+            .expect("grants file metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    let reopened = open_engine(&root);
+    let loaded = reopened
+        .load_mcp_always_grants()
+        .expect("reload mcp always grants");
+    assert_eq!(loaded, grants);
+
+    reopened
+        .save_mcp_always_grants(&[])
+        .expect("clear mcp always grants");
+    assert!(
+        open_engine(&root)
+            .load_mcp_always_grants()
+            .expect("empty after clear")
+            .is_empty()
+    );
+}
+
+#[test]
 fn file_references_survive_queued_json_and_conversation_restart_round_trip() {
     let root = TempDir::new().expect("tempdir");
     let mut engine = open_engine(&root);

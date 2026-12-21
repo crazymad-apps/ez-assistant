@@ -3,7 +3,7 @@ import { McpUiToolResultNotificationSchema, type AppBridge } from '@modelcontext
 import type { RuntimeClient } from '../../runtime-client/RuntimeClient';
 
 export type AppToolPage = Readonly<{ client: RuntimeClient; instance_id: string }>;
-export type AppToolDecision = 'allow_once' | 'allow_session' | 'deny';
+export type AppToolDecision = 'allow_once' | 'allow_session' | 'allow_always' | 'deny';
 export type AppToolPrompt = Readonly<{
   approval: UiToolApproval;
   decide: (decision: AppToolDecision) => Promise<void>;

@@ -34,15 +34,18 @@ export function AppToolApprovalDialog({ prompt }: { prompt: AppToolPrompt }) {
       <h2>允许应用调用工具？</h2>
       <p>来自应用：{prompt.approval.app_title}</p>
       <p>
-        {is_session ? '当前会话' : '当前草稿'} · 可仅本次允许，或{is_session ? '本会话' : '当前草稿'}内允许该应用全部工具
+        {is_session ? '当前会话' : '当前草稿'} · 可仅本次、{is_session ? '本会话' : '当前草稿'}或始终允许该服务（同时适用于应用与对话中 Agent 调用；可随时在「设置 → 权限 → 应用工具」撤销）
       </p>
       <ApprovalInput input={prompt.approval.input} />
       {error && <p role="alert">授权请求已失效或暂不可用。</p>}
       <div className={styles.actions}>
         <Button variant="text" disabled={pending} onClick={() => void decide('deny')}>拒绝</Button>
         <Button variant="outlined" disabled={pending} onClick={() => void decide('allow_once')}>允许本次</Button>
-        <Button variant="primary" disabled={pending} onClick={() => void decide('allow_session')}>
+        <Button variant="outlined" disabled={pending} onClick={() => void decide('allow_session')}>
           {allow_all_label}
+        </Button>
+        <Button variant="primary" disabled={pending} onClick={() => void decide('allow_always')}>
+          始终允许
         </Button>
       </div>
     </Dialog>

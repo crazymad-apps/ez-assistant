@@ -1,3 +1,4 @@
+import { Button } from "../../../components/Button";
 import { Checkbox } from "../../../components/Checkbox";
 import { observer } from "mobx-react-lite";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -86,6 +87,8 @@ type RuleForm = MatcherForm & {
   variants: AgentVariant[];
 };
 
+const APP_TOOLS_SCOPE_KEY = "app_tools";
+
 type Props = Readonly<{ onDirtyChange: (dirty: boolean) => void }>;
 
 export const PermissionSettingsPage = observer(function PermissionSettingsPage(props: Props) {
@@ -95,15 +98,18 @@ export const PermissionSettingsPage = observer(function PermissionSettingsPage(p
   const [editing, setEditing] = useState<RuleForm | null>(null);
   const [pending_scope_key, setPendingScopeKey] = useState<string | null>(null);
   const [deleting_rule, setDeletingRule] = useState<PermissionRuleDefinition | null>(null);
+  const [confirm_revoke_all, setConfirmRevokeAll] = useState(false);
   const scope_tabs_ref = useRef<HTMLDivElement>(null);
   const scope_indicator_ref = useRef<HTMLSpanElement>(null);
   const documents = settings.permission_documents;
+  const mcp_always_grants = settings.mcp_always_grants;
+  const is_app_tools = selected_key === APP_TOOLS_SCOPE_KEY;
   const selected = useMemo(
-    () => documents.find((document) => scopeKey(document) === selected_key) ?? documents[0] ?? null,
-    [documents, selected_key],
+    () => (is_app_tools ? null : documents.find((document) => scopeKey(document) === selected_key) ?? documents[0] ?? null),
+    [documents, is_app_tools, selected_key],
   );
   const scope_note = selected ? scopeNote(selected) : null;
-  const active_scope_key = selected ? scopeKey(selected) : "";
+  const active_scope_key = is_app_tools ? APP_TOOLS_SCOPE_KEY : (selected ? scopeKey(selected) : "");
 
   useFlipIndicator({
     active_key: active_scope_key,
@@ -113,6 +119,7 @@ export const PermissionSettingsPage = observer(function PermissionSettingsPage(p
   });
 
   useEffect(() => {
+    if (selected_key === APP_TOOLS_SCOPE_KEY) return;
     if (selected && !documents.some((document) => scopeKey(document) === selected_key)) {
       setSelectedKey(scopeKey(selected));
     }
@@ -160,13 +167,24 @@ export const PermissionSettingsPage = observer(function PermissionSettingsPage(p
       return;
     }
     setSelectedKey(scope_key);
+    if (scope_key === APP_TOOLS_SCOPE_KEY) {
+      void settings.loadMcpAlwaysGrants();
+    }
   }
 
   function confirmScopeChange() {
     if (!pending_scope_key) return;
     setEditing(null);
     setSelectedKey(pending_scope_key);
+    if (pending_scope_key === APP_TOOLS_SCOPE_KEY) {
+      void settings.loadMcpAlwaysGrants();
+    }
     setPendingScopeKey(null);
+  }
+
+  async function confirmRevokeAllGrants() {
+    const revoked = await settings.revokeMcpAlwaysGrant();
+    if (revoked) setConfirmRevokeAll(false);
   }
 
   return (
@@ -186,10 +204,19 @@ export const PermissionSettingsPage = observer(function PermissionSettingsPage(p
                 {scopeLabel(document)}
               </button>
             ))}
+            <button
+              aria-selected={is_app_tools}
+              key={APP_TOOLS_SCOPE_KEY}
+              onClick={() => selectScope(APP_TOOLS_SCOPE_KEY)}
+              role="tab"
+              type="button"
+            >
+              应用工具
+            </button>
           </div>
           <button
             disabled={settings.pending_action === "permission:reload"}
-            onClick={() => void settings.reloadPermissions()}
+            onClick={() => void (is_app_tools ? settings.loadMcpAlwaysGrants() : settings.reloadPermissions())}
             type="button"
           >
             <Icon name="refresh" size={14} />重新加载
@@ -198,11 +225,67 @@ export const PermissionSettingsPage = observer(function PermissionSettingsPage(p
       )}
       title="权限"
     >
-      {!selected && (
+      {is_app_tools && (
+        <>
+          <div className={styles.permission_summary}>
+            <div>
+              <strong>已始终允许的 MCP 服务</strong>
+              <span data-status={mcp_always_grants.length > 0 ? "ready" : "empty"}>
+                {mcp_always_grants.length} 项
+              </span>
+            </div>
+            {mcp_always_grants.length > 0 && (
+              <button
+                disabled={settings.pending_action === "permission:revoke_mcp_all"}
+                onClick={() => setConfirmRevokeAll(true)}
+                type="button"
+              >
+                全部撤销
+              </button>
+            )}
+          </div>
+          <p className={styles.permission_scope_note}>
+            在应用工具授权弹窗中选择「始终允许」后会保存在本机；对应用页面与对话中 Agent 调用该服务均免确认。显式「拒绝 / 询问」规则与外部设备控制器的安全护栏依然优先。
+          </p>
+          <div className={styles.permission_rule_list}>
+            {mcp_always_grants.map((grant) => {
+              const revoking = settings.pending_action === `permission:revoke_mcp:${grant.server_key}`
+                || settings.pending_action === "permission:revoke_mcp_all";
+              const title = grant.app_title && grant.app_title !== grant.server_key
+                ? `${grant.app_title} (${grant.server_key})`
+                : grant.server_key;
+              return (
+                <article className={styles.permission_grant_row} key={grant.server_key}>
+                  <span className={styles.permission_effect} data-effect="allow">始终允许</span>
+                  <div>
+                    <strong>{title}</strong>
+                    <small>MCP 服务：{grant.server_key} · 授权于 {formatGrantTime(grant.granted_at_ms)}</small>
+                  </div>
+                  <Button
+                    disabled={revoking}
+                    onClick={() => void settings.revokeMcpAlwaysGrant(grant.server_key)}
+                    size="small"
+                    variant="outlined"
+                  >
+                    撤销
+                  </Button>
+                </article>
+              );
+            })}
+            {mcp_always_grants.length === 0 && (
+              <p className={styles.permission_empty}>
+                当前没有「始终允许」的 MCP 服务。当应用请求调用工具时，可在弹窗中选择「始终允许」以跨会话免确认。
+              </p>
+            )}
+          </div>
+        </>
+      )}
+
+      {!is_app_tools && !selected && (
         <div className={styles.permission_empty}>选择一个会话后，可查看会话与工作区权限。</div>
       )}
 
-      {selected && (
+      {!is_app_tools && selected && (
         <>
           <div className={styles.permission_summary}>
             <div>
@@ -311,6 +394,20 @@ export const PermissionSettingsPage = observer(function PermissionSettingsPage(p
             title={`删除规则“${deleting_rule.id}”？`}
           >
             <p>删除后，相关操作将继续由下一层权限规则和审批模式判断。</p>
+          </SessionActionDialog>
+        )}
+      </PresenceBoundary>
+      <PresenceBoundary present={confirm_revoke_all}>
+        {confirm_revoke_all && (
+          <SessionActionDialog
+            confirm_label="全部撤销"
+            is_danger
+            is_pending={settings.pending_action === "permission:revoke_mcp_all"}
+            on_cancel={() => setConfirmRevokeAll(false)}
+            on_confirm={() => void confirmRevokeAllGrants()}
+            title="撤销全部「始终允许」授权？"
+          >
+            <p>撤销后，所有已授权的应用与对话中 Agent 再次调用对应 MCP 服务时将恢复弹窗确认。</p>
           </SessionActionDialog>
         )}
       </PresenceBoundary>
@@ -668,6 +765,21 @@ function matcherTitle(matcher: PermissionRuleMatcher): string {
   if (matcher.type === "general") return matcher.payload.tool_name;
   if (matcher.type === "file") return `${matcher.payload.operation} · ${matcher.payload.path}`;
   return matcher.payload.command;
+}
+
+function formatGrantTime(timestamp_ms: number): string {
+  if (!Number.isFinite(timestamp_ms) || timestamp_ms <= 0) return "未知时间";
+  try {
+    return new Date(timestamp_ms).toLocaleString("zh-CN", {
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return new Date(timestamp_ms).toISOString();
+  }
 }
 
 function matcherDescription(matcher: PermissionRuleMatcher): string {

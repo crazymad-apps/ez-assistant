@@ -16,7 +16,7 @@ use assistant_runtime::{
     FilePermissionMatcher, GeneralPermissionMatcher, PathMatch, PermissionDocument,
     PermissionEffect, PermissionFileLoad, PermissionFileOperation, PermissionFileRevision,
     PermissionFileScope, PermissionMatcher, PermissionRule, PermissionSourceDiagnostic, StoreError,
-    StoreErrorKind, StoredPermissionGrant,
+    StoreErrorKind, StoredMcpAlwaysGrant, StoredPermissionGrant,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
@@ -29,7 +29,17 @@ use crate::config_source::prepare_private_directory;
 
 const PERMISSION_FILE: &str = "permissions.json";
 const CONTROLLER_PERMISSION_FILE: &str = "controller-permissions.json";
+const MCP_ALWAYS_GRANTS_FILE: &str = "ui-tool-grants.json";
 const MAX_PERMISSION_FILE_BYTES: u64 = 1024 * 1024;
+const MAX_MCP_ALWAYS_GRANTS_BYTES: u64 = 256 * 1024;
+const MCP_ALWAYS_GRANTS_SCHEMA_VERSION: u32 = 1;
+
+#[derive(serde::Deserialize, serde::Serialize)]
+struct McpAlwaysGrantsDocument {
+    schema_version: u32,
+    #[serde(default)]
+    grants: Vec<StoredMcpAlwaysGrant>,
+}
 const DEFAULT_WORKSPACE_RULE_PREFIX: &str = "default-workspace-";
 const DEFAULT_SESSION_PRIVATE_RULE_PREFIX: &str = "default-session-private-";
 const DEFAULT_SESSION_ATTACHMENT_RULE_PREFIX: &str = "default-session-attachment-";
@@ -100,6 +110,68 @@ impl StorageEngine {
     ) -> StorageResult<PermissionFileRevision> {
         let path = self.permission_file_path(scope)?;
         replace_path(&path, expected_revision, content)
+    }
+
+    pub(super) fn load_mcp_always_grants(&self) -> StorageResult<Vec<StoredMcpAlwaysGrant>> {
+        let path = self.runtime_home.join(MCP_ALWAYS_GRANTS_FILE);
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => {
+                return Err(internal_error(
+                    "mcp always grants metadata could not be read",
+                    error,
+                ));
+            }
+        };
+        if !metadata.file_type().is_file() || metadata.len() > MAX_MCP_ALWAYS_GRANTS_BYTES {
+            return Err(invalid_data("mcp always grants file is invalid"));
+        }
+        let bytes = fs::read(&path)
+            .map_err(|source| internal_error("mcp always grants could not be read", source))?;
+        let document: McpAlwaysGrantsDocument = serde_json::from_slice(&bytes)
+            .map_err(|source| invalid_data_with_source("mcp always grants json is invalid", source))?;
+        if document.schema_version != MCP_ALWAYS_GRANTS_SCHEMA_VERSION {
+            return Err(invalid_data("unsupported mcp always grants schema version"));
+        }
+        Ok(document.grants)
+    }
+
+    pub(super) fn save_mcp_always_grants(
+        &self,
+        grants: &[StoredMcpAlwaysGrant],
+    ) -> StorageResult<()> {
+        let path = self.runtime_home.join(MCP_ALWAYS_GRANTS_FILE);
+        let parent = path
+            .parent()
+            .ok_or_else(|| invalid_data("mcp always grants directory is unavailable"))?;
+        prepare_private_directory(parent).map_err(|source| {
+            internal_error("mcp always grants directory could not be prepared", source)
+        })?;
+        let mut encoded = serde_json::to_vec_pretty(&McpAlwaysGrantsDocument {
+            schema_version: MCP_ALWAYS_GRANTS_SCHEMA_VERSION,
+            grants: grants.to_vec(),
+        })
+        .map_err(|source| internal_error("mcp always grants could not be encoded", source))?;
+        encoded.push(b'\n');
+        if encoded.len() as u64 > MAX_MCP_ALWAYS_GRANTS_BYTES {
+            return Err(invalid_data("mcp always grants document exceeds size limit"));
+        }
+        let staging = parent.join(format!(".{MCP_ALWAYS_GRANTS_FILE}.tmp"));
+        let mut options = OpenOptions::new();
+        options.create(true).truncate(true).write(true);
+        platform::apply_private_open_options(&mut options);
+        let mut file = options.open(&staging).map_err(|source| {
+            internal_error("mcp always grants staging file could not be opened", source)
+        })?;
+        file.write_all(&encoded)
+            .and_then(|()| file.sync_all())
+            .map_err(|source| internal_error("mcp always grants could not be written", source))?;
+        drop(file);
+        fs::rename(&staging, &path)
+            .map_err(|source| internal_error("mcp always grants could not be committed", source))?;
+        sync_directory(parent)?;
+        Ok(())
     }
 
     pub(super) fn rebase_session_permission_file(

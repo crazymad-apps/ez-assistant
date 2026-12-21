@@ -210,7 +210,10 @@ impl ApprovalRegistry {
     ) -> RuntimeResult<()> {
         if !matches!(
             decision,
-            ApprovalDecision::AllowOnce | ApprovalDecision::AllowSession | ApprovalDecision::Deny
+            ApprovalDecision::AllowOnce
+                | ApprovalDecision::AllowSession
+                | ApprovalDecision::AllowAlways
+                | ApprovalDecision::Deny
         ) {
             return Err(RuntimeError::PermissionScopeUnavailable);
         }
@@ -769,7 +772,7 @@ impl PermissionApprovalResolver for RuntimeApprovalResolver {
             };
             tokio::select! {
                 decision = receiver => match decision {
-                    Ok(ApprovalSignal::User(decision @ (ApprovalDecision::AllowOnce | ApprovalDecision::AllowSession | ApprovalDecision::AllowWorkspace))) => {
+                    Ok(ApprovalSignal::User(decision @ (ApprovalDecision::AllowOnce | ApprovalDecision::AllowSession | ApprovalDecision::AllowWorkspace | ApprovalDecision::AllowAlways))) => {
                         super::authorizer::ApprovalResolution::allowed(approval_id, decision)
                     }
                     Ok(ApprovalSignal::User(decision @ ApprovalDecision::Deny)) => {

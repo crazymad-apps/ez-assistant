@@ -222,6 +222,27 @@ impl UiTools {
         waiting
     }
 
+    fn waiting_approvals_for_server(&self, server_key: &McpServerKey) -> Vec<ApprovalId> {
+        let Ok(state) = self.state() else {
+            return Vec::new();
+        };
+        let target = server_key.as_str();
+        let mut waiting = Vec::new();
+        for page in state.pages.values() {
+            for call in page.calls.values() {
+                if let CallState::Waiting {
+                    approval_id,
+                    server_key: waiting_server,
+                } = &call.state
+                    && waiting_server == target
+                {
+                    waiting.push(approval_id.clone());
+                }
+            }
+        }
+        waiting
+    }
+
     fn set_waiting(
         &self,
         key: &CallKey,
@@ -532,17 +553,47 @@ impl AssistantRuntime {
                 approval_id,
                 decision,
             } => {
-                let state = self.ui_tools.state()?;
-                let page = state.pages.get(&instance).ok_or_else(invalid)?;
-                let call = page.calls.get(&request_id).ok_or_else(invalid)?;
-                if call.cancellation.is_cancelled()
-                    || page.source.connection.lifetime().is_none()
-                    || !matches!(
-                        &call.state,
-                        CallState::Waiting { approval_id: id, .. } if id == &approval_id
-                    )
-                {
-                    return Err(invalid());
+                let target_for_always = {
+                    let state = self.ui_tools.state()?;
+                    let page = state.pages.get(&instance).ok_or_else(invalid)?;
+                    let call = page.calls.get(&request_id).ok_or_else(invalid)?;
+                    if call.cancellation.is_cancelled()
+                        || page.source.connection.lifetime().is_none()
+                    {
+                        return Err(invalid());
+                    }
+                    let CallState::Waiting {
+                        approval_id: id,
+                        server_key,
+                    } = &call.state
+                    else {
+                        return Err(invalid());
+                    };
+                    if id != &approval_id {
+                        return Err(invalid());
+                    }
+                    if decision == ApprovalDecision::AllowAlways {
+                        let key = McpServerKey::new(server_key.clone()).map_err(|_| invalid())?;
+                        Some((key, page.title.clone()))
+                    } else {
+                        None
+                    }
+                };
+                if let Some((server_key, app_title)) = target_for_always {
+                    // 先持久化「始终允许」并刷新内存快照，落盘失败直接报错不放行调用。
+                    self.permission_coordinator
+                        .grant_mcp_always(server_key.clone(), app_title, super::now_ms()?)
+                        .await?;
+                    self.approval_registry.decide_app(&approval_id, decision)?;
+                    for sibling_id in self.ui_tools.waiting_approvals_for_server(&server_key) {
+                        if sibling_id != approval_id {
+                            let _ = self
+                                .approval_registry
+                                .decide_app(&sibling_id, ApprovalDecision::AllowOnce);
+                        }
+                    }
+                    self.drain_always_allowed_mcp_approvals(&server_key);
+                    return Ok(UiToolState::Acknowledged);
                 }
                 self.approval_registry.decide_app(&approval_id, decision)?;
                 Ok(UiToolState::Acknowledged)
@@ -618,6 +669,9 @@ impl AssistantRuntime {
                 if self
                     .ui_tools
                     .is_session_granted(&scope, &invocation.server_key)
+                    || self
+                        .permission_coordinator
+                        .is_mcp_always_allowed(&invocation.server_key)
                 {
                     true
                 } else {
@@ -643,29 +697,37 @@ impl AssistantRuntime {
                             drop(approval);
                         }
                         SetWaitingOutcome::Waiting => {
-                            tokio::select! {
-                                biased;
-                                () = cancellation.cancelled() => return failed("ui_tool_cancelled", false),
-                                () = connection_lifetime.cancelled() => return failed("ui_tool_source_retired", false),
-                                decision = tokio::time::timeout(APPROVAL_TIMEOUT, approval.decision()) => match decision {
-                                    Ok(Some(ApprovalDecision::AllowOnce)) => {}
-                                    Ok(Some(ApprovalDecision::AllowSession)) => {
-                                        let siblings = self
-                                            .ui_tools
-                                            .grant_session(&scope, &invocation.server_key);
-                                        for sibling_id in siblings {
-                                            if &sibling_id != approval.id() {
-                                                let _ = self
-                                                    .approval_registry
-                                                    .decide_app(&sibling_id, ApprovalDecision::AllowOnce);
+                            if self
+                                .permission_coordinator
+                                .is_mcp_always_allowed(&invocation.server_key)
+                            {
+                                // 并发调用在注册审批窗口内已完成「始终允许」：直接释放临时待决项并继续执行。
+                                drop(approval);
+                            } else {
+                                tokio::select! {
+                                    biased;
+                                    () = cancellation.cancelled() => return failed("ui_tool_cancelled", false),
+                                    () = connection_lifetime.cancelled() => return failed("ui_tool_source_retired", false),
+                                    decision = tokio::time::timeout(APPROVAL_TIMEOUT, approval.decision()) => match decision {
+                                        Ok(Some(ApprovalDecision::AllowOnce | ApprovalDecision::AllowAlways)) => {}
+                                        Ok(Some(ApprovalDecision::AllowSession)) => {
+                                            let siblings = self
+                                                .ui_tools
+                                                .grant_session(&scope, &invocation.server_key);
+                                            for sibling_id in siblings {
+                                                if &sibling_id != approval.id() {
+                                                    let _ = self
+                                                        .approval_registry
+                                                        .decide_app(&sibling_id, ApprovalDecision::AllowOnce);
+                                                }
                                             }
                                         }
-                                    }
-                                    Ok(Some(ApprovalDecision::Deny) | Some(ApprovalDecision::AllowWorkspace) | None) => {
-                                        return failed("ui_tool_permission_denied", false);
-                                    }
-                                    Err(_) => return failed("ui_tool_approval_timeout", false),
-                                },
+                                        Ok(Some(ApprovalDecision::Deny) | Some(ApprovalDecision::AllowWorkspace) | None) => {
+                                            return failed("ui_tool_permission_denied", false);
+                                        }
+                                        Err(_) => return failed("ui_tool_approval_timeout", false),
+                                    },
+                                }
                             }
                         }
                     }
