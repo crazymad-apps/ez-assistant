@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import type { McpUiHostContext, McpUiToolResultNotification } from '@modelcontextprotocol/ext-apps/app-bridge';
-import type { UiAppDomSnapshot } from '@ez-assistant/protocol';
+import type { UiAppDeclaredAction, UiAppDomSnapshot } from '@ez-assistant/protocol';
 import {
   AppPageConnection,
   type AppModelContextUpdate,
+  type AppPageActuator,
   type AppPageSource,
   type AppPageState,
   type CardInteractionBridge,
@@ -29,7 +30,9 @@ export type McpAppViewProps = Readonly<{
   on_state_change?: (state: AppPageState) => void;
   on_height_change?: (height: number) => void;
   on_model_context?: (update: AppModelContextUpdate) => void;
+  on_declared_actions?: (actions: UiAppDeclaredAction[]) => void;
   inspect_ref?: (inspect: (() => Promise<UiAppDomSnapshot>) | null) => void;
+  act_ref?: (actuator: AppPageActuator | null) => void;
 }>;
 
 function withPageTheme(context: McpUiHostContext): McpUiHostContext {
@@ -86,9 +89,14 @@ export function McpAppView(props: McpAppViewProps) {
           current.interaction,
           (height) => latest.current.on_height_change?.(height),
           current.on_model_context ? (update) => latest.current.on_model_context?.(update) : undefined,
+          current.on_declared_actions ? (actions) => latest.current.on_declared_actions?.(actions) : undefined,
         );
         connection.current = mounted;
         latest.current.inspect_ref?.(() => mounted!.inspectPage());
+        latest.current.act_ref?.({
+          actDom: (params) => mounted!.actPage(params),
+          invokeAction: (name, args) => mounted!.invokeAppAction(name, args),
+        });
       } catch (error) {
         tools?.retire();
         setState({ status: 'error', message: error instanceof Error ? error.message : '应用加载失败' });
@@ -98,6 +106,7 @@ export function McpAppView(props: McpAppViewProps) {
       mounted_page = false;
       connection.current = null;
       latest.current.inspect_ref?.(null);
+      latest.current.act_ref?.(null);
       mounted?.dispose();
     };
   }, [props.source, props.tool_page]);

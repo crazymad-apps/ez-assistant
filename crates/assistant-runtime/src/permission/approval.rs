@@ -956,6 +956,9 @@ fn subject(
         || invocation
             .facts::<crate::runtime::BackgroundManagementFacts>()
             .is_some()
+        || invocation
+            .facts::<crate::runtime::ui_app_context::UiAppActAuthorizationFacts>()
+            .is_some()
     {
         return Some(ToolApprovalSubject::General {
             tool_name: invocation.tool_name().as_str().to_owned(),

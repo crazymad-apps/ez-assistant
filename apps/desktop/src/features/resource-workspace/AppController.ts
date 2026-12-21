@@ -4,12 +4,18 @@ import type {
   PluginUiCapability,
   ReadUiAppResult,
   SessionUiAppConnectionState,
+  UiAppAccessMode,
+  UiAppActPayload,
+  UiAppActStatus,
+  UiAppActStep,
+  UiAppActStepResult,
+  UiAppDeclaredAction,
   UiAppDomSnapshot,
   UiAppInspectStatus,
   UiAppScope,
 } from '@ez-assistant/protocol';
 import type { AppPageSource } from '../mcp-apps';
-import type { AppModelContextUpdate } from '../mcp-apps/appConnection';
+import type { AppModelContextUpdate, AppPageActuator } from '../mcp-apps/appConnection';
 import { type AppTarget, AppLinkEndpoint } from '../mcp-apps/appLinks';
 import { releaseAppToolPage, type AppToolPage } from '../mcp-apps/appTools';
 import type { CapturedRectImage } from '../../native-bridge/resourceBrowser';
@@ -22,6 +28,39 @@ export type AppInspectOutcome = Readonly<{
   error?: string;
 }>;
 
+export type AppActOutcome = Readonly<{
+  status: UiAppActStatus;
+  step_results?: UiAppActStepResult[];
+  action_result?: Record<string, unknown>;
+  snapshot?: UiAppDomSnapshot;
+  error?: string;
+}>;
+
+function describeActPayload(payload: UiAppActPayload): string {
+  if (payload.kind === 'app_action') {
+    return `Moki 正在执行：${payload.name}`;
+  }
+  const labels = payload.steps.map((step: UiAppActStep) => {
+    switch (step.op) {
+      case 'click':
+        return `点击 ${step.ref}`;
+      case 'fill':
+        return `填写 ${step.ref}`;
+      case 'clear':
+        return `清空 ${step.ref}`;
+      case 'select':
+        return `选择 ${step.ref}`;
+      case 'toggle':
+        return `切换 ${step.ref}`;
+      case 'press_key':
+        return `按键 ${step.key}`;
+      case 'scroll':
+        return step.ref ? `滚动至 ${step.ref}` : `滚动页面`;
+    }
+  });
+  return `Moki 正在操作：${labels.slice(0, 3).join(' → ')}${labels.length > 3 ? '…' : ''}`;
+}
+
 /** 单标签的短期页面投影；恢复只保存入口，不保存参数、代码、关联或外部来源许可。 */
 export class AppController {
   source: AppPageSource | null = null;
@@ -31,7 +70,8 @@ export class AppController {
   pending = false;
   capabilities: PluginUiCapability[] = [];
   tool_page: AppToolPage | undefined;
-  readable = true;
+  access_mode: UiAppAccessMode = 'interactive';
+  active_operation: string | null = null;
   connection_state: SessionUiAppConnectionState = 'disconnected';
   #scope: UiAppScope = { type: 'draft' };
   #generation = 0;
@@ -39,7 +79,9 @@ export class AppController {
   #request: AbortController | null = null;
   #endpoint: AppLinkEndpoint | null = null;
   #inspector: (() => Promise<UiAppDomSnapshot>) | null = null;
+  #actuator: AppPageActuator | null = null;
   #screenshot_capturer: (() => Promise<CapturedRectImage | null>) | null = null;
+  #operation_timer: ReturnType<typeof setTimeout> | null = null;
   readonly #waiters = new Set<(endpoint: AppLinkEndpoint | null) => void>();
   readonly #ready_waiters = new Set<() => void>();
   constructor(
@@ -59,10 +101,13 @@ export class AppController {
       pending: observable,
       capabilities: observableRef,
       tool_page: observableRef,
-      readable: observable,
+      access_mode: observable,
+      active_operation: observable,
       connection_state: observable,
       load: action,
       disconnect: action,
+      setAccessMode: action,
+      cycleAccessMode: action,
       setReadable: action,
       toggleReadable: action,
       setConnectionState: action,
@@ -74,10 +119,28 @@ export class AppController {
   get scope(): UiAppScope {
     return this.#scope;
   }
-  setReadable(readable: boolean): void {
-    if (this.readable === readable) return;
-    this.readable = readable;
+  get readable(): boolean {
+    return this.access_mode !== 'off';
+  }
+  #currentAccessMode(): UiAppAccessMode {
+    return this.access_mode;
+  }
+  setAccessMode(mode: UiAppAccessMode): void {
+    if (this.access_mode === mode) return;
+    this.access_mode = mode;
     this.onDirectoryChange?.();
+  }
+  cycleAccessMode(): void {
+    const next: UiAppAccessMode =
+      this.access_mode === 'interactive'
+        ? 'read_only'
+        : this.access_mode === 'read_only'
+          ? 'off'
+          : 'interactive';
+    this.setAccessMode(next);
+  }
+  setReadable(readable: boolean): void {
+    this.setAccessMode(readable ? 'interactive' : 'off');
   }
   toggleReadable(): void {
     this.setReadable(!this.readable);
@@ -94,8 +157,46 @@ export class AppController {
   setInspector(inspector: (() => Promise<UiAppDomSnapshot>) | null): void {
     this.#inspector = inspector;
   }
+  setActuator(actuator: AppPageActuator | null): void {
+    this.#actuator = actuator;
+  }
   setScreenshotCapturer(capturer: (() => Promise<CapturedRectImage | null>) | null): void {
     this.#screenshot_capturer = capturer;
+  }
+  #beginOperation(label: string): void {
+    if (this.#operation_timer) {
+      clearTimeout(this.#operation_timer);
+      this.#operation_timer = null;
+    }
+    runInAction(() => {
+      this.active_operation = label;
+    });
+  }
+  #finishOperation(): void {
+    if (this.#operation_timer) clearTimeout(this.#operation_timer);
+    this.#operation_timer = setTimeout(() => {
+      this.#operation_timer = null;
+      runInAction(() => {
+        this.active_operation = null;
+      });
+    }, 1500);
+  }
+  reportDeclaredActions(actions: UiAppDeclaredAction[]): void {
+    if (!this.readable || !this.tab_id || this.#scope.type !== 'session') return;
+    const client = this.getClient();
+    if (!client) return;
+    const generation = this.#generation;
+    void client
+      .command({
+        type: 'register_ui_app_actions',
+        payload: {
+          session_id: this.#scope.session_id,
+          tab_id: this.tab_id,
+          generation,
+          actions,
+        },
+      })
+      .catch(() => undefined);
   }
   reportModelContext(update: AppModelContextUpdate): void {
     if (!this.readable || !this.tab_id || this.#scope.type !== 'session') return;
@@ -183,6 +284,90 @@ export class AppController {
         status: 'error',
         error: error instanceof Error ? error.message : '无法读取工作台页面内容。',
       };
+    }
+  }
+  async act(
+    payload: UiAppActPayload,
+    expected_generation: number,
+    ready_wait_ms = 2000,
+  ): Promise<AppActOutcome> {
+    if (this.access_mode === 'off') return { status: 'unreadable' };
+    if (this.access_mode === 'read_only') {
+      return { status: 'read_only', error: '该工作台当前处于「仅可读」模式，禁止执行界面操控。' };
+    }
+    if (this.pending || this.connection_state === 'connecting') {
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          clearTimeout(timer);
+          this.#ready_waiters.delete(done);
+          resolve();
+        };
+        const timer = setTimeout(done, ready_wait_ms);
+        this.#ready_waiters.add(done);
+      });
+    }
+    const mode_after_wait = this.#currentAccessMode();
+    if (mode_after_wait === 'off') return { status: 'unreadable' };
+    if (mode_after_wait === 'read_only') {
+      return { status: 'read_only', error: '该工作台当前处于「仅可读」模式，禁止执行界面操控。' };
+    }
+    if (this.pending || this.connection_state === 'connecting') {
+      return { status: 'reloading', error: '工作台正在刷新加载中，请稍后重试。' };
+    }
+    if (this.#generation !== expected_generation) {
+      const fresh_snapshot = this.#inspector ? await this.#inspector().catch(() => undefined) : undefined;
+      return {
+        status: 'stale_ref',
+        ...(fresh_snapshot ? { snapshot: fresh_snapshot } : {}),
+        error: '工作台在操作前已刷新，请基于最新页面快照重新操作。',
+      };
+    }
+    if (this.connection_state !== 'connected' || !this.#actuator) {
+      return { status: 'unavailable', error: this.error ?? '工作台当前未连接。' };
+    }
+    if (payload.kind === 'dom' && this.target.type === 'external') {
+      return { status: 'unavailable', error: '外部网页不支持直接注入 DOM 操控。' };
+    }
+    const run_generation = this.#generation;
+    this.#beginOperation(describeActPayload(payload));
+    try {
+      if (payload.kind === 'dom') {
+        const outcome = await this.#actuator.actDom({
+          snapshot_seq: payload.snapshot_seq,
+          steps: payload.steps,
+        });
+        if (this.#generation !== run_generation) {
+          return { status: 'reloading', error: '工作台在操作期间已刷新，请先确认最新状态。' };
+        }
+        return outcome;
+      }
+      const res = await this.#actuator.invokeAction(payload.name, payload.arguments ?? {});
+      if (this.#generation !== run_generation) {
+        return { status: 'reloading', error: '工作台在操作期间已刷新，请先确认最新状态。' };
+      }
+      let snapshot: UiAppDomSnapshot | undefined;
+      if (this.#inspector && this.target.type !== 'external') {
+        await new Promise((r) => setTimeout(r, 150));
+        if (this.#generation === run_generation) {
+          snapshot = await this.#inspector().catch(() => undefined);
+        }
+      }
+      return {
+        status: res.ok ? 'ok' : 'error',
+        ...(res.result ? { action_result: res.result } : {}),
+        ...(snapshot ? { snapshot } : {}),
+        ...(res.error ? { error: res.error } : {}),
+      };
+    } catch (error: unknown) {
+      if (this.#generation !== run_generation) {
+        return { status: 'reloading', error: '工作台在操作期间已刷新，请先确认最新状态。' };
+      }
+      return {
+        status: 'error',
+        error: error instanceof Error ? error.message : '工作台操作执行失败。',
+      };
+    } finally {
+      this.#finishOperation();
     }
   }
   get origin(): string {
@@ -308,7 +493,13 @@ export class AppController {
     this.source = null;
     this.icon_data_url = null;
     this.#inspector = null;
+    this.#actuator = null;
     this.#screenshot_capturer = null;
+    if (this.#operation_timer) {
+      clearTimeout(this.#operation_timer);
+      this.#operation_timer = null;
+    }
+    this.active_operation = null;
     if (this.tool_page) releaseAppToolPage(this.tool_page);
     this.tool_page = undefined;
     this.pending = false;

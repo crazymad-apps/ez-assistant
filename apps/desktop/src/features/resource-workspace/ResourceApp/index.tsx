@@ -57,6 +57,27 @@ export const ResourceApp = observer(function ResourceApp({
   let status = '未连接';
   if (controller.source && connection_state === 'connected') status = '已连接';
   else if (controller.source && connection_state !== 'error') status = '连接中';
+  const access_ui =
+    controller.access_mode === 'interactive'
+      ? {
+          icon: 'sparkles' as const,
+          label: '可读可操：Moki 可查看并操作此工作台（点击切换为仅可读）',
+          className: styles.access_interactive,
+          pressed: true,
+        }
+      : controller.access_mode === 'read_only'
+        ? {
+            icon: 'eye' as const,
+            label: '仅可读：Moki 仅可查看此工作台，禁止操控（点击暂停共享）',
+            className: styles.access_readonly,
+            pressed: true,
+          }
+        : {
+            icon: 'eye-off' as const,
+            label: '已暂停共享：Moki 无法查看或操作此工作台（点击恢复可读可操）',
+            className: styles.access_off,
+            pressed: false,
+          };
   return (
     <div className={styles.app} aria-label={`应用：${controller.title}`}>
       <header className={styles.toolbar}>
@@ -64,14 +85,20 @@ export const ResourceApp = observer(function ResourceApp({
         <small>{controller.origin}</small>
         <small aria-label="应用连接状态">{status}</small>
         <InlineIconButton
-          icon={controller.readable ? 'eye' : 'eye-off'}
-          label={controller.readable ? '对话可读：点击暂停主对话读取此工作台' : '已暂停共享：点击允许主对话读取此工作台'}
-          aria-pressed={controller.readable}
-          className={controller.readable ? styles.readable_on : styles.readable_off}
-          onClick={() => controller.toggleReadable()}
+          icon={access_ui.icon}
+          label={access_ui.label}
+          aria-pressed={access_ui.pressed}
+          className={access_ui.className}
+          onClick={() => controller.cycleAccessMode()}
         />
         <InlineIconButton icon="refresh" label="重新连接应用" onClick={() => void controller.load()} />
       </header>
+      {controller.active_operation && (
+        <div className={styles.agent_activity} role="status" aria-live="polite">
+          <span className={styles.agent_activity_dot} aria-hidden="true" />
+          <span>{controller.active_operation}</span>
+        </div>
+      )}
       {controller.pending && <p role="status">正在读取应用…</p>}
       {(controller.error || stale) && <p role="alert">{controller.error ?? '连接恢复后可重新连接应用'}</p>}
       {controller.target.type === 'external' && !controller.source && !stale && (
@@ -99,7 +126,9 @@ export const ResourceApp = observer(function ResourceApp({
               controller.setConnectionState(state.status);
             }}
             on_model_context={(update) => controller.reportModelContext(update)}
+            on_declared_actions={(actions) => controller.reportDeclaredActions(actions)}
             inspect_ref={(inspect) => controller.setInspector(inspect)}
+            act_ref={(actuator) => controller.setActuator(actuator)}
             source={controller.source}
             links={links}
             tool_page={controller.tool_page}

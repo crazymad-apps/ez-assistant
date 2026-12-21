@@ -1543,6 +1543,7 @@ async fn workbench_apps_context_and_read_ui_app_context_tool_support_model_conte
                 tool_instance_id: Some("inst-1".into()),
                 active: true,
                 readable: true,
+                access_mode: UiAppAccessMode::Interactive,
                 is_external: false,
                 generation: 2,
                 connection_state: SessionUiAppConnectionState::Connected,
@@ -1600,6 +1601,7 @@ async fn workbench_apps_context_and_read_ui_app_context_tool_support_model_conte
                         status: UiAppInspectStatus::Ok,
                         snapshot: Some(UiAppDomSnapshot {
                             captured_at_ms: 1_700_000_000_000,
+                            snapshot_seq: 1,
                             loading: false,
                             active_tabs: vec!["灵感瀑布流".into()],
                             headings: vec!["Hibrush 灵感瀑布流".into()],
@@ -1614,6 +1616,15 @@ async fn workbench_apps_context_and_read_ui_app_context_tool_support_model_conte
                                 detail: None,
                                 image_alt: Some("黑白事业愿景板".into()),
                                 image_src: Some("https://hibrush.logicstorm.cn/1.jpg".into()),
+                                in_viewport: true,
+                            }],
+                            interactive_elements: vec![UiAppInteractiveElement {
+                                ref_id: "e1".into(),
+                                kind: "input:text".into(),
+                                label: "搜索".into(),
+                                value: Some("盲盒".into()),
+                                selected: None,
+                                disabled: None,
                                 in_viewport: true,
                             }],
                             summary_text: "Hibrush 灵感瀑布流 | 1. 黑白事业愿景板".into(),
@@ -1648,12 +1659,8 @@ async fn workbench_apps_context_and_read_ui_app_context_tool_support_model_conte
         .await
         .unwrap()
         .run;
-    assert_eq!(
-        wait_for_terminal(&runtime, &session, &run_1.run_id)
-            .await
-            .status,
-        RunStatus::Completed
-    );
+    let term_1 = wait_for_terminal(&runtime, &session, &run_1.run_id).await;
+    assert_eq!(term_1.status, RunStatus::Completed, "term_1={term_1:?}");
 
     let reqs_1 = model.take_requests();
     assert_eq!(reqs_1.len(), 2);
@@ -1687,6 +1694,7 @@ async fn workbench_apps_context_and_read_ui_app_context_tool_support_model_conte
                 tool_instance_id: Some("inst-2".into()),
                 active: true,
                 readable: false,
+                access_mode: UiAppAccessMode::Off,
                 is_external: false,
                 generation: 3,
                 connection_state: SessionUiAppConnectionState::Connected,
@@ -1728,6 +1736,370 @@ async fn workbench_apps_context_and_read_ui_app_context_tool_support_model_conte
     drop(runtime);
     // Inspect event must have fired ONLY once (blocked when readable=false).
     assert_eq!(responder.await.unwrap(), 1);
+}
+
+#[tokio::test]
+async fn workbench_act_ui_app_supports_dom_steps_declared_actions_access_modes_and_plan_guardrail() {
+    let mut act_dom_call = assistant_tool_call("act-wb-dom", "act_ui_app");
+    if let AssistantPart::ToolCall(call) = &mut act_dom_call.parts[0] {
+        call.id = agent_types::ToolCallId::new("call-act-dom-1").unwrap();
+        call.arguments = json!({
+            "tab_id": "app:app-1",
+            "snapshot_seq": 1,
+            "steps": [
+                { "op": "fill", "ref": "e1", "value": "极简咖啡海报" },
+                { "op": "click", "ref": "e2" }
+            ]
+        });
+    }
+    let mut act_semantic_call = assistant_tool_call("act-wb-action", "act_ui_app");
+    if let AssistantPart::ToolCall(call) = &mut act_semantic_call.parts[0] {
+        call.id = agent_types::ToolCallId::new("call-act-action-1").unwrap();
+        call.arguments = json!({
+            "tab_id": "app:app-1",
+            "app_action": "fill_prompt",
+            "arguments": { "prompt": "赛博朋克咖啡馆", "ratio": "16:9" }
+        });
+    }
+    let mut act_plan_call = assistant_tool_call("act-wb-plan", "act_ui_app");
+    if let AssistantPart::ToolCall(call) = &mut act_plan_call.parts[0] {
+        call.id = agent_types::ToolCallId::new("call-act-plan-1").unwrap();
+        call.arguments = json!({
+            "tab_id": "app:app-1",
+            "steps": [{ "op": "click", "ref": "e2" }]
+        });
+    }
+    let mut act_readonly_call = assistant_tool_call("act-wb-readonly", "act_ui_app");
+    if let AssistantPart::ToolCall(call) = &mut act_readonly_call.parts[0] {
+        call.id = agent_types::ToolCallId::new("call-act-ro-1").unwrap();
+        call.arguments = json!({
+            "tab_id": "app:app-1",
+            "steps": [{ "op": "click", "ref": "e2" }]
+        });
+    }
+
+    let model = Arc::new(ScriptedModelService::new(
+        model_capabilities(true),
+        8_192,
+        [
+            ModelScript::Events(message_events(&act_dom_call)),
+            ModelScript::Events(message_events(&assistant_text(
+                "act-dom-done",
+                "已帮你在工作台填入并搜索极简咖啡海报",
+            ))),
+            ModelScript::Events(message_events(&act_semantic_call)),
+            ModelScript::Events(message_events(&assistant_text(
+                "act-semantic-done",
+                "已通过语义动作预填创作表单",
+            ))),
+            ModelScript::Events(message_events(&act_plan_call)),
+            ModelScript::Events(message_events(&assistant_text(
+                "act-plan-done",
+                "规划模式下不可直接操作工作台",
+            ))),
+            ModelScript::Events(message_events(&act_readonly_call)),
+            ModelScript::Events(message_events(&assistant_text(
+                "act-ro-done",
+                "当前工作台处于仅可读模式",
+            ))),
+        ],
+    ));
+    let runtime = Arc::new(runtime(model.clone()));
+    let session = runtime
+        .create_session(CreateSessionRequest::default())
+        .await
+        .unwrap()
+        .session
+        .session_id;
+    runtime
+        .set_session_approval_mode(SetSessionApprovalModeRequest {
+            session_id: session.clone(),
+            approval_mode: ApprovalMode::Auto,
+        })
+        .await
+        .unwrap();
+
+    runtime
+        .sync_session_ui_apps(SyncSessionUiAppsRequest {
+            session_id: session.clone(),
+            apps: vec![SessionUiAppEntry {
+                tab_id: "app:app-1".into(),
+                title: "Hibrush 工作台".into(),
+                origin: "hibrush".into(),
+                plugin_name: Some("hibrush".into()),
+                entry_id: Some("hibrush-studio".into()),
+                server_key: Some("hibrush-studio".into()),
+                tool_instance_id: Some("inst-1".into()),
+                active: true,
+                readable: true,
+                access_mode: UiAppAccessMode::Interactive,
+                is_external: false,
+                generation: 2,
+                connection_state: SessionUiAppConnectionState::Connected,
+            }],
+        })
+        .await
+        .unwrap();
+
+    // Register declared semantic actions (stale generation=1 ignored, generation=2 kept).
+    runtime
+        .register_ui_app_actions(RegisterUiAppActionsRequest {
+            session_id: session.clone(),
+            tab_id: "app:app-1".into(),
+            generation: 1,
+            actions: vec![UiAppDeclaredAction {
+                name: "stale_action".into(),
+                description: "stale".into(),
+                input_schema: None,
+                destructive: false,
+            }],
+        })
+        .await
+        .unwrap();
+    runtime
+        .register_ui_app_actions(RegisterUiAppActionsRequest {
+            session_id: session.clone(),
+            tab_id: "app:app-1".into(),
+            generation: 2,
+            actions: vec![
+                UiAppDeclaredAction {
+                    name: "fill_prompt".into(),
+                    description: "预填生图提示词和比例".into(),
+                    input_schema: None,
+                    destructive: false,
+                },
+                UiAppDeclaredAction {
+                    name: "reset_all".into(),
+                    description: "清空当前全部画布内容".into(),
+                    input_schema: None,
+                    destructive: true,
+                },
+            ],
+        })
+        .await
+        .unwrap();
+
+    let mut events = runtime.subscribe_event_envelopes();
+    let rt_weak = Arc::downgrade(&runtime);
+    let responder = tokio::spawn(async move {
+        let mut act_count = 0usize;
+        while let Ok(envelope) = events.recv().await {
+            if let RuntimeEvent::UiAppActRequested {
+                request_id,
+                tab_id,
+                expected_generation,
+                action,
+                focus_tab,
+                ..
+            } = envelope.event
+            {
+                act_count += 1;
+                assert_eq!(tab_id, "app:app-1");
+                assert_eq!(expected_generation, 2);
+                assert_eq!(focus_tab, Some(true));
+                let Some(rt) = rt_weak.upgrade() else { break };
+                match action {
+                    UiAppActPayload::Dom { snapshot_seq, steps } => {
+                        assert_eq!(snapshot_seq, Some(1));
+                        assert_eq!(steps.len(), 2);
+                        rt.respond_ui_app_act(RespondUiAppActRequest {
+                            request_id,
+                            status: UiAppActStatus::Ok,
+                            step_results: Some(vec![
+                                UiAppActStepResult {
+                                    index: 0,
+                                    op: "fill".into(),
+                                    ref_id: Some("e1".into()),
+                                    ok: true,
+                                    summary: Some("filled 搜索".into()),
+                                    error: None,
+                                },
+                                UiAppActStepResult {
+                                    index: 1,
+                                    op: "click".into(),
+                                    ref_id: Some("e2".into()),
+                                    ok: true,
+                                    summary: Some("clicked 搜索按钮".into()),
+                                    error: None,
+                                },
+                            ]),
+                            action_result: None,
+                            snapshot: Some(UiAppDomSnapshot {
+                                captured_at_ms: 1_700_000_001_000,
+                                snapshot_seq: 2,
+                                loading: false,
+                                active_tabs: vec!["灵感瀑布流".into()],
+                                headings: vec!["极简咖啡海报 搜索结果".into()],
+                                forms: vec![],
+                                visible_items: vec![],
+                                interactive_elements: vec![],
+                                summary_text: "极简咖啡海报 搜索结果".into(),
+                                truncated: false,
+                            }),
+                            error: None,
+                        })
+                        .await
+                        .unwrap();
+                    }
+                    UiAppActPayload::AppAction { name, arguments } => {
+                        assert_eq!(name, "fill_prompt");
+                        assert_eq!(arguments.get("ratio"), Some(&json!("16:9")));
+                        rt.respond_ui_app_act(RespondUiAppActRequest {
+                            request_id,
+                            status: UiAppActStatus::Ok,
+                            step_results: None,
+                            action_result: Some(
+                                [("filled".into(), json!(true))].into_iter().collect(),
+                            ),
+                            snapshot: None,
+                            error: None,
+                        })
+                        .await
+                        .unwrap();
+                    }
+                }
+            }
+        }
+        act_count
+    });
+
+    // Run 1: DOM batch act succeeds and returns post-action snapshot.
+    let run_1 = runtime
+        .submit_started_input(SubmitInputRequest {
+            delivery: Default::default(),
+            session_id: session.clone(),
+            message: "帮我在右侧搜一下极简咖啡海报".into(),
+            variant: AgentVariant::Build,
+            mode: SubmitInputMode::Normal,
+            attachment_ids: vec![],
+            quotes: vec![],
+            skill_name: None,
+            mcp_server_key: None,
+            idempotency_key: None,
+        })
+        .await
+        .unwrap()
+        .run;
+    let term_1 = wait_for_terminal(&runtime, &session, &run_1.run_id).await;
+    assert_eq!(term_1.status, RunStatus::Completed, "term_1={term_1:?}");
+    let reqs_1 = model.take_requests();
+    let dir_text = serde_json::to_string(&reqs_1[0].conversation).unwrap();
+    assert!(dir_text.contains("access=interactive"));
+    assert!(dir_text.contains("fill_prompt"));
+    assert!(dir_text.contains("reset_all(destructive)"));
+    assert!(!dir_text.contains("stale_action"));
+    let after_dom = serde_json::to_string(&reqs_1[1].conversation).unwrap();
+    assert!(
+        after_dom.contains("极简咖啡海报 搜索结果"),
+        "unexpected after_dom: {after_dom}"
+    );
+
+    // Run 2: Semantic app_action succeeds.
+    let run_2 = runtime
+        .submit_started_input(SubmitInputRequest {
+            delivery: Default::default(),
+            session_id: session.clone(),
+            message: "预填 16:9 赛博朋克咖啡馆".into(),
+            variant: AgentVariant::Build,
+            mode: SubmitInputMode::Normal,
+            attachment_ids: vec![],
+            quotes: vec![],
+            skill_name: None,
+            mcp_server_key: None,
+            idempotency_key: None,
+        })
+        .await
+        .unwrap()
+        .run;
+    assert_eq!(
+        wait_for_terminal(&runtime, &session, &run_2.run_id)
+            .await
+            .status,
+        RunStatus::Completed
+    );
+    let reqs_2 = model.take_requests();
+    let after_semantic = serde_json::to_string(&reqs_2[1].conversation).unwrap();
+    assert!(after_semantic.contains("\\\"filled\\\":true") || after_semantic.contains("\"filled\":true"));
+
+    // Run 3: Plan variant is strictly denied by authorizer (never emits UiAppActRequested).
+    let run_3 = runtime
+        .submit_started_input(SubmitInputRequest {
+            delivery: Default::default(),
+            session_id: session.clone(),
+            message: "在规划模式下点一下工作台".into(),
+            variant: AgentVariant::Plan,
+            mode: SubmitInputMode::Normal,
+            attachment_ids: vec![],
+            quotes: vec![],
+            skill_name: None,
+            mcp_server_key: None,
+            idempotency_key: None,
+        })
+        .await
+        .unwrap()
+        .run;
+    assert_eq!(
+        wait_for_terminal(&runtime, &session, &run_3.run_id)
+            .await
+            .status,
+        RunStatus::Completed
+    );
+    let reqs_3 = model.take_requests();
+    let after_plan = serde_json::to_string(&reqs_3[1].conversation).unwrap();
+    assert!(after_plan.contains("Plan cannot operate workbench apps"));
+
+    // Run 4: Switching tab to ReadOnly blocks act_ui_app cleanly without emitting event.
+    runtime
+        .sync_session_ui_apps(SyncSessionUiAppsRequest {
+            session_id: session.clone(),
+            apps: vec![SessionUiAppEntry {
+                tab_id: "app:app-1".into(),
+                title: "Hibrush 工作台".into(),
+                origin: "hibrush".into(),
+                plugin_name: Some("hibrush".into()),
+                entry_id: Some("hibrush-studio".into()),
+                server_key: Some("hibrush-studio".into()),
+                tool_instance_id: Some("inst-1".into()),
+                active: true,
+                readable: true,
+                access_mode: UiAppAccessMode::ReadOnly,
+                is_external: false,
+                generation: 2,
+                connection_state: SessionUiAppConnectionState::Connected,
+            }],
+        })
+        .await
+        .unwrap();
+
+    let run_4 = runtime
+        .submit_started_input(SubmitInputRequest {
+            delivery: Default::default(),
+            session_id: session.clone(),
+            message: "再点一下工作台".into(),
+            variant: AgentVariant::Build,
+            mode: SubmitInputMode::Normal,
+            attachment_ids: vec![],
+            quotes: vec![],
+            skill_name: None,
+            mcp_server_key: None,
+            idempotency_key: None,
+        })
+        .await
+        .unwrap()
+        .run;
+    assert_eq!(
+        wait_for_terminal(&runtime, &session, &run_4.run_id)
+            .await
+            .status,
+        RunStatus::Completed
+    );
+    let reqs_4 = model.take_requests();
+    let after_ro = serde_json::to_string(&reqs_4[1].conversation).unwrap();
+    assert!(after_ro.contains("\\\"status\\\":\\\"read_only\\\"") || after_ro.contains("\"status\":\"read_only\""));
+
+    drop(runtime);
+    // Only Run 1 (DOM) and Run 2 (semantic) should have emitted UiAppActRequested.
+    assert_eq!(responder.await.unwrap(), 2);
 }
 
 #[tokio::test]
@@ -1913,6 +2285,7 @@ async fn execute_plugin_reception_runs_multiple_turns_in_hidden_sandbox_and_clea
     assert!(!exposed_tools.contains(&"publish_card"));
     assert!(!exposed_tools.contains(&"open_ui_app"));
     assert!(!exposed_tools.contains(&"read_ui_app_context"));
+    assert!(!exposed_tools.contains(&"act_ui_app"));
     assert!(!exposed_tools.contains(&"bash"));
     assert!(!exposed_tools.contains(&"read_file"));
 

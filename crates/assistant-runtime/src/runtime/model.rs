@@ -1692,6 +1692,16 @@ pub(super) async fn compile_run_agent(
                     component: "ui app context tool definition",
                 })?,
             );
+            tool_assembly.contribute(
+                RunToolContribution::tool(super::ui_app_context::ActUiAppTool::new(
+                    session.id().clone(),
+                    resources.ui_app_context.clone(),
+                    authorization.events.clone(),
+                ))
+                .map_err(|_| RuntimeError::InternalStateUnavailable {
+                    component: "ui app act tool definition",
+                })?,
+            );
         }
         // 管理工具只进入非联系人父 Run，不受连接目录或 mcp_scope 限制，也不复制到 child_base_tools。
         // 接待会话及其工作会话在任何方式下都不装配 MCP 管理类工具。

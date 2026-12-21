@@ -784,6 +784,18 @@ export class ResourceWorkspaceStore {
     return null;
   }
 
+  focusAppTab(session_id: SessionId, tab_id: string): boolean {
+    const group = this.groups.get(`session:${session_id}`);
+    if (!group || group.closing) return false;
+    const exists = group.tabs.some((tab) => tab.type === "app" && resourceTabKey(tab) === tab_id);
+    if (!exists) return false;
+    group.active_tab_key = tab_id;
+    group.focused_tab_key = tab_id;
+    if (group === this.active_group) this.#touchActivePage();
+    this.scheduleSyncSessionUiApps(group.scope_key);
+    return true;
+  }
+
   scheduleSyncSessionUiApps(scope_key: ResourceScopeKey): void {
     if (this.#restoring || this.shutting_down || !scope_key.startsWith("session:")) return;
     const session_id = scope_key.slice(8);
@@ -841,6 +853,7 @@ export class ResourceWorkspaceStore {
           ...(controller.tool_page?.instance_id ? { tool_instance_id: controller.tool_page.instance_id } : {}),
           active: group.active_tab_key === tab_id,
           readable: controller.readable,
+          access_mode: controller.access_mode,
           is_external: controller.target.type === "external",
           generation: controller.generation,
           connection_state: controller.connection_state,

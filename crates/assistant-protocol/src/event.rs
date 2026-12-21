@@ -141,6 +141,20 @@ pub enum RuntimeEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         include_screenshot: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        focus_tab: Option<bool>,
+    },
+    /// Agent 按需请求客户端在指定工作台页面执行语义动作或受控 Ref-ID 界面操控。
+    UiAppActRequested {
+        request_id: String,
+        session_id: SessionId,
+        tab_id: String,
+        expected_generation: u32,
+        action: crate::UiAppActPayload,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        focus_tab: Option<bool>,
     },
     /// 已保存且可以查询的一组反馈问题。
     FeedbackPublished {

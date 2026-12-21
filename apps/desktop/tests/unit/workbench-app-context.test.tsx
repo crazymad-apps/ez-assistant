@@ -4,9 +4,10 @@ import { AppController } from "../../src/features/resource-workspace/AppControll
 import { ResourceWorkspaceStore } from "../../src/features/resource-workspace/ResourceWorkspaceStore";
 import type { RuntimeClient } from "../../src/runtime-client/RuntimeClient";
 
-function sampleSnapshot(): UiAppDomSnapshot {
+function sampleSnapshot(snapshot_seq = 1): UiAppDomSnapshot {
   return {
     captured_at_ms: 1_700_000_000_000,
+    snapshot_seq,
     loading: false,
     active_tabs: ["灵感瀑布流"],
     headings: ["Hibrush 灵感瀑布流"],
@@ -16,6 +17,21 @@ function sampleSnapshot(): UiAppDomSnapshot {
         title: "1. 黑白事业愿景板",
         image_alt: "黑白事业愿景板",
         image_src: "https://hibrush.logicstorm.cn/1.jpg",
+        in_viewport: true,
+      },
+    ],
+    interactive_elements: [
+      {
+        ref: "e1",
+        kind: "input:text",
+        label: "搜索",
+        value: "盲盒",
+        in_viewport: true,
+      },
+      {
+        ref: "e2",
+        kind: "button",
+        label: "搜索",
         in_viewport: true,
       },
     ],
@@ -184,5 +200,114 @@ describe("Workbench app context & inspection", () => {
     controller.setConnectionState("connecting");
     const reloading = await controller.inspectDom(20);
     expect(reloading.status).toBe("reloading");
+  });
+
+  it("supports 3-state access_mode cycling, DOM & semantic actuation, stale generation guards, and focusAppTab", async () => {
+    const commands: RuntimeCommand[] = [];
+    const client = {
+      address: "http://127.0.0.1:7322",
+      command: vi.fn(async (command: RuntimeCommand) => {
+        commands.push(command);
+        return { type: command.type, payload: undefined };
+      }),
+    } as unknown as RuntimeClient;
+
+    const store = new ResourceWorkspaceStore(() => client);
+    const group = store.ensureGroup("session:s_act");
+    store.selectScope("session:s_act");
+    const controller = store.openApp(
+      { type: "plugin", name: "hibrush", entry_id: "hibrush-studio" },
+      {},
+      undefined,
+      group,
+    );
+    await store.flushSessionUiAppsSync("s_act");
+
+    // Default access_mode is interactive
+    expect(controller.access_mode).toBe("interactive");
+    expect(controller.readable).toBe(true);
+    expect(commands.at(-1)).toMatchObject({
+      type: "sync_session_ui_apps",
+      payload: {
+        session_id: "s_act",
+        apps: [expect.objectContaining({ access_mode: "interactive", readable: true })],
+      },
+    });
+
+    // Simulate connected session-scoped page with DOM actuator + semantic action handler
+    await controller.load(false, { type: "session", session_id: "s_act" }).catch(() => undefined);
+    controller.setConnectionState("connected");
+    const actDom = vi.fn(async () => ({
+      status: "ok" as const,
+      step_results: [{ index: 0, op: "click", ref: "e2", ok: true, summary: "clicked 搜索" }],
+      snapshot: sampleSnapshot(2),
+    }));
+    const invokeAction = vi.fn(async (name: string, args: Record<string, unknown>) => ({
+      ok: true,
+      result: { action: name, args },
+    }));
+    controller.setInspector(async () => sampleSnapshot(3));
+    controller.setActuator({ actDom, invokeAction });
+
+    // Report declared actions to Runtime
+    controller.reportDeclaredActions([
+      { name: "fill_prompt", description: "预填提示词", destructive: false },
+    ]);
+    expect(commands.some((cmd) => cmd.type === "register_ui_app_actions")).toBe(true);
+
+    // 1. DOM batch act succeeds when generation matches
+    const domRes = await controller.act(
+      { kind: "dom", snapshot_seq: 1, steps: [{ op: "click", ref: "e2" }] },
+      controller.generation,
+    );
+    expect(domRes.status).toBe("ok");
+    expect(domRes.snapshot?.snapshot_seq).toBe(2);
+    expect(actDom).toHaveBeenCalledTimes(1);
+
+    // 2. Semantic app_action succeeds and returns post-action snapshot
+    const semanticRes = await controller.act(
+      { kind: "app_action", name: "fill_prompt", arguments: { prompt: "咖啡馆" } },
+      controller.generation,
+    );
+    expect(semanticRes.status).toBe("ok");
+    expect(semanticRes.action_result).toEqual({ action: "fill_prompt", args: { prompt: "咖啡馆" } });
+    expect(semanticRes.snapshot?.snapshot_seq).toBe(3);
+
+    // 3. Stale generation guard returns stale_ref + fresh snapshot without invoking actuator
+    const staleRes = await controller.act(
+      { kind: "dom", snapshot_seq: 1, steps: [{ op: "click", ref: "e2" }] },
+      controller.generation + 99,
+    );
+    expect(staleRes.status).toBe("stale_ref");
+    expect(staleRes.snapshot?.snapshot_seq).toBe(3);
+    expect(actDom).toHaveBeenCalledTimes(1);
+
+    // 4. Cycling to read_only blocks act() while keeping inspectDom() working
+    controller.cycleAccessMode();
+    expect(controller.access_mode).toBe("read_only");
+    expect(controller.readable).toBe(true);
+    const roAct = await controller.act(
+      { kind: "dom", snapshot_seq: 3, steps: [{ op: "click", ref: "e2" }] },
+      controller.generation,
+    );
+    expect(roAct.status).toBe("read_only");
+    const roInspect = await controller.inspectDom(50);
+    expect(roInspect.status).toBe("ok");
+
+    // 5. Cycling to off blocks both inspectDom() and act(), then cycles back to interactive
+    controller.cycleAccessMode();
+    expect(controller.access_mode).toBe("off");
+    expect(controller.readable).toBe(false);
+    expect((await controller.act({ kind: "dom", steps: [{ op: "click", ref: "e2" }] }, controller.generation)).status).toBe("unreadable");
+    controller.cycleAccessMode();
+    expect(controller.access_mode).toBe("interactive");
+
+    // 6. focusAppTab switches a background app tab back to active
+    store.activateTab("context");
+    expect(group.active_tab_key).toBe("context");
+    expect(store.focusAppTab("s_act", controller.tab_id)).toBe(true);
+    expect(group.active_tab_key).toBe(controller.tab_id);
+
+    store.dispose();
   });
 });

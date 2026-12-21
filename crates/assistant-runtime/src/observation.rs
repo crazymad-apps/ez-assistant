@@ -337,6 +337,7 @@ impl ObservationState {
             MessageCardsChanged { owner } => (Some(crate::message_card_owner(owner).0), false),
             UiAppOpenRequested { session_id, .. } => (Some(session_id), false),
             UiAppInspectRequested { session_id, .. } => (Some(session_id), false),
+            UiAppActRequested { session_id, .. } => (Some(session_id), false),
             RuntimeShuttingDown => (None, true),
             ConfigChanged => {
                 self.configuration = sequence;

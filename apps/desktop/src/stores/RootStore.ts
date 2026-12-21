@@ -233,6 +233,9 @@ export class RootStore {
         if (event.event.type === "ui_app_inspect_requested") {
           void this.handleUiAppInspectRequested(null, event.event);
         }
+        if (event.event.type === "ui_app_act_requested") {
+          void this.handleUiAppActRequested(null, event.event);
+        }
         if (this.navigation.target_device) return;
         this.conversation_navigation.observe(event.event, this.#local_runtime.client);
         this.feedback.setScope(this.notificationScope());
@@ -291,6 +294,9 @@ export class RootStore {
         }
         if (event.event.type === "ui_app_inspect_requested") {
           void this.handleUiAppInspectRequested(device, event.event);
+        }
+        if (event.event.type === "ui_app_act_requested") {
+          void this.handleUiAppActRequested(device, event.event);
         }
         if (this.navigation.target_device !== device) return;
         this.conversation_navigation.observe(event.event, this.#runtime.client);
@@ -674,6 +680,29 @@ export class RootStore {
     }
   }
 
+  async #ensureWorkbenchTabVisible(
+    device: string | null,
+    workspace: ResourceWorkspaceStore,
+    session_id: SessionId,
+    tab_id: string,
+  ): Promise<void> {
+    if (this.navigation.target_device !== device) return;
+    if (this.navigation.selected_session_id !== session_id) return;
+    const was_open = this.navigation.right_sidebar_open;
+    const was_active = workspace.active_tab_key === tab_id;
+    if (!was_open) this.openRightSidebar();
+    if (!was_active) workspace.focusAppTab(session_id, tab_id);
+    if (!was_open || !was_active) {
+      await new Promise<void>((resolve) => {
+        if (typeof requestAnimationFrame === "function") {
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        } else {
+          setTimeout(resolve, 32);
+        }
+      });
+    }
+  }
+
   async handleUiAppInspectRequested(
     device: string | null,
     event: Extract<RuntimeEvent, { type: "ui_app_inspect_requested" }>,
@@ -701,6 +730,9 @@ export class RootStore {
         .catch(() => undefined);
       return;
     }
+    if (event.focus_tab || event.include_screenshot) {
+      await this.#ensureWorkbenchTabVisible(device, workspace, event.session_id, event.tab_id);
+    }
     const outcome = await controller.inspectDom({
       include_screenshot: Boolean(event.include_screenshot),
     });
@@ -713,6 +745,52 @@ export class RootStore {
           ...(outcome.snapshot ? { snapshot: outcome.snapshot } : {}),
           ...(outcome.screenshot_media_type ? { screenshot_media_type: outcome.screenshot_media_type } : {}),
           ...(outcome.screenshot_base64 ? { screenshot_base64: outcome.screenshot_base64 } : {}),
+          ...(outcome.error ? { error: outcome.error } : {}),
+        },
+      })
+      .catch(() => undefined);
+  }
+
+  async handleUiAppActRequested(
+    device: string | null,
+    event: Extract<RuntimeEvent, { type: "ui_app_act_requested" }>,
+  ): Promise<void> {
+    const context = device ? this.network.contexts.get(device) : null;
+    const workspace = device ? context?.resources : this.local_resource_workspace;
+    const client = device ? context?.runtime.client : this.#local_runtime.client;
+    if (!client) return;
+    if (!workspace || workspace.shutting_down) {
+      await client
+        .command({
+          type: "respond_ui_app_act",
+          payload: { request_id: event.request_id, status: "unavailable", error: "工作台不可用" },
+        })
+        .catch(() => undefined);
+      return;
+    }
+    const controller = workspace.findAppController(event.session_id, event.tab_id);
+    if (!controller) {
+      await client
+        .command({
+          type: "respond_ui_app_act",
+          payload: { request_id: event.request_id, status: "unavailable", error: "未找到对应工作台标签页" },
+        })
+        .catch(() => undefined);
+      return;
+    }
+    if (event.focus_tab !== false) {
+      await this.#ensureWorkbenchTabVisible(device, workspace, event.session_id, event.tab_id);
+    }
+    const outcome = await controller.act(event.action, event.expected_generation);
+    await client
+      .command({
+        type: "respond_ui_app_act",
+        payload: {
+          request_id: event.request_id,
+          status: outcome.status,
+          ...(outcome.step_results ? { step_results: outcome.step_results } : {}),
+          ...(outcome.action_result ? { action_result: outcome.action_result } : {}),
+          ...(outcome.snapshot ? { snapshot: outcome.snapshot } : {}),
           ...(outcome.error ? { error: outcome.error } : {}),
         },
       })

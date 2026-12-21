@@ -7,6 +7,10 @@ import type {
   McpUiResource,
   MessageCardSnapshot,
   SaveMessageCardSnapshotResult,
+  UiAppActStatus,
+  UiAppActStep,
+  UiAppActStepResult,
+  UiAppDeclaredAction,
   UiAppDomSnapshot,
 } from '@ez-assistant/protocol';
 import { AppWindowTransport } from './windowTransport';
@@ -42,8 +46,55 @@ export type AppModelContextUpdate = Readonly<{
   structured_content?: Record<string, unknown>;
 }>;
 
+export type AppDomActResult = Readonly<{
+  status: UiAppActStatus;
+  step_results?: UiAppActStepResult[];
+  snapshot?: UiAppDomSnapshot;
+  error?: string;
+}>;
+
+export type AppSemanticActionResult = Readonly<{
+  ok: boolean;
+  result?: Record<string, unknown>;
+  error?: string;
+}>;
+
+export type AppPageActuator = Readonly<{
+  actDom: (params: Readonly<{ snapshot_seq?: number; steps: UiAppActStep[] }>) => Promise<AppDomActResult>;
+  invokeAction: (name: string, args: Record<string, unknown>) => Promise<AppSemanticActionResult>;
+}>;
+
 const MODEL_CONTEXT_THROTTLE_MS = 350;
 const MAX_MODEL_CONTEXT_BYTES = 64 * 1024;
+const MAX_DECLARED_ACTIONS = 32;
+
+function sanitizeDeclaredActions(raw: unknown): UiAppDeclaredAction[] {
+  if (!Array.isArray(raw)) return [];
+  const actions: UiAppDeclaredAction[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (actions.length >= MAX_DECLARED_ACTIONS) break;
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const rec = item as Record<string, unknown>;
+    const name = typeof rec.name === 'string' ? rec.name.trim() : '';
+    const description = typeof rec.description === 'string' ? rec.description.trim() : '';
+    if (!name || name.length > 64 || seen.has(name)) continue;
+    seen.add(name);
+    const input_schema =
+      rec.input_schema && typeof rec.input_schema === 'object' && !Array.isArray(rec.input_schema)
+        ? (rec.input_schema as Record<string, unknown>)
+        : rec.inputSchema && typeof rec.inputSchema === 'object' && !Array.isArray(rec.inputSchema)
+          ? (rec.inputSchema as Record<string, unknown>)
+          : undefined;
+    actions.push({
+      name,
+      description: description.slice(0, 256),
+      ...(input_schema ? { input_schema } : {}),
+      destructive: Boolean(rec.destructive),
+    });
+  }
+  return actions;
+}
 
 /** 页面生命周期 owner；不持有 Runtime 权限、登录凭据或 MCP client。 */
 export class AppPageConnection {
@@ -63,6 +114,18 @@ export class AppPageConnection {
     string,
     { resolve: (snapshot: UiAppDomSnapshot) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }
   >();
+  readonly #pending_acts = new Map<
+    string,
+    { resolve: (result: AppDomActResult) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }
+  >();
+  readonly #pending_semantic_actions = new Map<
+    string,
+    {
+      resolve: (result: AppSemanticActionResult) => void;
+      reject: (error: Error) => void;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  >();
   readonly #source_kind: AppPageSource['kind'];
 
   constructor(
@@ -79,6 +142,7 @@ export class AppPageConnection {
     private readonly interaction?: CardInteractionBridge,
     private readonly on_height_change?: (height: number) => void,
     private readonly on_model_context?: (update: AppModelContextUpdate) => void,
+    private readonly on_declared_actions?: (actions: UiAppDeclaredAction[]) => void,
   ) {
     this.#source_kind = source.kind;
     const url = new URL(source.kind === 'resource' ? source.proxy_url : source.url);
@@ -125,13 +189,14 @@ export class AppPageConnection {
       {
         ...(tools ? { serverTools: {} } : {}),
         ...(on_model_context ? { updateModelContext: { text: {}, image: {} } } : {}),
-        ...(card || links || interaction ? {
+        ...(card || links || interaction || on_declared_actions ? {
             experimental: {
               'ez-assistant': {
                 ...(card
                   ? { cardState: { version: 1 }, ...(card.schema ? { saveSnapshot: { version: 1 } } : {}) }
                   : {}),
                 ...(interaction ? { cardInteraction: { version: 1 } } : {}),
+                ...(on_declared_actions ? { workbenchActions: { version: 1 } } : {}),
                 ...(links?.capabilities.includes('open-app') ? { openApp: { version: 1 } } : {}),
                 ...(links?.capabilities.includes('post-message') ? { postMessage: { version: 1 } } : {}),
                 ...(links?.capabilities.includes('set-composer-draft') ? { setComposerDraft: { version: 1 } } : {}),
@@ -182,19 +247,85 @@ export class AppPageConnection {
     this.#transport.onresponse = (response) => {
       if (typeof response.id !== 'string') return false;
       const pending = this.#pending_inspects.get(response.id);
-      if (!pending) return false;
-      this.#pending_inspects.delete(response.id);
-      clearTimeout(pending.timer);
-      if (response.error) {
-        pending.reject(new Error(response.error.message ?? 'inspect_failed'));
-      } else {
-        const result_obj = response.result as { snapshot?: UiAppDomSnapshot } | undefined;
-        if (result_obj?.snapshot) pending.resolve(result_obj.snapshot);
-        else pending.reject(new Error('invalid_inspect_snapshot'));
+      if (pending) {
+        this.#pending_inspects.delete(response.id);
+        clearTimeout(pending.timer);
+        if (response.error) {
+          pending.reject(new Error(response.error.message ?? 'inspect_failed'));
+        } else {
+          const result_obj = response.result as { snapshot?: UiAppDomSnapshot } | undefined;
+          if (result_obj?.snapshot) pending.resolve(result_obj.snapshot);
+          else pending.reject(new Error('invalid_inspect_snapshot'));
+        }
+        return true;
       }
-      return true;
+      const pending_act = this.#pending_acts.get(response.id);
+      if (pending_act) {
+        this.#pending_acts.delete(response.id);
+        clearTimeout(pending_act.timer);
+        if (response.error) {
+          pending_act.reject(new Error(response.error.message ?? 'act_failed'));
+        } else {
+          const res = (response.result ?? {}) as Partial<AppDomActResult>;
+          pending_act.resolve({
+            status: res.status ?? 'error',
+            ...(res.step_results ? { step_results: res.step_results } : {}),
+            ...(res.snapshot ? { snapshot: res.snapshot } : {}),
+            ...(res.error ? { error: res.error } : {}),
+          });
+        }
+        return true;
+      }
+      const pending_semantic = this.#pending_semantic_actions.get(response.id);
+      if (pending_semantic) {
+        this.#pending_semantic_actions.delete(response.id);
+        clearTimeout(pending_semantic.timer);
+        if (response.error) {
+          pending_semantic.resolve({
+            ok: false,
+            error: response.error.message ?? 'action_failed',
+          });
+        } else {
+          const raw =
+            response.result && typeof response.result === 'object' && !Array.isArray(response.result)
+              ? (response.result as Record<string, unknown>)
+              : {};
+          pending_semantic.resolve({
+            ok: raw.ok !== false,
+            result: raw,
+            ...(typeof raw.error === 'string' ? { error: raw.error } : {}),
+          });
+        }
+        return true;
+      }
+      return false;
     };
     this.#transport.onrequest = (request) => {
+      if (on_declared_actions && request.method === 'ez-assistant/register-actions') {
+        void (async () => {
+          try {
+            if (!this.#ready || this.#closed || !request.params) throw new Error();
+            const actions = sanitizeDeclaredActions(request.params.actions);
+            this.on_declared_actions?.(actions);
+            if (!this.#closed) {
+              await this.#transport.send({
+                jsonrpc: '2.0',
+                id: request.id,
+                result: { registered: actions.length },
+              });
+            }
+          } catch {
+            if (!this.#closed) {
+              await this.#transport.send({
+                jsonrpc: '2.0',
+                id: request.id,
+                error: { code: -32000, message: '无法注册工作台语义动作' },
+              });
+            }
+          }
+        })().catch(() => undefined);
+        return true;
+      }
       if (
         links &&
         ['ez-assistant/open-app', 'ez-assistant/post-message', 'ez-assistant/set-composer-draft'].includes(
@@ -373,6 +504,75 @@ export class AppPageConnection {
     });
   }
 
+  actPage(
+    params: Readonly<{ snapshot_seq?: number; steps: UiAppActStep[] }>,
+    timeout_ms = 4500,
+  ): Promise<AppDomActResult> {
+    if (this.#closed || !this.#ready) {
+      return Promise.reject(new Error('page_not_ready'));
+    }
+    if (this.#source_kind !== 'resource') {
+      return Promise.reject(new Error('external_app'));
+    }
+    const id = `ez-act-${++this.#inspect_seq}`;
+    return new Promise<AppDomActResult>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.#pending_acts.delete(id);
+        reject(new Error('act_timeout'));
+      }, timeout_ms);
+      this.#pending_acts.set(id, { resolve, reject, timer });
+      void this.#transport
+        .send({
+          jsonrpc: '2.0',
+          id,
+          method: 'ez-assistant/act-page',
+          params: {
+            ...(params.snapshot_seq !== undefined ? { snapshot_seq: params.snapshot_seq } : {}),
+            steps: params.steps,
+          },
+        } as Parameters<AppWindowTransport['send']>[0])
+        .catch((error: unknown) => {
+          const pending = this.#pending_acts.get(id);
+          if (!pending) return;
+          this.#pending_acts.delete(id);
+          clearTimeout(pending.timer);
+          pending.reject(error instanceof Error ? error : new Error('act_send_failed'));
+        });
+    });
+  }
+
+  invokeAppAction(
+    name: string,
+    args: Record<string, unknown>,
+    timeout_ms = 4500,
+  ): Promise<AppSemanticActionResult> {
+    if (this.#closed || !this.#ready) {
+      return Promise.reject(new Error('page_not_ready'));
+    }
+    const id = `ez-action-${++this.#inspect_seq}`;
+    return new Promise<AppSemanticActionResult>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.#pending_semantic_actions.delete(id);
+        reject(new Error('action_timeout'));
+      }, timeout_ms);
+      this.#pending_semantic_actions.set(id, { resolve, reject, timer });
+      void this.#transport
+        .send({
+          jsonrpc: '2.0',
+          id,
+          method: 'ez-assistant/invoke-action',
+          params: { name, arguments: args },
+        } as Parameters<AppWindowTransport['send']>[0])
+        .catch((error: unknown) => {
+          const pending = this.#pending_semantic_actions.get(id);
+          if (!pending) return;
+          this.#pending_semantic_actions.delete(id);
+          clearTimeout(pending.timer);
+          pending.reject(error instanceof Error ? error : new Error('action_send_failed'));
+        });
+    });
+  }
+
   dispose(): void {
     if (this.#closed) return;
     this.#closed = true;
@@ -388,6 +588,16 @@ export class AppPageConnection {
       clearTimeout(pending.timer);
       pending.reject(new Error('page_disposed'));
       this.#pending_inspects.delete(id);
+    }
+    for (const [id, pending] of this.#pending_acts) {
+      clearTimeout(pending.timer);
+      pending.reject(new Error('page_disposed'));
+      this.#pending_acts.delete(id);
+    }
+    for (const [id, pending] of this.#pending_semantic_actions) {
+      clearTimeout(pending.timer);
+      pending.reject(new Error('page_disposed'));
+      this.#pending_semantic_actions.delete(id);
     }
     this.frame.removeEventListener('load', this.#load);
     // 撤销本地端点不依赖页面答复；优雅 teardown 只给予通知机会，不能阻塞 owner 退出。

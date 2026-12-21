@@ -1056,9 +1056,21 @@ async fn dispatch_runtime(
             ),
             false,
         ),
+        RuntimeCommand::RegisterUiAppActions(request) => (
+            RuntimeCommandResult::RegisterUiAppActions(
+                services.runtime.register_ui_app_actions(request).await?,
+            ),
+            false,
+        ),
         RuntimeCommand::RespondUiAppInspect(request) => (
             RuntimeCommandResult::RespondUiAppInspect(
                 services.runtime.respond_ui_app_inspect(request).await?,
+            ),
+            false,
+        ),
+        RuntimeCommand::RespondUiAppAct(request) => (
+            RuntimeCommandResult::RespondUiAppAct(
+                services.runtime.respond_ui_app_act(request).await?,
             ),
             false,
         ),
