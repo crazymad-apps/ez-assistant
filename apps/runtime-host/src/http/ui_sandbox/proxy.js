@@ -83,6 +83,14 @@
           let refMap = new Map();
           let highlightEl = null;
           let highlightTimer = null;
+          let styleCache = null;
+          let containerHiddenCache = null;
+          function getStyle(el) {
+            if (styleCache && styleCache.has(el)) return styleCache.get(el);
+            const s = window.getComputedStyle(el);
+            if (styleCache) styleCache.set(el, s);
+            return s;
+          }
           function clean(text, max) {
             if (typeof text !== 'string') return '';
             const normalized = text.replace(/\\s+/g, ' ').trim();
@@ -91,6 +99,7 @@
             return redacted.length > max ? redacted.slice(0, max - 1) + '…' : redacted;
           }
           function isContainerHidden() {
+            if (containerHiddenCache !== null) return containerHiddenCache;
             const w = window.innerWidth || document.documentElement?.clientWidth || 0;
             const h = window.innerHeight || document.documentElement?.clientHeight || 0;
             return w <= 0 && h <= 0;
@@ -99,36 +108,40 @@
           function isAncestryHidden(el) {
             if (!el || el.nodeType !== 1 || el === highlightEl) return true;
             if (el.hidden || el.getAttribute('aria-hidden') === 'true') return true;
-            const style = window.getComputedStyle(el);
+            if (el.closest && el.closest('[hidden], [aria-hidden="true"]')) return true;
+            const style = getStyle(el);
             if (!style || style.display === 'none' || style.visibility === 'hidden') return true;
+            if (!isContainerHidden()) {
+              const rect = el.getBoundingClientRect();
+              return rect.width <= 0 && rect.height <= 0;
+            }
             let cur = el.parentElement;
             for (let depth = 0; cur && depth < 12; depth++, cur = cur.parentElement) {
-              if (cur.hidden || cur.getAttribute('aria-hidden') === 'true') return true;
-              const pStyle = window.getComputedStyle(cur);
-              if (pStyle && (pStyle.display === 'none' || pStyle.visibility === 'hidden')) return true;
+              const pStyle = getStyle(cur);
+              if (pStyle && pStyle.display === 'none') return true;
             }
             return false;
           }
           function isHidden(el) {
             if (isAncestryHidden(el)) return true;
-            const style = window.getComputedStyle(el);
-            if (!style || style.opacity === '0') return true;
-            if (!isContainerHidden()) {
-              const rect = el.getBoundingClientRect();
-              return rect.width <= 0 && rect.height <= 0;
-            }
-            return false;
+            const style = getStyle(el);
+            return !style || style.opacity === '0';
           }
           function findItemContainer(el) {
             if (!el || !el.parentElement || !el.parentElement.closest) return null;
             let cur = el.parentElement.closest(ITEM_CONTAINER_SELECTOR);
-            while (cur) {
+            let best = null;
+            for (let hops = 0; cur && hops < 4; hops++) {
               if (cur !== el && !isHidden(cur) && !isSensitiveEl(cur)) {
-                if (cur.querySelectorAll(ITEM_CONTAINER_SELECTOR).length <= 6) return cur;
+                const tag = cur.tagName.toLowerCase();
+                if (tag === 'article' || tag === 'figure' || tag === 'li' || cur.getAttribute('role') === 'listitem' || cur.getAttribute('role') === 'row') {
+                  return cur;
+                }
+                if (!best) best = cur;
               }
               cur = cur.parentElement && cur.parentElement.closest ? cur.parentElement.closest(ITEM_CONTAINER_SELECTOR) : null;
             }
-            return null;
+            return best;
           }
           function extractItemTitle(container) {
             if (!container) return '';
@@ -152,7 +165,7 @@
             const role = (el.getAttribute('role') || '').toLowerCase();
             const isPrimary = tag === 'button' || (tag === 'a' && el.hasAttribute('href')) || role === 'button' || el.hasAttribute('data-action');
             if (!isPrimary) return false;
-            const style = window.getComputedStyle(el);
+            const style = getStyle(el);
             if (!style || style.opacity !== '0') return false;
             if (!isContainerHidden()) {
               const rect = el.getBoundingClientRect();
@@ -181,7 +194,10 @@
           }
           function fieldLabel(el) {
             if (el.id) {
-              const lbl = document.querySelector('label[for="' + CSS.escape(el.id) + '"]');
+              const esc = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+                ? CSS.escape(el.id)
+                : String(el.id).replace(/["\\\\]/g, '\\\\$&');
+              const lbl = document.querySelector('label[for="' + esc + '"]');
               if (lbl) { const t = clean(lbl.textContent, 80); if (t) return t; }
             }
             const parentLbl = el.closest && el.closest('label');
@@ -307,7 +323,7 @@
               for (let i = 0; i < cardLimit; i++) {
                 const el = cardNodes[i];
                 if (seen.has(el) || isHidden(el) || isSensitiveEl(el)) continue;
-                const style = window.getComputedStyle(el);
+                const style = getStyle(el);
                 if (!style || style.cursor !== 'pointer') continue;
                 let hasCollectedChild = false;
                 for (const s of seen) {
@@ -602,6 +618,11 @@
             };
           }
           function collectDomSnapshot() {
+            styleCache = new Map();
+            const w0 = window.innerWidth || document.documentElement?.clientWidth || 0;
+            const h0 = window.innerHeight || document.documentElement?.clientHeight || 0;
+            containerHiddenCache = w0 <= 0 && h0 <= 0;
+            try {
             const activeTabs = [];
             const seenTabs = new Set();
             const headings = [];
@@ -760,6 +781,10 @@
               summary_text: summaryText,
               truncated,
             };
+            } finally {
+              styleCache = null;
+              containerHiddenCache = null;
+            }
           }
           window.addEventListener('message', event => {
             if (event.source !== window.parent) return;

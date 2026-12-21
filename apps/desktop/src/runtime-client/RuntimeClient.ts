@@ -664,7 +664,7 @@ const REMOTE_BUSINESS_COMMANDS = new Set<RuntimeCommand["type"]>([
   "get_skill_detail",
   "list_mcp_server_options",
   "list_mcp_ui_resources",
-  "list_ui_apps", "read_ui_app", "ui_tool", "sync_session_ui_apps", "update_ui_app_model_context", "respond_ui_app_inspect", "list_message_cards", "mount_message_card", "release_message_card", "save_message_card_snapshot",
+  "list_ui_apps", "read_ui_app", "ui_tool", "sync_session_ui_apps", "update_ui_app_model_context", "register_ui_app_actions", "respond_ui_app_inspect", "respond_ui_app_act", "list_message_cards", "mount_message_card", "release_message_card", "save_message_card_snapshot",
   "read_mcp_ui_resource",
   "submit_session_command",
   "get_permission_document",

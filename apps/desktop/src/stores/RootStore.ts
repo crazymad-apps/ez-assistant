@@ -694,10 +694,17 @@ export class RootStore {
     if (!was_active) workspace.focusAppTab(session_id, tab_id);
     if (!was_open || !was_active) {
       await new Promise<void>((resolve) => {
+        let settled = false;
+        const done = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(fallbackTimer);
+          resolve();
+        };
+        // 窗口退到后台或被遮挡时 WKWebView 会暂停 rAF，必须设置短超时兜底避免卡死。
+        const fallbackTimer = setTimeout(done, 80);
         if (typeof requestAnimationFrame === "function") {
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-        } else {
-          setTimeout(resolve, 32);
+          requestAnimationFrame(() => requestAnimationFrame(done));
         }
       });
     }
@@ -748,7 +755,9 @@ export class RootStore {
           ...(outcome.error ? { error: outcome.error } : {}),
         },
       })
-      .catch(() => undefined);
+      .catch((error) => {
+        console.warn("[moki-workbench] respond_ui_app_inspect failed:", error);
+      });
   }
 
   async handleUiAppActRequested(
@@ -794,7 +803,9 @@ export class RootStore {
           ...(outcome.error ? { error: outcome.error } : {}),
         },
       })
-      .catch(() => undefined);
+      .catch((error) => {
+        console.warn("[moki-workbench] respond_ui_app_act failed:", error);
+      });
   }
 
   get intervention() { return this.#run_interaction.intervention; }

@@ -356,9 +356,16 @@ export class AppController {
       }
       let snapshot: UiAppDomSnapshot | undefined;
       if (this.#inspector && this.target.type !== 'external') {
-        await new Promise((r) => setTimeout(r, 150));
+        await new Promise((r) => setTimeout(r, 120));
         if (this.#generation === run_generation) {
-          snapshot = await this.#inspector().catch(() => undefined);
+          let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+          snapshot = await Promise.race([
+            this.#inspector().catch(() => undefined),
+            new Promise<undefined>((resolve) => {
+              refreshTimer = setTimeout(() => resolve(undefined), 1500);
+            }),
+          ]);
+          if (refreshTimer) clearTimeout(refreshTimer);
         }
       }
       return {
