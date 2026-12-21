@@ -127,9 +127,23 @@ impl AssistantRuntime {
         request: MutateMcpConfigurationRequest,
     ) -> RuntimeResult<MutateMcpConfigurationResult> {
         self.ensure_running()?;
-        self.mcp_management()
+        let removed_key = match &request.mutation {
+            assistant_protocol::McpConfigurationMutation::Remove { server_key } => {
+                Some(server_key.clone())
+            }
+            _ => None,
+        };
+        let result = self
+            .mcp_management()
             .mutate_mcp_configuration(request)
-            .await
+            .await?;
+        if let Some(server_key) = removed_key {
+            let _ = self
+                .permission_coordinator
+                .revoke_mcp_always(Some(&server_key))
+                .await;
+        }
+        Ok(result)
     }
 
     /// 配置页和 Agent 共用的单目标刷新；不创建输入、Run 或 Conversation。

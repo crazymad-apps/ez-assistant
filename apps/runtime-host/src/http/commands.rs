@@ -1174,6 +1174,18 @@ async fn dispatch_runtime(
             ),
             false,
         ),
+        RuntimeCommand::ListMcpAlwaysGrants(request) => (
+            RuntimeCommandResult::ListMcpAlwaysGrants(
+                runtime.list_mcp_always_grants(request).await?,
+            ),
+            false,
+        ),
+        RuntimeCommand::RevokeMcpAlwaysGrant(request) => (
+            RuntimeCommandResult::RevokeMcpAlwaysGrant(
+                runtime.revoke_mcp_always_grant(request).await?,
+            ),
+            false,
+        ),
         RuntimeCommand::ListPendingApprovals(request) => (
             RuntimeCommandResult::ListPendingApprovals(
                 runtime.list_pending_approvals(request).await?,

@@ -220,13 +220,15 @@ pub use memory::{
     PinnedMemoryCreatedBy, PinnedMemorySnapshot, SystemContextSnapshot,
 };
 pub use permission::{
-    CreatePermissionGrantRequest, CreatePermissionGrantResult, ListPermissionGrantsRequest,
-    ListPermissionGrantsResult, PermissionCommandMatch, PermissionDocumentDraft,
+    CreatePermissionGrantRequest, CreatePermissionGrantResult, ListMcpAlwaysGrantsRequest,
+    ListMcpAlwaysGrantsResult, ListPermissionGrantsRequest, ListPermissionGrantsResult,
+    McpAlwaysGrantSnapshot, PermissionCommandMatch, PermissionDocumentDraft,
     PermissionDocumentRevision, PermissionDocumentScope, PermissionDocumentSnapshot,
     PermissionFileMatcher, PermissionFileOperationDefinition, PermissionGeneralMatcher,
     PermissionGrantSnapshot, PermissionPathMatch, PermissionProcessModeDefinition,
     PermissionRuleDefinition, PermissionRuleEffect, PermissionRuleMatcher, PermissionShellMatcher,
-    RevokePermissionGrantRequest, RevokePermissionGrantResult,
+    RevokeMcpAlwaysGrantRequest, RevokeMcpAlwaysGrantResult, RevokePermissionGrantRequest,
+    RevokePermissionGrantResult,
 };
 pub use plugin::{
     BeginPluginInstallRequest, InstalledPluginSnapshot, MutatePluginSettingsRequest,

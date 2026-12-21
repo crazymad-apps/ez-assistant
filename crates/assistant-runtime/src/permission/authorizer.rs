@@ -501,7 +501,14 @@ impl RuntimeToolAuthorizer {
                         self.workspace_default_allows(facts.operation, &facts.path)
                     })
                     || background.is_some_and(|facts| !facts.write)
-                    || schedule.is_some_and(|facts| !facts.write),
+                    || schedule.is_some_and(|facts| !facts.write)
+                    || (!matches!(self.channel_source, Some(InputChannelSource::Device(_)))
+                        && invocation
+                            .facts::<McpAuthorizationFacts>()
+                            .is_some_and(|facts| {
+                                self.permission_coordinator
+                                    .is_mcp_always_allowed(&facts.invocation.server_key)
+                            })),
             ));
 
         if deny_rule {

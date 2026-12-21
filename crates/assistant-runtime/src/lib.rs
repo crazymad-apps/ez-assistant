@@ -140,7 +140,7 @@ pub use permission::{
     PermissionDocumentError, PermissionEffect, PermissionFileLoad, PermissionFileOperation,
     PermissionFileRevision, PermissionFileScope, PermissionFileStore, PermissionMatcher,
     PermissionProcessMode, PermissionRule, PermissionRuleSource, PermissionSourceDiagnostic,
-    PermissionStoreFuture, ShellPermissionMatcher, StoredPermissionGrant, file_matcher_matches,
+    PermissionStoreFuture, StoredMcpAlwaysGrant, ShellPermissionMatcher, StoredPermissionGrant, file_matcher_matches,
     resolve_permission_path,
 };
 pub use runtime::{

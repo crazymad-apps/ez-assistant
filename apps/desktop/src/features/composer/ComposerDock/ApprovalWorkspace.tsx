@@ -150,13 +150,15 @@ function approvalContext(subject: ToolApprovalSubject): string {
 }
 
 function approvalDecisionLabel(decision: ApprovalDecision): string {
-  return decision === "allow_once" ? "仅本次" : decision === "allow_session" ? "当前会话" : "当前工作区";
+  if (decision === "allow_once") return "仅本次";
+  if (decision === "allow_session") return "当前会话";
+  if (decision === "allow_always") return "始终允许";
+  return "当前工作区";
 }
 
 function approvalDecisionDescription(decision: ApprovalDecision): string {
-  return decision === "allow_once"
-    ? "只允许当前这次请求"
-    : decision === "allow_session"
-      ? "本会话内相同操作不再询问"
-      : "当前工作区内相同操作不再询问";
+  if (decision === "allow_once") return "只允许当前这次请求";
+  if (decision === "allow_session") return "本会话内相同操作不再询问";
+  if (decision === "allow_always") return "始终允许该服务，可在设置 → 权限中撤销";
+  return "当前工作区内相同操作不再询问";
 }

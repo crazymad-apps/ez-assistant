@@ -18,6 +18,7 @@ import type {
   ModelConfigurationDetail,
   ModelFixedConfig,
   ModelParameters,
+  McpAlwaysGrantSnapshot,
   PermissionDocumentDraft,
   PermissionDocumentRevision,
   PermissionDocumentScope,
@@ -67,6 +68,7 @@ export class SettingsStore {
   configuration_conflict = false;
   permission_documents: readonly PermissionDocumentSnapshot[] = [];
   permission_conflict = false;
+  mcp_always_grants: readonly McpAlwaysGrantSnapshot[] = [];
   skill_workspace_id: WorkspaceId | null = null;
   skill_management: SkillManagementSnapshot | null = null;
   skill_detail: SkillDetailSnapshot | null = null;
@@ -93,6 +95,7 @@ export class SettingsStore {
       configuration_conflict: observable,
       permission_documents: observableRef,
       permission_conflict: observable,
+      mcp_always_grants: observableRef,
       skill_workspace_id: observable,
       skill_management: observableRef,
       skill_detail: observableRef,
@@ -106,6 +109,8 @@ export class SettingsStore {
       reloadConfiguration: action,
       loadPermissions: action,
       reloadPermissions: action,
+      loadMcpAlwaysGrants: action,
+      revokeMcpAlwaysGrant: action,
       loadSkills: action,
       loadSkillDetail: action,
       clearSkillDetail: action,
@@ -349,17 +354,28 @@ export class SettingsStore {
     this.loading = true;
     this.clearMessages();
     try {
-      const results = await Promise.all(
-        scopes.map((scope) =>
-          client.command({
-            type: 'get_permission_document',
-            payload: { scope },
-          }),
+      const [results, grants_result] = await Promise.all([
+        Promise.all(
+          scopes.map((scope) =>
+            client.command({
+              type: 'get_permission_document',
+              payload: { scope },
+            }),
+          ),
         ),
-      );
+        client
+          .command({
+            type: 'list_mcp_always_grants',
+            payload: {},
+          })
+          .catch(() => null),
+      ]);
       if (client !== this.dependencies.get_client()) return;
       runInAction(() => {
         this.permission_documents = results.map((result) => result.payload.document);
+        if (grants_result) {
+          this.mcp_always_grants = grants_result.payload.grants;
+        }
       });
     } catch (error: unknown) {
       runInAction(() => {
@@ -390,6 +406,39 @@ export class SettingsStore {
       }
       await this.loadPermissions();
       this.notice_message = '权限规则已重新加载。';
+    });
+  }
+
+  async loadMcpAlwaysGrants(): Promise<void> {
+    const client = this.requireClient();
+    if (!client) return;
+    try {
+      const result = await client.command({
+        type: 'list_mcp_always_grants',
+        payload: {},
+      });
+      if (client !== this.dependencies.get_client()) return;
+      runInAction(() => {
+        this.mcp_always_grants = result.payload.grants;
+      });
+    } catch {
+      // 远端受限代理或旧版 Runtime 可能未开放全局应用永久授权列表。
+    }
+  }
+
+  async revokeMcpAlwaysGrant(server_key?: string): Promise<boolean> {
+    const client = this.requireClient();
+    if (!client) return false;
+    const action_key = server_key ? `permission:revoke_mcp:${server_key}` : 'permission:revoke_mcp_all';
+    return this.runAction(action_key, async () => {
+      const result = await client.command({
+        type: 'revoke_mcp_always_grant',
+        payload: server_key ? { server_key } : {},
+      });
+      this.mcp_always_grants = result.payload.grants;
+      this.notice_message = server_key
+        ? `已撤销“${server_key}”的始终允许授权。`
+        : '已撤销全部应用工具的始终允许授权。';
     });
   }
 

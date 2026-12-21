@@ -16,7 +16,7 @@ use tokio::sync::Mutex;
 
 use super::{
     PermissionDocument, PermissionFileLoad, PermissionFileRevision, PermissionFileScope,
-    PermissionFileStore,
+    PermissionFileStore, StoredMcpAlwaysGrant,
 };
 use crate::StoreErrorKind;
 use crate::{RuntimeError, RuntimeResult};
@@ -123,6 +123,7 @@ pub(crate) struct PermissionReloadOutcome {
 pub(crate) struct PermissionCoordinator {
     store: Arc<dyn PermissionFileStore>,
     registry: PermissionRegistry,
+    always_grants: RwLock<BTreeMap<assistant_protocol::McpServerKey, StoredMcpAlwaysGrant>>,
     mutation_gate: Mutex<()>,
 }
 
@@ -132,9 +133,17 @@ impl PermissionCoordinator {
         scopes: Vec<PermissionFileScope>,
     ) -> Self {
         let loads = load_scopes(store.as_ref(), scopes).await;
+        let grants = store
+            .load_mcp_always_grants()
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|grant| (grant.server_key.clone(), grant))
+            .collect();
         Self {
             store,
             registry: PermissionRegistry::new(loads),
+            always_grants: RwLock::new(grants),
             mutation_gate: Mutex::new(()),
         }
     }
@@ -143,8 +152,110 @@ impl PermissionCoordinator {
         Self {
             store,
             registry: PermissionRegistry::empty(),
+            always_grants: RwLock::new(BTreeMap::new()),
             mutation_gate: Mutex::new(()),
         }
+    }
+
+    pub(crate) fn is_mcp_always_allowed(
+        &self,
+        server_key: &assistant_protocol::McpServerKey,
+    ) -> bool {
+        self.always_grants
+            .read()
+            .map(|grants| grants.contains_key(server_key))
+            .unwrap_or(false)
+    }
+
+    pub(crate) fn list_mcp_always_grants(&self) -> RuntimeResult<Vec<StoredMcpAlwaysGrant>> {
+        let grants = self
+            .always_grants
+            .read()
+            .map_err(|_| RuntimeError::InternalStateUnavailable {
+                component: "mcp always grants",
+            })?;
+        let mut items = grants.values().cloned().collect::<Vec<_>>();
+        items.sort_by(|a, b| {
+            b.granted_at_ms
+                .cmp(&a.granted_at_ms)
+                .then_with(|| a.server_key.as_str().cmp(b.server_key.as_str()))
+        });
+        Ok(items)
+    }
+
+    /// 原子落盘后再更新内存快照：磁盘写入失败时绝不假装授权成功。
+    pub(crate) async fn grant_mcp_always(
+        &self,
+        server_key: assistant_protocol::McpServerKey,
+        app_title: String,
+        granted_at_ms: i64,
+    ) -> RuntimeResult<StoredMcpAlwaysGrant> {
+        let _gate = self.mutation_gate.lock().await;
+        let grant = StoredMcpAlwaysGrant {
+            server_key: server_key.clone(),
+            app_title,
+            granted_at_ms,
+        };
+        let mut next = self
+            .always_grants
+            .read()
+            .map_err(|_| RuntimeError::InternalStateUnavailable {
+                component: "mcp always grants",
+            })?
+            .clone();
+        next.insert(server_key, grant.clone());
+        let mut ordered = next.values().cloned().collect::<Vec<_>>();
+        ordered.sort_by(|a, b| a.server_key.as_str().cmp(b.server_key.as_str()));
+        self.store
+            .save_mcp_always_grants(ordered)
+            .await
+            .map_err(|_| RuntimeError::PermissionPersistenceFailed)?;
+        let mut guard =
+            self.always_grants
+                .write()
+                .map_err(|_| RuntimeError::InternalStateUnavailable {
+                    component: "mcp always grants",
+                })?;
+        *guard = next;
+        Ok(grant)
+    }
+
+    pub(crate) async fn revoke_mcp_always(
+        &self,
+        server_key: Option<&assistant_protocol::McpServerKey>,
+    ) -> RuntimeResult<(bool, Vec<StoredMcpAlwaysGrant>)> {
+        let _gate = self.mutation_gate.lock().await;
+        let mut next = self
+            .always_grants
+            .read()
+            .map_err(|_| RuntimeError::InternalStateUnavailable {
+                component: "mcp always grants",
+            })?
+            .clone();
+        let revoked = match server_key {
+            Some(key) => next.remove(key).is_some(),
+            None => {
+                let had_any = !next.is_empty();
+                next.clear();
+                had_any
+            }
+        };
+        if revoked {
+            let mut ordered = next.values().cloned().collect::<Vec<_>>();
+            ordered.sort_by(|a, b| a.server_key.as_str().cmp(b.server_key.as_str()));
+            self.store
+                .save_mcp_always_grants(ordered)
+                .await
+                .map_err(|_| RuntimeError::PermissionPersistenceFailed)?;
+            let mut guard =
+                self.always_grants
+                    .write()
+                    .map_err(|_| RuntimeError::InternalStateUnavailable {
+                        component: "mcp always grants",
+                    })?;
+            *guard = next;
+        }
+        Ok((revoked, self.list_mcp_always_grants()?))
     }
 
     pub(crate) async fn reload(

@@ -1139,6 +1139,336 @@ async fn allow_session_approves_sibling_and_subsequent_app_tool_calls_without_re
 }
 
 #[tokio::test]
+async fn allow_always_persists_across_pages_covers_agent_calls_and_respects_revoke_and_deny() {
+    let model = Arc::new(ScriptedModelService::new(
+        model_capabilities(true),
+        8_192,
+        [
+            super::product::mcp_tool_step("always-agent-1", "from-pending"),
+            ModelScript::Events(message_events(&assistant_text("always-done-1", "ok-1"))),
+            super::product::mcp_tool_step("always-agent-2", "from-new-session"),
+            ModelScript::Events(message_events(&assistant_text("always-done-2", "ok-2"))),
+            super::product::mcp_tool_step("always-agent-3", "denied-by-rule"),
+            ModelScript::Events(message_events(&assistant_text("always-done-3", "ok-3"))),
+        ],
+    ));
+    let connection = Arc::new(UiMcp(
+        Arc::new(super::product::WorkingMcpTestConnection {
+            calls: AtomicUsize::new(0),
+        }),
+        false,
+        None,
+    ));
+    let mut rt = runtime(model).with_mcp_services(
+        Arc::new(super::product::StaticMcpTestSource),
+        Arc::new(UiMcpFactory(connection.clone())),
+        Arc::new(crate::mcp::UnavailableMcpImageMaterializer),
+    );
+    rt.config.shutdown_timeout = Duration::from_millis(80);
+    rt.bootstrap_mcp().await.unwrap();
+    let runtime = Arc::new(rt);
+
+    let key = McpServerKey::new("github").unwrap();
+    let mount_page = |instance_id: &str| {
+        let projection = runtime
+            .mcp_service
+            .registry
+            .projections()
+            .unwrap()
+            .remove(&key)
+            .unwrap();
+        let fingerprint = projection
+            .fingerprint
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        let source = runtime
+            .mcp_ui_tool_source(
+                &McpServerTarget {
+                    source: projection.source,
+                    server_key: key.clone(),
+                },
+                &fingerprint,
+            )
+            .unwrap();
+        assert!(
+            runtime
+                .mount_ui_tools(
+                    instance_id.into(),
+                    source,
+                    UiAppScope::Draft,
+                    "Fixture app".into()
+                )
+                .unwrap()
+        );
+    };
+    mount_page("page");
+
+    // 1. Start a pending Agent MCP approval in ApprovalMode::Ask AND two concurrent UI tool calls.
+    let session_1 = runtime
+        .create_session(CreateSessionRequest::default())
+        .await
+        .unwrap()
+        .session
+        .session_id;
+    let run_1 = runtime
+        .submit_started_input(SubmitInputRequest {
+            delivery: Default::default(),
+            session_id: session_1.clone(),
+            message: "call github tool".into(),
+            variant: AgentVariant::Build,
+            mode: SubmitInputMode::Normal,
+            attachment_ids: vec![],
+            quotes: vec![],
+            skill_name: None,
+            mcp_server_key: None,
+            idempotency_key: None,
+        })
+        .await
+        .unwrap()
+        .run;
+    let _agent_pending = wait_for_pending_approval(&runtime, &session_1).await;
+
+    for req_id in ["call-1", "call-2"] {
+        assert!(matches!(
+            request_fixture_tool(
+                &runtime,
+                UiToolAction::Start {
+                    request_id: req_id.into(),
+                    name: "list_issues".into(),
+                    arguments: Default::default(),
+                    user_gesture: None,
+                },
+            )
+            .await,
+            UiToolState::Pending
+        ));
+    }
+
+    let mut approval_1 = None;
+    let mut approval_2 = None;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            if approval_1.is_none()
+                && let UiToolState::Approval { approval } = request_fixture_tool(
+                    &runtime,
+                    UiToolAction::Poll {
+                        request_id: "call-1".into(),
+                    },
+                )
+                .await
+            {
+                approval_1 = Some(approval);
+            }
+            if approval_2.is_none()
+                && let UiToolState::Approval { approval } = request_fixture_tool(
+                    &runtime,
+                    UiToolAction::Poll {
+                        request_id: "call-2".into(),
+                    },
+                )
+                .await
+            {
+                approval_2 = Some(approval);
+            }
+            if approval_1.is_some() && approval_2.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("both UI approvals registered");
+
+    // 2. Deciding call-1 with AllowAlways must persist, wake sibling call-2, AND wake the pending Agent approval.
+    request_fixture_tool(
+        &runtime,
+        UiToolAction::Decide {
+            request_id: "call-1".into(),
+            approval_id: approval_1.unwrap().approval_id,
+            decision: ApprovalDecision::AllowAlways,
+        },
+    )
+    .await;
+
+    for req_id in ["call-1", "call-2"] {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                match request_fixture_tool(
+                    &runtime,
+                    UiToolAction::Poll {
+                        request_id: req_id.into(),
+                    },
+                )
+                .await
+                {
+                    UiToolState::Complete { .. } => return,
+                    UiToolState::Failed { reason, .. } => panic!("{req_id} failed: {reason}"),
+                    _ => tokio::time::sleep(Duration::from_millis(5)).await,
+                }
+            }
+        })
+        .await
+        .expect("UI call completed");
+    }
+    assert_eq!(
+        wait_for_terminal(&runtime, &session_1, &run_1.run_id)
+            .await
+            .status,
+        RunStatus::Completed
+    );
+
+    let listed = runtime
+        .list_mcp_always_grants(ListMcpAlwaysGrantsRequest {})
+        .await
+        .unwrap();
+    assert_eq!(listed.grants.len(), 1);
+    assert_eq!(listed.grants[0].server_key, key);
+    assert_eq!(listed.grants[0].app_title, "Fixture app");
+
+    // 3. Releasing the Draft page and mounting a fresh page must NOT reprompt.
+    request_fixture_tool(&runtime, UiToolAction::Release).await;
+    mount_page("page");
+    assert!(matches!(
+        request_fixture_tool(
+            &runtime,
+            UiToolAction::Start {
+                request_id: "call-3".into(),
+                name: "list_issues".into(),
+                arguments: Default::default(),
+                user_gesture: None,
+            },
+        )
+        .await,
+        UiToolState::Pending
+    ));
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            match request_fixture_tool(
+                &runtime,
+                UiToolAction::Poll {
+                    request_id: "call-3".into(),
+                },
+            )
+            .await
+            {
+                UiToolState::Complete { .. } => return,
+                UiToolState::Approval { .. } => {
+                    panic!("call-3 should not reprompt after AllowAlways across pages")
+                }
+                UiToolState::Failed { reason, .. } => panic!("call-3 failed: {reason}"),
+                _ => tokio::time::sleep(Duration::from_millis(5)).await,
+            }
+        }
+    })
+    .await
+    .expect("call-3 completed across new page");
+
+    // 4. A brand-new session's Agent in ApprovalMode::Ask must also auto-allow github MCP tools.
+    let session_2 = runtime
+        .create_session(CreateSessionRequest::default())
+        .await
+        .unwrap()
+        .session
+        .session_id;
+    let run_2 = runtime
+        .submit_started_input(SubmitInputRequest {
+            delivery: Default::default(),
+            session_id: session_2.clone(),
+            message: "call github tool in new session".into(),
+            variant: AgentVariant::Build,
+            mode: SubmitInputMode::Normal,
+            attachment_ids: vec![],
+            quotes: vec![],
+            skill_name: None,
+            mcp_server_key: None,
+            idempotency_key: None,
+        })
+        .await
+        .unwrap()
+        .run;
+    assert_eq!(
+        wait_for_terminal(&runtime, &session_2, &run_2.run_id)
+            .await
+            .status,
+        RunStatus::Completed
+    );
+    assert_eq!(connection.0.calls.load(Ordering::Acquire), 5);
+
+    // 5. Explicit Deny rule must still block Agent MCP calls even when AllowAlways is active.
+    let calls_before_deny = connection.0.calls.load(Ordering::Acquire);
+    let doc = runtime
+        .get_permission_document(GetPermissionDocumentRequest {
+            scope: PermissionDocumentScope::Session {
+                session_id: session_2.clone(),
+            },
+        })
+        .await
+        .unwrap()
+        .document;
+    runtime
+        .replace_permission_document(ReplacePermissionDocumentRequest {
+            scope: PermissionDocumentScope::Session {
+                session_id: session_2.clone(),
+            },
+            expected_revision: doc.revision,
+            document: PermissionDocumentDraft {
+                schema_version: 2,
+                rules: vec![PermissionRuleDefinition {
+                    id: "deny-github-create".into(),
+                    effect: PermissionRuleEffect::Deny,
+                    variants: vec![AgentVariant::Build],
+                    matcher: PermissionRuleMatcher::Mcp(PermissionMcpMatcher {
+                        server: PermissionMcpServerMatch::Exact {
+                            server_key: key.clone(),
+                        },
+                        tool: PermissionMcpToolMatch::Exact {
+                            tool_name: "create_issue".into(),
+                        },
+                    }),
+                }],
+            },
+        })
+        .await
+        .unwrap();
+    let run_3 = runtime
+        .submit_started_input(SubmitInputRequest {
+            delivery: Default::default(),
+            session_id: session_2.clone(),
+            message: "attempt denied tool".into(),
+            variant: AgentVariant::Build,
+            mode: SubmitInputMode::Normal,
+            attachment_ids: vec![],
+            quotes: vec![],
+            skill_name: None,
+            mcp_server_key: None,
+            idempotency_key: None,
+        })
+        .await
+        .unwrap()
+        .run;
+    assert_eq!(
+        wait_for_terminal(&runtime, &session_2, &run_3.run_id)
+            .await
+            .status,
+        RunStatus::Completed
+    );
+    assert_eq!(connection.0.calls.load(Ordering::Acquire), calls_before_deny);
+
+    // 6. Revoking AllowAlways must clear the persisted grant and restore UI approval prompts.
+    let revoked = runtime
+        .revoke_mcp_always_grant(RevokeMcpAlwaysGrantRequest {
+            server_key: Some(key.clone()),
+        })
+        .await
+        .unwrap();
+    assert!(revoked.grants.is_empty());
+
+    let reprompt = wait_for_app_approval(&runtime).await;
+    assert_eq!(reprompt.scope, UiAppScope::Draft);
+}
+
+#[tokio::test]
 async fn open_ui_app_emits_event_and_validates_target_and_arguments() {
     let mut auto_select_call = assistant_tool_call("open-app-auto", "open_ui_app");
     if let AssistantPart::ToolCall(call) = &mut auto_select_call.parts[0] {

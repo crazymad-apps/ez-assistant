@@ -28,7 +28,8 @@ use assistant_runtime::{
     SessionTitleGenerationCommitResult, SkillNameState, SkillNameStateChange, StoreError,
     StoreErrorKind, StoreFuture, StoredAttachment, StoredChildTask, StoredChildTaskSettlement,
     StoredConversationMessageLocation, StoredConversationNavigation, StoredConversationRawWindow,
-    StoredConversationWindow, StoredMessageFeedback, StoredPermissionGrant, StoredRun,
+    StoredConversationWindow, StoredMcpAlwaysGrant, StoredMessageFeedback, StoredPermissionGrant,
+    StoredRun,
     StoredRunContinuation, StoredRunContinuationResult, StoredRunSettlement,
     StoredRunSettlementResult, StoredSession, StoredSessionCommand, StoredSessionFork,
     StoredSessionMaterialization, StoredSessionUsage, StoredTerminalRunInputReconciliation,
@@ -73,6 +74,23 @@ impl PermissionFileStore for LocalRuntimeStore {
                 reply,
             })
             .await
+        })
+    }
+
+    fn load_mcp_always_grants(&self) -> PermissionStoreFuture<'_, Vec<StoredMcpAlwaysGrant>> {
+        Box::pin(async move {
+            self.request(|reply| Command::LoadMcpAlwaysGrants { reply })
+                .await
+        })
+    }
+
+    fn save_mcp_always_grants(
+        &self,
+        grants: Vec<StoredMcpAlwaysGrant>,
+    ) -> PermissionStoreFuture<'_, ()> {
+        Box::pin(async move {
+            self.request(|reply| Command::SaveMcpAlwaysGrants { grants, reply })
+                .await
         })
     }
 }

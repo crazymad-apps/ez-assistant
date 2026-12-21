@@ -180,6 +180,20 @@ describe("SettingsStore permission management", () => {
             payload: { document: permissionDocument(command.payload.scope) },
           };
         }
+        if (command.type === "list_mcp_always_grants") {
+          return {
+            type: command.type,
+            payload: {
+              grants: [
+                {
+                  server_key: "trade-doc-guard",
+                  app_title: "单证风控工作台",
+                  granted_at_ms: 1700000000000,
+                },
+              ],
+            },
+          };
+        }
         throw new Error("unexpected command");
       },
     } as unknown as RuntimeClient;
@@ -191,11 +205,52 @@ describe("SettingsStore permission management", () => {
       "get_permission_document",
       "get_permission_document",
       "get_permission_document",
+      "list_mcp_always_grants",
     ]);
     expect(store.permission_documents.map((document) => document.scope.type)).toEqual([
       "session",
       "workspace",
       "global",
+    ]);
+    expect(store.mcp_always_grants).toEqual([
+      {
+        server_key: "trade-doc-guard",
+        app_title: "单证风控工作台",
+        granted_at_ms: 1700000000000,
+      },
+    ]);
+  });
+
+  it("revokes individual and all mcp always grants", async () => {
+    const commands: RuntimeCommand[] = [];
+    const client = {
+      command: async (command: RuntimeCommand) => {
+        commands.push(command);
+        if (command.type === "revoke_mcp_always_grant") {
+          const remaining = command.payload.server_key
+            ? [{ server_key: "hibrush", app_title: "Hibrush", granted_at_ms: 1700000000002 }]
+            : [];
+          return {
+            type: command.type,
+            payload: { grants: remaining },
+          };
+        }
+        throw new Error("unexpected command");
+      },
+    } as unknown as RuntimeClient;
+    const store = permissionStore(client);
+    store.mcp_always_grants = [
+      { server_key: "trade-doc-guard", app_title: "单证风控工作台", granted_at_ms: 1700000000001 },
+      { server_key: "hibrush", app_title: "Hibrush", granted_at_ms: 1700000000002 },
+    ];
+
+    expect(await store.revokeMcpAlwaysGrant("trade-doc-guard")).toBe(true);
+    expect(store.mcp_always_grants.map((item) => item.server_key)).toEqual(["hibrush"]);
+    expect(await store.revokeMcpAlwaysGrant()).toBe(true);
+    expect(store.mcp_always_grants).toEqual([]);
+    expect(commands).toEqual([
+      { type: "revoke_mcp_always_grant", payload: { server_key: "trade-doc-guard" } },
+      { type: "revoke_mcp_always_grant", payload: {} },
     ]);
   });
 

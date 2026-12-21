@@ -183,7 +183,9 @@ impl AssistantRuntime {
                     .clone()
                     .ok_or(RuntimeError::PermissionScopeUnavailable)?,
             )),
-            ApprovalDecision::AllowOnce | ApprovalDecision::Deny => None,
+            ApprovalDecision::AllowOnce
+            | ApprovalDecision::AllowAlways
+            | ApprovalDecision::Deny => None,
         };
         let mut persisted_rules = Vec::new();
         if let Some(scope) = persistent_scope.as_ref() {
@@ -325,6 +327,126 @@ impl AssistantRuntime {
                 resolution.disarm();
             }
         }
+    }
+
+    /// 「始终允许」某 MCP 服务后，立即放行所有会话队首中等待该服务且未被显式 Deny/Ask 拦截的 Agent 审批。
+    pub(super) fn drain_always_allowed_mcp_approvals(
+        &self,
+        server_key: &assistant_protocol::McpServerKey,
+    ) {
+        let session_ids = self
+            .sessions
+            .read()
+            .map(|sessions| sessions.keys().cloned().collect::<Vec<_>>())
+            .unwrap_or_default();
+        for session_id in session_ids {
+            loop {
+                let Ok(Some((approval, invocation))) =
+                    self.approval_registry.head_with_invocation(&session_id)
+                else {
+                    break;
+                };
+                let matches_server = invocation
+                    .facts::<crate::mcp::McpAuthorizationFacts>()
+                    .is_some_and(|facts| &facts.invocation.server_key == server_key);
+                if approval.status != ApprovalStatus::Pending
+                    || !matches_server
+                    || !self.permission_coordinator.is_mcp_always_allowed(server_key)
+                    || self.current_rules_explicitly_block_or_ask(
+                        &session_id,
+                        approval.variant,
+                        &invocation,
+                    )
+                {
+                    break;
+                }
+                if self
+                    .event_sender
+                    .publish_transition(|| {
+                        let snapshot = self
+                            .approval_registry
+                            .begin_resolution(&session_id, &approval.approval_id)?;
+                        Ok((
+                            snapshot,
+                            Some(RuntimeEvent::SessionChanged {
+                                session_id: session_id.clone(),
+                            }),
+                        ))
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+                let mut resolution = ResolutionGuard {
+                    runtime: self,
+                    session_id: session_id.clone(),
+                    approval_id: approval.approval_id.clone(),
+                    armed: true,
+                };
+                if !self.permission_coordinator.is_mcp_always_allowed(server_key)
+                    || self.current_rules_explicitly_block_or_ask(
+                        &session_id,
+                        approval.variant,
+                        &invocation,
+                    )
+                {
+                    break;
+                }
+                let resolved = self.event_sender.publish_transition(|| {
+                    let result = self
+                        .approval_registry
+                        .resolve_by_rule(&approval.approval_id);
+                    let event = match &result {
+                        Ok(resolved) => RuntimeEvent::ApprovalResolved {
+                            session_id: resolved.session_id.clone(),
+                            run_id: resolved.run_id.clone(),
+                            child_task_id: resolved.child_task_id.clone(),
+                            approval_id: resolved.approval_id.clone(),
+                            decision: ApprovalDecision::AllowAlways,
+                        },
+                        Err(_) => RuntimeEvent::SessionChanged {
+                            session_id: session_id.clone(),
+                        },
+                    };
+                    Ok((result, Some(event)))
+                });
+                if !matches!(resolved, Ok(Ok(_))) {
+                    break;
+                }
+                resolution.disarm();
+            }
+        }
+    }
+
+    fn current_rules_explicitly_block_or_ask(
+        &self,
+        session_id: &assistant_protocol::SessionId,
+        variant: assistant_protocol::AgentVariant,
+        invocation: &agent_tools::ResolvedToolInvocation,
+    ) -> bool {
+        let Ok(Some(session)) = self.session_loader.cached(session_id) else {
+            return true;
+        };
+        let Ok(loads) = self
+            .permission_coordinator
+            .snapshot(&session.permission_scopes())
+        else {
+            return true;
+        };
+        for load in loads {
+            let Some(document) = &load.document else {
+                return true;
+            };
+            for rule in &document.rules {
+                if !matches_rule(rule, variant, invocation) {
+                    continue;
+                }
+                if matches!(rule.effect, PermissionEffect::Deny | PermissionEffect::Ask) {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     fn permission_scope_session_ids(

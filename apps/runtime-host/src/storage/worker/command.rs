@@ -21,7 +21,8 @@ use assistant_runtime::{
     SessionTitleGenerationCommitResult, SkillNameState, SkillNameStateChange, StoreError,
     StoredAttachment, StoredChildTask, StoredChildTaskSettlement,
     StoredConversationMessageLocation, StoredConversationNavigation, StoredConversationRawWindow,
-    StoredConversationWindow, StoredMessageFeedback, StoredPermissionGrant, StoredRun,
+    StoredConversationWindow, StoredMcpAlwaysGrant, StoredMessageFeedback, StoredPermissionGrant,
+    StoredRun,
     StoredRunContinuation, StoredRunContinuationResult, StoredRunSettlement,
     StoredRunSettlementResult, StoredSession, StoredSessionCommand, StoredSessionFork,
     StoredSessionMaterialization, StoredSessionUsage, StoredTerminalRunInputReconciliation,
@@ -877,6 +878,13 @@ pub(super) enum Command {
         expected_revision: PermissionFileRevision,
         content: Vec<u8>,
         reply: oneshot::Sender<Result<PermissionFileRevision, StoreError>>,
+    },
+    LoadMcpAlwaysGrants {
+        reply: oneshot::Sender<Result<Vec<StoredMcpAlwaysGrant>, StoreError>>,
+    },
+    SaveMcpAlwaysGrants {
+        grants: Vec<StoredMcpAlwaysGrant>,
+        reply: oneshot::Sender<Result<(), StoreError>>,
     },
     ListPermissionGrants {
         include_exhausted: bool,

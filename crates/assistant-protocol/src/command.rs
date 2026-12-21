@@ -1537,6 +1537,10 @@ pub enum RuntimeCommand {
     GetPermissionDocument(GetPermissionDocumentRequest),
     /// 以 revision CAS 替换 Session、Workspace 或 Controller 权限文档。
     ReplacePermissionDocument(ReplacePermissionDocumentRequest),
+    /// 查询持久化「始终允许」的应用 MCP 服务授权列表。
+    ListMcpAlwaysGrants(crate::ListMcpAlwaysGrantsRequest),
+    /// 撤销单条或全部持久化「始终允许」的应用 MCP 服务授权。
+    RevokeMcpAlwaysGrant(crate::RevokeMcpAlwaysGrantRequest),
     ListPendingApprovals(ListPendingApprovalsRequest),
     DecideApproval(DecideApprovalRequest),
     /// 显式验证指定模型连接。
@@ -1801,6 +1805,8 @@ pub enum RuntimeCommandResult {
     ReloadControllerPermissions(ReloadControllerPermissionsResult),
     GetPermissionDocument(GetPermissionDocumentResult),
     ReplacePermissionDocument(ReplacePermissionDocumentResult),
+    ListMcpAlwaysGrants(crate::ListMcpAlwaysGrantsResult),
+    RevokeMcpAlwaysGrant(crate::RevokeMcpAlwaysGrantResult),
     ListPendingApprovals(ListPendingApprovalsResult),
     DecideApproval(DecideApprovalResult),
     /// 模型连接验证已完成。

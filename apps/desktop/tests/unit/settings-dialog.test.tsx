@@ -1154,6 +1154,7 @@ describe('SettingsDialog permission management', () => {
     expect(within(scope_tabs).getByRole('tab', { name: '当前会话' })).toHaveAttribute('aria-selected', 'true');
     expect(within(scope_tabs).getByRole('tab', { name: '工作区' })).toHaveTextContent(/^工作区$/);
     expect(within(scope_tabs).getByRole('tab', { name: '全局' })).toHaveTextContent(/^全局$/);
+    expect(within(scope_tabs).getByRole('tab', { name: '应用工具' })).toHaveTextContent(/^应用工具$/);
 
     fireEvent.click(screen.getByRole('button', { name: '添加规则' }));
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
@@ -1168,6 +1169,36 @@ describe('SettingsDialog permission management', () => {
     ).toEqual(['允许', '询问', '拒绝']);
     fireEvent.click(within(listbox).getByRole('option', { name: '拒绝' }));
     expect(effect).toHaveTextContent('拒绝');
+  });
+
+  it('lists and revokes always-allowed MCP services under the app tools tab', async () => {
+    const store = settingsStore();
+    store.settings.page = 'permissions';
+    store.settings.permission_documents = [
+      permissionDocument({ type: 'session', payload: { session_id: 'session-1' } }, true),
+    ];
+    store.settings.mcp_always_grants = [
+      {
+        server_key: 'trade-doc-guard',
+        app_title: '单证风控工作台',
+        granted_at_ms: 1_700_000_000_000,
+      },
+    ];
+    const loadGrants = vi.spyOn(store.settings, 'loadMcpAlwaysGrants').mockResolvedValue(undefined);
+    const revoke = vi.spyOn(store.settings, 'revokeMcpAlwaysGrant').mockResolvedValue(true);
+    renderDialog(store);
+
+    fireEvent.click(screen.getByRole('tab', { name: '应用工具' }));
+    expect(loadGrants).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('单证风控工作台 (trade-doc-guard)')).toBeVisible();
+
+    fireEvent.click(screen.getByRole('button', { name: '撤销' }));
+    await waitFor(() => expect(revoke).toHaveBeenCalledWith('trade-doc-guard'));
+
+    fireEvent.click(screen.getByRole('button', { name: '全部撤销' }));
+    const dialog = screen.getByRole('dialog', { name: '撤销全部「始终允许」授权？' });
+    fireEvent.click(within(dialog).getByRole('button', { name: '全部撤销' }));
+    await waitFor(() => expect(revoke).toHaveBeenCalledWith());
   });
 
 });
