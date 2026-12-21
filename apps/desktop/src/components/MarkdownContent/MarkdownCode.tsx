@@ -1,9 +1,21 @@
 import { createContext, isValidElement, useContext, useEffect, useLayoutEffect, useId, useRef, useState, type ComponentProps } from "react";
 import { CodeBlock, CodeBlockCopyButton, useIsCodeFenceIncomplete } from "streamdown";
 import type { ThemePreset } from "../../styles/themePresets";
+import { HtmlPreview } from "../HtmlPreview";
 import styles from "./index.module.scss";
 
 export const MarkdownThemeContext = createContext<ThemePreset | null>(null);
+
+function isRenderableHtmlSnippet(language: string, code: string): boolean {
+  const lang = language.toLowerCase();
+  if (lang === "html" || lang === "htm") {
+    return /<(?:!doctype\s+html|html|body|div|canvas|svg|table|section|main|style|script)\b/i.test(code);
+  }
+  if (lang === "svg") {
+    return /<svg[\s>]/i.test(code);
+  }
+  return false;
+}
 
 export function MarkdownCode({ node: _node, children, className, ...props }: ComponentProps<"code"> & { node?: unknown; "data-block"?: unknown }) {
   const incomplete = useIsCodeFenceIncomplete();
@@ -11,9 +23,21 @@ export function MarkdownCode({ node: _node, children, className, ...props }: Com
   if (!("data-block" in props)) return <code {...props} className={className} data-streamdown="inline-code">{children}</code>;
   const language = className?.match(/language-([^\s]+)/)?.[1] ?? "";
   const code = typeof children === "string" ? children : isValidElement<{ children?: string }>(children) ? children.props.children ?? "" : "";
-  return language === "mermaid"
-    ? <MermaidDiagram source={code} theme={theme} incomplete={incomplete} />
-    : <CodeBlock code={code} language={language} isIncomplete={incomplete} lineNumbers={false}><CodeBlockCopyButton aria-label="复制代码" /></CodeBlock>;
+  if (language === "mermaid") {
+    return <MermaidDiagram source={code} theme={theme} incomplete={incomplete} />;
+  }
+  if (!incomplete && isRenderableHtmlSnippet(language, code)) {
+    return (
+      <HtmlPreview
+        compact
+        default_mode="preview"
+        html={code}
+        show_toolbar
+        title={language.toLowerCase() === "svg" ? "SVG 交互预览" : "HTML 交互预览"}
+      />
+    );
+  }
+  return <CodeBlock code={code} language={language} isIncomplete={incomplete} lineNumbers={false}><CodeBlockCopyButton aria-label="复制代码" /></CodeBlock>;
 }
 
 let mermaid_module: Promise<typeof import("@streamdown/mermaid")> | null = null;

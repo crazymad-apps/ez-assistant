@@ -3,6 +3,7 @@ import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { ApprovalInput } from '../composer/ComposerDock/ApprovalWorkspace';
 import type { AppToolDecision, AppToolPrompt } from './appTools';
+import { recordDestructiveAudit } from './destructiveAudit';
 import styles from './appDialogs.module.scss';
 
 export function AppToolApprovalDialog({ prompt }: { prompt: AppToolPrompt }) {
@@ -17,6 +18,12 @@ export function AppToolApprovalDialog({ prompt }: { prompt: AppToolPrompt }) {
     setError(false);
     try {
       await prompt.decide(decision);
+      recordDestructiveAudit({
+        app_title: prompt.approval.app_title,
+        scope: prompt.approval.scope.type,
+        decision,
+        summary: JSON.stringify(prompt.approval.input ?? {}).slice(0, 240),
+      });
     } catch {
       setPending(false);
       setError(true);

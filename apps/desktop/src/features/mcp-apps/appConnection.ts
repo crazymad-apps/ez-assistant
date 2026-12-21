@@ -16,6 +16,7 @@ import type {
 import { AppWindowTransport } from './windowTransport';
 import type { AppLinkEndpoint } from './appLinks';
 import type { AppToolBridge } from './appTools';
+import { pickFilesForApp, saveFileFromApp } from './nativeFileBridge';
 
 export type AppPageSource =
   | Readonly<{ kind: 'resource'; resource: McpUiResource; proxy_url: string }>
@@ -200,6 +201,8 @@ export class AppPageConnection {
                 ...(links?.capabilities.includes('open-app') ? { openApp: { version: 1 } } : {}),
                 ...(links?.capabilities.includes('post-message') ? { postMessage: { version: 1 } } : {}),
                 ...(links?.capabilities.includes('set-composer-draft') ? { setComposerDraft: { version: 1 } } : {}),
+                pickFiles: { version: 1 },
+                saveFile: { version: 1 },
               },
             },
           } : {}),
@@ -320,6 +323,30 @@ export class AppPageConnection {
                 jsonrpc: '2.0',
                 id: request.id,
                 error: { code: -32000, message: '无法注册工作台语义动作' },
+              });
+            }
+          }
+        })().catch(() => undefined);
+        return true;
+      }
+      if (request.method === 'ez-assistant/pick-files' || request.method === 'ez-assistant/save-file') {
+        void (async () => {
+          try {
+            if (!this.#ready || this.#closed) throw new Error('应用未连接');
+            const params = request.params ?? {};
+            const result =
+              request.method === 'ez-assistant/pick-files'
+                ? await pickFilesForApp(params)
+                : saveFileFromApp(params);
+            if (!this.#closed) {
+              await this.#transport.send({ jsonrpc: '2.0', id: request.id, result: result as Record<string, unknown> });
+            }
+          } catch (cause: unknown) {
+            if (!this.#closed) {
+              await this.#transport.send({
+                jsonrpc: '2.0',
+                id: request.id,
+                error: { code: -32000, message: cause instanceof Error ? cause.message : '文件操作未完成' },
               });
             }
           }

@@ -23,6 +23,24 @@ export function isSvgPreview(name_or_path: string, text: string | null | undefin
   return /<svg[\s>]/i.test(text);
 }
 
+export function isHtmlPreview(name_or_path: string, text: string | null | undefined): text is string {
+  if (typeof text !== "string" || !text.trim()) return false;
+  const clean = name_or_path.split(/[?#]/, 1)[0] ?? name_or_path;
+  return /\.(?:html|htm)$/i.test(clean);
+}
+
+export function isSpreadsheetPreview(name_or_path: string, text: string | null | undefined): text is string {
+  if (typeof text !== "string" || !text.trim()) return false;
+  const clean = name_or_path.split(/[?#]/, 1)[0] ?? name_or_path;
+  return /\.(?:csv|tsv)$/i.test(clean);
+}
+
+export function isModel3DPreview(name_or_path: string, text: string | null | undefined): text is string {
+  if (typeof text !== "string" || !text.trim()) return false;
+  const clean = name_or_path.split(/[?#]/, 1)[0] ?? name_or_path;
+  return /\.(?:stl|obj)$/i.test(clean);
+}
+
 export function sanitizeSvgMarkup(raw: string): string {
   if (typeof DOMParser !== "undefined" && typeof XMLSerializer !== "undefined") {
     const parser = new DOMParser();

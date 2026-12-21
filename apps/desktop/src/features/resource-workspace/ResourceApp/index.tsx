@@ -21,7 +21,19 @@ export const ResourceApp = observer(function ResourceApp({
 }) {
   const root = useRootStore();
   const [connection_state, setConnectionState] = useState('connecting');
+  const [fullscreen, setFullscreen] = useState(false);
   const surface_ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!fullscreen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setFullscreen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [fullscreen]);
   const revision = root.reading_projection.card_sources_changed;
   const stale = root.reading_projection.is_stale;
   const client = workspace.client;
@@ -87,11 +99,14 @@ export const ResourceApp = observer(function ResourceApp({
             pressed: false,
           };
   return (
-    <div className={styles.app} aria-label={`应用：${controller.title}`}>
+    <div className={fullscreen ? `${styles.app} ${styles.app_fullscreen}` : styles.app} aria-label={`应用：${controller.title}`}>
       <header className={styles.toolbar}>
         <span>{controller.title}</span>
         <small>{controller.origin}</small>
         <small aria-label="应用连接状态">{status}</small>
+        <Button size="small" variant="text" onClick={() => setFullscreen((value) => !value)}>
+          {fullscreen ? '退出全屏' : '全屏'}
+        </Button>
         <InlineIconButton
           icon={access_ui.icon}
           label={access_ui.label}

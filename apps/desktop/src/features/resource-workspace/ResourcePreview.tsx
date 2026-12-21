@@ -21,6 +21,9 @@ import type {
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../../components/DropdownMenu";
 import { Icon, type IconName } from "../../components/Icon";
 import { MarkdownContent } from "../../components/MarkdownContent";
+import { HtmlPreview } from "../../components/HtmlPreview";
+import { SpreadsheetViewer } from "../../components/SpreadsheetViewer";
+import { Model3DViewer } from "../../components/Model3DViewer";
 import { PdfViewer } from "../../components/PdfViewer";
 import {
   copyAttachmentPath,
@@ -53,6 +56,9 @@ import {
 import {
   createResourceObjectUrl,
   createSvgObjectUrl,
+  isHtmlPreview,
+  isModel3DPreview,
+  isSpreadsheetPreview,
   isSvgPreview,
   svgMarkupToBase64,
 } from "../../native-bridge/resourceObjectUrl";
@@ -102,8 +108,24 @@ export const ResourcePreview = observer(function ResourcePreview(props: Readonly
   const image_ref = useRef<ReactZoomPanPinchRef>(null);
   const [word_wrap, setWordWrap] = useState(view_state.word_wrap);
   const [svg_mode, setSvgMode] = useState<"preview" | "source">("preview");
+  const [fullscreen, setFullscreen] = useState(false);
   const is_svg_file = preview?.kind === "text" && isSvgPreview(resource.display_name, preview.text);
-  useEffect(() => { setSvgMode("preview"); }, [resource.resource_key]);
+  const is_html_file = preview?.kind === "text" && isHtmlPreview(resource.display_name, preview.text);
+  const is_spreadsheet_file = preview?.kind === "text" && isSpreadsheetPreview(resource.display_name, preview.text);
+  const is_model3d_file = preview?.kind === "text" && isModel3DPreview(resource.display_name, preview.text);
+  const has_rich_toggle = is_svg_file || is_html_file || is_spreadsheet_file || is_model3d_file;
+  useEffect(() => { setSvgMode("preview"); setFullscreen(false); }, [resource.resource_key]);
+  useEffect(() => {
+    if (!fullscreen) return;
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setFullscreen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [fullscreen]);
   const body_ref = useRef<HTMLDivElement>(null);
   const restore_scroll = useRef(true);
   useEffect(() => { view_state.word_wrap = word_wrap; }, [word_wrap, view_state]);
@@ -280,7 +302,7 @@ export const ResourcePreview = observer(function ResourcePreview(props: Readonly
   }
 
   return (
-    <div className={styles.resource_preview}>
+    <div className={fullscreen ? `${styles.resource_preview} ${styles.resource_preview_fullscreen}` : styles.resource_preview}>
       <div className={styles.resource_header} key={String(props.active ?? true)}>
         {source.type === "session_file" ? (
           <ResourceBreadcrumb
@@ -329,15 +351,31 @@ export const ResourcePreview = observer(function ResourcePreview(props: Readonly
           />
         )}
         {action_error && <span className={styles.resource_action_error} role="alert">{action_error}</span>}
-        {is_svg_file && (
+        {has_rich_toggle && (
           <Button
             onClick={() => setSvgMode((mode) => (mode === "preview" ? "source" : "preview"))}
             size="small"
             variant="text"
           >
-            {svg_mode === "preview" ? "查看源码" : "预览图像"}
+            {svg_mode === "preview"
+              ? "查看源码"
+              : is_html_file
+                ? "HTML 渲染"
+                : is_spreadsheet_file
+                  ? "表格预览"
+                  : is_model3d_file
+                    ? "3D 预览"
+                    : "预览图像"}
           </Button>
         )}
+        <Button
+          aria-label={fullscreen ? "退出全屏" : "全屏查看"}
+          onClick={() => setFullscreen((value) => !value)}
+          size="small"
+          variant="text"
+        >
+          {fullscreen ? "退出全屏" : "全屏"}
+        </Button>
         <ResourceActionsMenu
           on_download_open={!native_available && files.desktop ? () => runAction(download(true), "无法下载并打开文件。") : undefined}
           native_available={native_available}
@@ -352,7 +390,7 @@ export const ResourcePreview = observer(function ResourcePreview(props: Readonly
           on_reveal={() => runAction(revealInDirectory(), "无法在文件管理器中显示。")}
           image_ref={image_ref}
           on_toggle_wrap={() => setWordWrap((value) => !value)}
-          text_available={props.tab.type === "text" && preview?.kind === "text" && (!is_svg_file || svg_mode === "source")}
+          text_available={props.tab.type === "text" && preview?.kind === "text" && (!has_rich_toggle || svg_mode === "source")}
           word_wrap={word_wrap}
         />
       </div>
@@ -562,6 +600,15 @@ function renderPreview(
       initial_transform={view_state.image}
       on_transform={transform => { view_state.image = transform; }}
     />;
+  }
+  if (isHtmlPreview(tab.resource.display_name, preview.text) && svg_mode === "preview") {
+    return <HtmlPreview html={preview.text} title={`${tab.resource.display_name} HTML 预览`} />;
+  }
+  if (isSpreadsheetPreview(tab.resource.display_name, preview.text) && svg_mode === "preview") {
+    return <SpreadsheetViewer filename={tab.resource.display_name} text={preview.text} />;
+  }
+  if (isModel3DPreview(tab.resource.display_name, preview.text) && svg_mode === "preview") {
+    return <Model3DViewer filename={tab.resource.display_name} text={preview.text} />;
   }
   if (tab.type === "markdown") {
     const source = tab.resource.source;

@@ -475,6 +475,13 @@ button.tree_entry_control {
   }
 }
 
+.resource_preview_fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: var(--ez-surface);
+}
+
 .resource_preview {
   display: grid;
   overflow: hidden;
