@@ -4,6 +4,8 @@ import { parseResourceSnapshot, type ResourceWorkspaceSnapshot } from "../featur
 import type { AppearancePreferences } from "../styles/appearanceOptions";
 import { DEFAULT_THEME_ID, isThemeId, type ThemeId } from "../styles/themePresets";
 
+import type { WorkspacePaneOrder } from "../stores/NavigationStore";
+
 export type DesktopPreferences = {
   readonly assistant_view?: unknown;
   readonly desktop_workspace?: unknown;
@@ -12,6 +14,8 @@ export type DesktopPreferences = {
   readonly left_sidebar_width: number;
   /** 基准窗口剩余空间中的右栏宽度；实际像素随窗口按比例计算。 */
   readonly right_sidebar_width: number;
+  /** 协作模式主对话区与资源工作台的左右排列顺序。 */
+  readonly pane_order?: WorkspacePaneOrder;
   readonly expanded_workspace_ids: readonly string[] | null;
   readonly close_behavior: DesktopCloseBehavior;
   readonly default_approval_mode: ApprovalMode;
@@ -21,7 +25,7 @@ export type DesktopPreferences = {
 
 export type DesktopCloseBehavior = "hide_to_tray" | "quit_desktop";
 
-const defaults: DesktopPreferences = { left_sidebar_open: true, right_sidebar_open: true, left_sidebar_width: 286, right_sidebar_width: 380, expanded_workspace_ids: null, close_behavior: "quit_desktop", default_approval_mode: "auto", last_model_selection: null };
+const defaults: DesktopPreferences = { left_sidebar_open: true, right_sidebar_open: true, left_sidebar_width: 286, right_sidebar_width: 380, pane_order: "chat-first", expanded_workspace_ids: null, close_behavior: "quit_desktop", default_approval_mode: "auto", last_model_selection: null };
 const WEB_KEY = "ez-assistant:view";
 const WEB_THEME_KEY = "ez-assistant:theme";
 const WEB_APPEARANCE_KEY = "ez-assistant:appearance";
@@ -93,6 +97,7 @@ export async function loadDesktopPreferences(namespace?: string): Promise<Deskto
     right_sidebar_open: typeof data.right_sidebar_open === "boolean" ? data.right_sidebar_open : true,
     left_sidebar_width: typeof data.left_sidebar_width === "number" && Number.isFinite(data.left_sidebar_width) ? Math.min(420, Math.max(220, data.left_sidebar_width)) : 286,
     right_sidebar_width: typeof data.right_sidebar_width === "number" && Number.isFinite(data.right_sidebar_width) ? Math.max(1, data.right_sidebar_width) : 380,
+    pane_order: data.pane_order === "workbench-first" ? "workbench-first" : "chat-first",
     close_behavior: data.close_behavior === "hide_to_tray" || data.close_behavior === "quit_desktop" ? data.close_behavior : defaults.close_behavior,
     expanded_workspace_ids: null,
     resource_workspace: null,
@@ -108,6 +113,7 @@ export async function saveDesktopPreferences(preferences: DesktopPreferences, na
     right_sidebar_open: preferences.right_sidebar_open,
     left_sidebar_width: preferences.left_sidebar_width,
     right_sidebar_width: preferences.right_sidebar_width,
+    pane_order: preferences.pane_order === "workbench-first" ? "workbench-first" : "chat-first",
     close_behavior: preferences.close_behavior,
   });
   if (text.length > 4 * 1024 * 1024) throw new Error("视图记录过大，本次未保存。");

@@ -126,6 +126,7 @@ fn preferences_round_trip_without_runtime_state() {
         right_sidebar_open: true,
         left_sidebar_width: 312,
         right_sidebar_width: 374,
+        pane_order: DesktopPaneOrder::WorkbenchFirst,
         expanded_workspace_ids: Some(vec!["workspace-b".to_owned(), "workspace-a".to_owned()]),
         close_behavior: DesktopCloseBehavior::QuitDesktop,
         default_approval_mode: ApprovalMode::Auto,
@@ -145,6 +146,7 @@ fn preferences_round_trip_without_runtime_state() {
     assert!(loaded.right_sidebar_open);
     assert_eq!(loaded.left_sidebar_width, 312);
     assert_eq!(loaded.right_sidebar_width, 374);
+    assert_eq!(loaded.pane_order, DesktopPaneOrder::WorkbenchFirst);
     assert_eq!(loaded.close_behavior, DesktopCloseBehavior::QuitDesktop);
     assert_eq!(loaded.default_approval_mode, ApprovalMode::Auto);
     assert_eq!(
@@ -202,6 +204,7 @@ fn missing_widths_use_defaults_and_only_minimum_widths_are_clamped() {
             .expect("legacy preferences");
     assert_eq!(legacy.left_sidebar_width, LEFT_SIDEBAR_DEFAULT_WIDTH);
     assert_eq!(legacy.right_sidebar_width, RIGHT_SIDEBAR_DEFAULT_WIDTH);
+    assert_eq!(legacy.pane_order, DesktopPaneOrder::ChatFirst);
     assert_eq!(legacy.default_approval_mode, ApprovalMode::Auto);
     assert!(legacy.last_model_selection.is_none());
     let explicit: DesktopPreferences = serde_json::from_str(

@@ -1,0 +1,58 @@
+.root {
+  isolation: isolate;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--ez-surface);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-height: 32px;
+  padding: 4px 10px;
+  background: var(--ez-surface);
+}
+
+.header_spacer {
+  min-height: 0;
+}
+
+.header_actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+}
+
+.icon_action {
+  --ez-control-default-height: var(--ez-control-height-small);
+  display: grid;
+  width: var(--ez-control-height-small);
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ez-text-secondary);
+
+  &:hover {
+    background: var(--ez-surface-muted);
+    color: var(--ez-text);
+  }
+}
+
+.conversation_content {
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.composer_slot {
+  min-width: 0;
+  min-height: 0;
+}

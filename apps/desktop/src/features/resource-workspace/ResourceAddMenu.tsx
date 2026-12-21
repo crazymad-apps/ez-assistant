@@ -54,5 +54,5 @@ export function ResourceAddMenu(props: Readonly<{
         opening.current = false;
         if (mounted.current) setOpen(false);
       });
-    }}><Icon name="plus" size={17} /></Button>;
+    }}><Icon name="more" size={16} /></Button>;
 }

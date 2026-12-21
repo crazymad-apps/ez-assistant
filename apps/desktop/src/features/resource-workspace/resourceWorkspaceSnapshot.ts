@@ -11,6 +11,7 @@ export type SavedResourceTab = Readonly<{
     | { type: "app"; target: AppTarget; instance_key?: string }
     | { type: "browser"; url: string; title: string }
     | { type: "terminal"; source: TerminalSource }
+    | { type: "side_chat"; session_id: string; title: string; workspace_id: string | null }
     | { type: "resource"; name: string; source: ResourceHandle["source"]; line: number | null };
   view_state?: ResourceViewState;
 }>;
@@ -125,6 +126,8 @@ function page(value: unknown): boolean {
     && (!value.url || /^https?:\/\//.test(value.url));
   if (value.type === "terminal") return record(value.source) && ((value.source.type === "workspace" && text(value.source.workspace_id))
     || (value.source.type === "session" && text(value.source.session_id) && locator(value.source.locator)));
+  if (value.type === "side_chat") return text(value.session_id) && Boolean(value.session_id)
+    && text(value.title) && (value.workspace_id === null || text(value.workspace_id));
   return value.type === "resource" && text(value.name) && source(value.source) && (value.line === null || Number.isInteger(value.line));
 }
 function viewState(value: unknown): boolean {

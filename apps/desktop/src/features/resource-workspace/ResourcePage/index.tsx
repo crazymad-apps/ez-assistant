@@ -1,5 +1,7 @@
 import { ResourceApp } from "../ResourceApp";
 import { ResourceDesktop } from "../ResourceDesktop";
+import { ResourceNewTab } from "../ResourceNewTab";
+import { SideChatView } from "../SideChatView";
 import { revealFileLabel } from "../../../platform/fileManager";
 import { observer } from "mobx-react-lite";
 import { useEffect, useState, type RefObject } from "react";
@@ -13,13 +15,21 @@ import { ResourcePreview } from "../ResourcePreview";
 import { ResourceTerminal } from "../ResourceTerminal";
 import { ResourceBrowser } from "../ResourceBrowser";
 import { ContextMenu, type ContextMenuItem, type ContextMenuLocation } from "../../../components/ContextMenu";
-import { type CachedResourcePage } from "../ResourceWorkspaceStore";
+import { CONTEXT_TAB_KEY, resourceTabKey, type CachedResourcePage } from "../ResourceWorkspaceStore";
+import { supportsNativeResourceMenu } from "../../../native-bridge/resourceMenu";
 
 /** 内容按标签 owner 取根目录；后台保活页面不能改用当前会话的投影或打开回调。 */
 export const ResourcePage = observer(function ResourcePage(props: Readonly<{
   page: CachedResourcePage;
   active: boolean;
   viewports: RefObject<Map<string, HTMLDivElement>>;
+  workspace_available?: boolean;
+  terminal_available?: boolean;
+  desktop_available?: boolean;
+  app_available?: boolean;
+  on_open_terminal?: () => void;
+  on_open_app?: () => void;
+  on_open_desktop?: () => void;
 }>) {
   const root_store = useRootStore();
   const store = root_store.reading_resources;
@@ -80,6 +90,51 @@ export const ResourcePage = observer(function ResourcePage(props: Readonly<{
   }
 
   function renderTabContent() {
+    if (tab.type === "side_chat") {
+      const controller = store.side_chats.get(tab.tabId);
+      if (controller) return <SideChatView controller={controller} active={active} />;
+    }
+    if (tab.type === "new_tab") {
+      const new_tab_key = resourceTabKey(tab);
+      const replaceNewTab = (openAction: () => void) => {
+        openAction();
+        store.closeTab(new_tab_key, group);
+      };
+      return (
+        <ResourceNewTab
+          app_available={props.app_available ?? false}
+          browser_available={supportsNativeResourceMenu()}
+          desktop_available={props.desktop_available ?? false}
+          on_open_app={() => props.on_open_app?.()}
+          on_open_attachment={(attachment, siblings) => replaceNewTab(() => {
+            store.openAttachment(group.scope_key, attachment, siblings);
+          })}
+          on_open_browser={(url) => replaceNewTab(() => store.openBrowser(url, group))}
+          on_open_context={() => {
+            store.activateTab(CONTEXT_TAB_KEY);
+            store.closeTab(new_tab_key, group);
+          }}
+          on_open_desktop={() => replaceNewTab(() => props.on_open_desktop?.())}
+          on_open_files={() => replaceNewTab(() => {
+            if (scope_key) store.openWorkspace(scope_key);
+          })}
+          on_open_host_file={(path) => replaceNewTab(() => store.openHostFile(scope_key, path))}
+          on_open_session_file={(locator, name) => replaceNewTab(() => {
+            if (session_id) store.openSessionResource(group.scope_key, session_id, locator, name);
+          })}
+          on_open_side_chat={() => {
+            root_store.openSubordinateSideChat(new_tab_key);
+          }}
+          on_open_terminal={() => replaceNewTab(() => props.on_open_terminal?.())}
+          roots={roots}
+          scope_key={scope_key}
+          session_id={session_id}
+          tab_key={new_tab_key}
+          terminal_available={props.terminal_available ?? false}
+          workspace_available={props.workspace_available ?? false}
+        />
+      );
+    }
     if (tab.type === "app") { const controller = store.apps.get(tab.appId); if (controller) return <ResourceApp controller={controller} workspace={store} group={group} />; }
     if (tab.type === "desktop") { const controller = store.desktops.get(tab.desktopId); if (controller) return <ResourceDesktop controller={controller} active={active} />; }
     if (tab.type === "terminal") {

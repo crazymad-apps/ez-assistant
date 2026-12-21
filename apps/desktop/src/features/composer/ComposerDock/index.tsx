@@ -60,10 +60,34 @@ import styles from './index.module.scss';
 
 export const ComposerDock = observer(function ComposerDock({
   read_only = false,
+  session_id,
+  fallback_session_id,
+  draft_owner_key,
+  ensure_session,
+  pending_session = false,
 }: Readonly<{
   read_only?: boolean;
+  session_id?: SessionId | null;
+  /** 延迟物化副对话尚未 fork 完成时，借用父会话的只读配置（模型/权限/能力）立即渲染输入框。 */
+  fallback_session_id?: SessionId | null;
+  /** 跨 null -> forked_session_id 保持稳定的草稿归属键，避免首次发送时草稿丢失。 */
+  draft_owner_key?: string;
+  ensure_session?: () => Promise<SessionId | null>;
+  pending_session?: boolean;
 }>) {
   const store = useRootStore();
+  if (session_id !== undefined) {
+    return (
+      <SessionComposerDock
+        draft_owner_key={draft_owner_key}
+        ensure_session={ensure_session}
+        fallback_session_id={fallback_session_id}
+        pending_session={pending_session}
+        read_only={read_only}
+        session_id={session_id}
+      />
+    );
+  }
   const draft_key = store.navigation.selected_draft_key;
   if (draft_key) {
     return read_only ? null : <NewSessionDraftComposer draft_key={draft_key} />;
@@ -71,28 +95,48 @@ export const ComposerDock = observer(function ComposerDock({
   return <SessionComposerDock read_only={read_only} />;
 });
 
+const EMPTY_QUEUE: SessionViewSnapshot['queue'] = { state: 'automatic', revision: 0, items: [] };
+
 const SessionComposerDock = observer(function SessionComposerDock({
   read_only = false,
+  session_id: explicit_session_id,
+  fallback_session_id = null,
+  draft_owner_key,
+  ensure_session,
+  pending_session = false,
 }: Readonly<{
   read_only?: boolean;
+  session_id?: SessionId | null;
+  fallback_session_id?: SessionId | null;
+  draft_owner_key?: string;
+  ensure_session?: () => Promise<SessionId | null>;
+  pending_session?: boolean;
 }>) {
   const store = useRootStore();
   const application = store.projection.application;
-  const session_id = store.navigation.selected_session_id;
-  const session_view = session_id ? store.projection.session_views.get(session_id) : undefined;
+  const is_embedded = explicit_session_id !== undefined;
+  const session_id = is_embedded ? explicit_session_id : store.navigation.selected_session_id;
+  const real_session_view = session_id ? store.projection.session_views.get(session_id) : undefined;
+  const fallback_session_view = !real_session_view && fallback_session_id
+    ? store.projection.session_views.get(fallback_session_id)
+    : undefined;
+  const is_template_view = !real_session_view && Boolean(fallback_session_view);
+  const session_view = real_session_view ?? fallback_session_view;
   const session = session_view?.session;
   const receipt_run = session_id ? store.projection.input_receipts.get(session_id)?.at(-1)?.run : undefined;
-  const active_run_id = session ? store.live_execution.activeRunId(session.session_id, receipt_run?.run_id ?? session.active_run_id) : null;
-  const feedback = session_id ? store.feedback.waiting(session_id) : undefined;
+  const active_run_id = session_id && !is_template_view && session
+    ? store.live_execution.activeRunId(session_id, receipt_run?.run_id ?? session.active_run_id)
+    : null;
+  const feedback = session_id && !is_template_view ? store.feedback.waiting(session_id) : undefined;
   const editor = store.history_edit;
-  const ordinary_key = editor.ordinaryKey;
+  const ordinary_key = draft_owner_key ?? (is_embedded ? (session_id ? `side:${session_id}` : 'no-session') : editor.ordinaryKey);
   const ordinary = editor.ordinary(ordinary_key);
-  const edit = read_only ? undefined : editor.draft;
+  const edit = read_only || is_embedded ? undefined : editor.draft;
   const edit_key = edit?.key;
   const edit_locked = Boolean(edit && edit.phase !== 'editing');
   const edit_stale = Boolean(edit && editor.stale);
   const edit_busy = Boolean(edit && editor.sessionBusy);
-  const accepted = editor.accepted;
+  const accepted = is_embedded ? null : editor.accepted;
   const draft = edit?.text ?? ordinary.text;
   const variant = edit?.variant ?? session?.current_variant;
   const goal_armed = !edit && ordinary.goal_armed;
@@ -133,6 +177,7 @@ const SessionComposerDock = observer(function SessionComposerDock({
   const [approval_minimized, setApprovalMinimized] = useState(false);
   const [approval_decision, setApprovalDecision] = useState<ApprovalDecision | null>(null);
   const [show_help, setShowHelp] = useState(false);
+  const [materializing, setMaterializing] = useState(false);
   const textarea_ref = useRef<HTMLTextAreaElement>(null);
   const slash_ref = useRef<HTMLDivElement>(null);
   const input_method = useInputMethodGuard();
@@ -143,9 +188,10 @@ const SessionComposerDock = observer(function SessionComposerDock({
   if (input_owner.current.key !== ordinary_key || input_owner.current.edit_key !== edit_key || input_owner.current.variant !== variant) {
     input_owner.current = { key: ordinary_key, edit_key, variant };
   }
+  const session_busy = store.composer_pending || pending_session || materializing;
   const attachment_flow = useComposerAttachments({
     attachments: edit?.attachments ?? ordinary.attachments,
-    disabled: edit_locked || store.composer_pending || store.pending_compaction_session_id === session_id,
+    disabled: edit_locked || session_busy || (Boolean(session_id) && store.pending_compaction_session_id === session_id),
     on_attachments_change: (attachments) => {
       if (edit_key) editor.updateAttachments(ordinary_key, edit_key, attachments);
       else editor.updateOrdinary(ordinary_key, { attachments });
@@ -153,7 +199,7 @@ const SessionComposerDock = observer(function SessionComposerDock({
     on_error: (message) => store.showInteractionError(message),
     owner_key: edit_key ?? ordinary_key,
   });
-  const quotes = edit?.quotes ?? store.composer_quotes.get(session_id);
+  const quotes = edit?.quotes ?? (session_id ? store.composer_quotes.get(session_id) : []);
 
   const slash_query = !edit && draft.startsWith('/') && !draft.includes('\n') ? draft.toLocaleLowerCase() : null;
   const slash_items: readonly SlashCommandItem[] =
@@ -197,13 +243,13 @@ const SessionComposerDock = observer(function SessionComposerDock({
   const client = store.runtime_client;
   const connected = store.connection.state === 'connected' && !store.projection.is_stale;
   const supports_intervention = Boolean(application?.capabilities.input_intervention);
-  const intervention = store.intervention;
+  const intervention = is_embedded ? undefined : store.intervention;
   const draft_intervening = intervention?.target.type === 'draft';
   useEffect(() => {
-    if (!read_only && session_id && connected && intervention?.phase === 'uncertain') {
+    if (!is_embedded && !read_only && session_id && connected && intervention?.phase === 'uncertain') {
       void store.confirmIntervention(session_id, true);
     }
-  }, [session_id, connected, intervention, client, read_only, store]);
+  }, [is_embedded, session_id, connected, intervention, client, read_only, store]);
   const edit_mcp_key = edit?.mcp?.server_key;
   const mcp_scope = edit_key && edit_mcp_key && variant
     ? JSON.stringify([edit_key, edit_mcp_key, variant, store.projection.card_sources_changed])
@@ -250,8 +296,10 @@ const SessionComposerDock = observer(function SessionComposerDock({
     setFocusedApprovalId(notification_target.approval_id);
     store.notifications.consumeFocus(notification_target);
   }, [notification_target, session_id, store.notifications]);
-  const approval = session_view?.approvals.items.find((item) => item.approval_id === focused_approval_id)
-    ?? session_view?.approvals.items[0];
+  const approval = is_template_view
+    ? undefined
+    : (session_view?.approvals.items.find((item) => item.approval_id === focused_approval_id)
+      ?? session_view?.approvals.items[0]);
   useEffect(() => {
     if (!approval) {
       setApprovalDecision(null);
@@ -275,13 +323,13 @@ const SessionComposerDock = observer(function SessionComposerDock({
   const applied_focus = useRef({ revision: focus_revision, edit_key: undefined as string | undefined });
   useEffect(() => {
     const textarea = textarea_ref.current;
-    if (!textarea || read_only || feedback || (approval && !approval_minimized)) return;
+    if (is_embedded || !textarea || read_only || feedback || (approval && !approval_minimized)) return;
     if (applied_focus.current.revision !== focus_revision || (edit_key && applied_focus.current.edit_key !== edit_key)) {
       textarea.focus({ preventScroll: true });
       textarea.setSelectionRange(textarea.value.length, textarea.value.length);
     }
     applied_focus.current = { revision: focus_revision, edit_key };
-  }, [focus_revision, edit_key, read_only, feedback, approval, approval_minimized]);
+  }, [is_embedded, focus_revision, edit_key, read_only, feedback, approval, approval_minimized]);
 
   if (!session || !session_view) {
     return null;
@@ -290,15 +338,16 @@ const SessionComposerDock = observer(function SessionComposerDock({
     return null;
   }
 
-  const is_archived = session.lifecycle === 'archived';
-  const is_idle_for_model = !active_run_id && session_view.queue.items.length === 0;
+  const is_archived = !is_template_view && session.lifecycle === 'archived';
+  const effective_queue = is_template_view ? EMPTY_QUEUE : session_view.queue;
+  const is_idle_for_model = !active_run_id && effective_queue.items.length === 0;
   const selected_model = session_view.composer_capabilities.selected_model ?? null;
   const model_error = session_view.composer_capabilities.model_error;
   const model_required = selected_model === null || Boolean(model_error);
   const is_control_command = parseSessionCommand(draft).type !== 'not_command';
-  const queue_presentation = queuePresentation(session_view.queue, active_run_id);
-  const manual_compaction = session.active_compaction?.trigger.type === 'manual' ? session.active_compaction : null;
-  const compaction_command_pending = store.pending_compaction_session_id === session.session_id;
+  const queue_presentation = queuePresentation(effective_queue, active_run_id);
+  const manual_compaction = !is_template_view && session.active_compaction?.trigger.type === 'manual' ? session.active_compaction : null;
+  const compaction_command_pending = Boolean(session_id) && store.pending_compaction_session_id === session_id;
   const unavailable_attachment = Boolean(edit?.attachments.some(item => item.attachment_id && item.state === 'failed'));
   const edit_can_send = Boolean(edit && connected && application?.capabilities.user_message_edit
     && !edit_locked && !edit_stale && !edit_busy && !editor.busyTarget && !unavailable_attachment && !mcp_check_pending && !mcp_issue
@@ -306,6 +355,17 @@ const SessionComposerDock = observer(function SessionComposerDock({
     && (draft.trim() || attachment_flow.attachments.length || quotes.length));
   // 窗口占用由 Runtime 根据当前有效上下文计算，不能用旧 step 或累计用量取最大值。
   const context_usage = session_view?.usage.context ?? null;
+
+  async function resolveTargetSessionId(): Promise<SessionId | null> {
+    if (session_id) return session_id;
+    if (!ensure_session) return null;
+    setMaterializing(true);
+    try {
+      return await ensure_session();
+    } finally {
+      setMaterializing(false);
+    }
+  }
 
   async function submitCompaction() {
     if (draft.trim() !== '/compact') {
@@ -316,19 +376,25 @@ const SessionComposerDock = observer(function SessionComposerDock({
       store.showInteractionError('/compact 必须单独使用，请先移除附件、引用和标签。');
       return;
     }
+    const target_session_id = await resolveTargetSessionId();
+    if (!target_session_id) return;
+    const target_view = store.projection.session_views.get(target_session_id);
+    const target_session = target_view?.session;
     if (
+      !target_view ||
+      !target_session ||
       active_run_id ||
-      session!.queued_input_count > 0 ||
-      session!.pending_approval_count > 0 ||
-      session!.active_child_count > 0 ||
-      session!.active_compaction ||
+      target_session.queued_input_count > 0 ||
+      target_session.pending_approval_count > 0 ||
+      target_session.active_child_count > 0 ||
+      target_session.active_compaction ||
       compaction_command_pending ||
       store.pending_session_action
     ) {
       store.showInteractionError('当前会话正忙，暂时不能压缩上下文。');
       return;
     }
-    await store.compactSession(session!.session_id, session_view!.conversation_generation);
+    await store.compactSession(target_session_id, target_view.conversation_generation);
   }
 
   async function submitDraft(value = draft, intervene = false) {
@@ -353,7 +419,9 @@ const SessionComposerDock = observer(function SessionComposerDock({
         store.showInteractionError('刷新指令不能同时携带附件、引用或标签，请先移除这些内容');
         return;
       }
-      if (await store.submitSessionCommand(session!.session_id, control.command)) setDraft('');
+      const target_session_id = await resolveTargetSessionId();
+      if (!target_session_id) return;
+      if (await store.submitSessionCommand(target_session_id, control.command)) setDraft('');
       return;
     }
     if (value.trim() === '/compact') {
@@ -362,13 +430,14 @@ const SessionComposerDock = observer(function SessionComposerDock({
     }
     if (value.trim() === '/title') {
       setDraft('');
-      await store.generateSessionTitle(session!.session_id);
+      const target_session_id = await resolveTargetSessionId();
+      if (target_session_id) await store.generateSessionTitle(target_session_id);
       return;
     }
     if (
       (!value.trim() && attachment_flow.attachments.length === 0 && quotes.length === 0) ||
       model_required ||
-      store.composer_pending ||
+      session_busy ||
       attachment_flow.pending
     ) {
       return;
@@ -380,8 +449,12 @@ const SessionComposerDock = observer(function SessionComposerDock({
         return;
       }
     }
-    const attachment_ids = await attachment_flow.uploadAll(session!.session_id);
-    if (!attachment_ids || owner !== input_owner.current || editor.ordinaryKey !== ordinary_key) {
+    const target_session_id = await resolveTargetSessionId();
+    if (!target_session_id) {
+      return;
+    }
+    const attachment_ids = await attachment_flow.uploadAll(target_session_id);
+    if (!attachment_ids || owner !== input_owner.current || (!is_embedded && editor.ordinaryKey !== ordinary_key)) {
       return;
     }
     const mode = goal_armed ? 'start_goal' : 'normal';
@@ -393,11 +466,11 @@ const SessionComposerDock = observer(function SessionComposerDock({
       if (current.text === value && current.attachments === uploaded
         && current.skill === selected_skill && current.mcp === selected_mcp && !current.goal_armed) {
         editor.updateOrdinary(ordinary_key, { text: '', attachments: [], skill: null, mcp: null });
-        for (const quote of quotes) quote_store.remove(session!.session_id, quote.quote_id);
+        for (const quote of quotes) quote_store.remove(target_session_id, quote.quote_id);
       }
     };
     const args = [
-      session!.session_id,
+      target_session_id,
       value,
       session!.current_variant,
       attachment_ids,
@@ -417,7 +490,7 @@ const SessionComposerDock = observer(function SessionComposerDock({
       setSelectedSkill(null);
       setSelectedMcp(null);
       attachment_flow.clear();
-      store.composer_quotes.clear(session!.session_id);
+      store.composer_quotes.clear(target_session_id);
     }
   }
 
@@ -447,7 +520,9 @@ const SessionComposerDock = observer(function SessionComposerDock({
         store.showInteractionError(command.disabled_reason);
       } else if (draft.trim() === '/title') {
         setDraft('');
-        void store.generateSessionTitle(session!.session_id);
+        void resolveTargetSessionId().then((target_id) => {
+          if (target_id) void store.generateSessionTitle(target_id);
+        });
       } else {
         setDraft('/title');
         requestAnimationFrame(() => textarea_ref.current?.focus());
@@ -558,7 +633,7 @@ const SessionComposerDock = observer(function SessionComposerDock({
     }
   }
 
-  const goal = session_view.goal;
+  const goal = is_template_view ? null : session_view.goal;
   const compaction_cancels_from_primary = !edit && Boolean(manual_compaction?.cancellable);
   const has_composer_content = Boolean(draft.trim() || attachment_flow.attachments.length || quotes.length);
   const goal_stops_from_primary =
@@ -612,7 +687,7 @@ const SessionComposerDock = observer(function SessionComposerDock({
           action={{ label: '重试', onClick: () => void store.feedback.refresh(session_id) }}>
           无法读取问答状态：{store.feedback.errors.get(session_id)}
         </ComposerNotice>}
-        {!edit && !read_only && session_view.work_plan && session_view.work_plan.items.length > 0 && (
+        {!edit && !read_only && !is_template_view && session_view.work_plan && session_view.work_plan.items.length > 0 && (
           <TodoSummary
             on_open_change={(open) => updateActiveOverlay('todo', open)}
             open={active_overlay === 'todo'}
@@ -636,7 +711,7 @@ const SessionComposerDock = observer(function SessionComposerDock({
             {store.interaction_error}
           </ComposerNotice>
         )}
-        {store.session_notice?.session_id === session.session_id && (
+        {!is_template_view && store.session_notice?.session_id === session.session_id && (
           <ComposerNotice
             tone={store.session_notice.tone}
             action={
@@ -649,7 +724,7 @@ const SessionComposerDock = observer(function SessionComposerDock({
             {store.session_notice.message}
           </ComposerNotice>
         )}
-        {!edit && !read_only && session_view.title_generation?.trigger === 'manual' && (
+        {!edit && !read_only && !is_template_view && session_view.title_generation?.trigger === 'manual' && (
           <div className={styles.compaction_status} role="status">
             <span className={styles.loading_ring} />
             <strong>正在生成标题</strong>
@@ -692,7 +767,7 @@ const SessionComposerDock = observer(function SessionComposerDock({
           } : undefined}>
           {intervention.phase === 'submitting' && connected ? '正在介入…' : '正在确认…'}
         </ComposerNotice>}
-        {!edit && !read_only && session.active_compaction && (
+        {!edit && !read_only && !is_template_view && session.active_compaction && (
           <div className={styles.compaction_status} role="status">
             <span className={styles.loading_ring} />
             <strong>{compactionStatusLabel(session.active_compaction.trigger)}</strong>
@@ -746,7 +821,7 @@ const SessionComposerDock = observer(function SessionComposerDock({
         </div>
       ) : (
         <section className={composerStyles.surface} data-moki-composer-perch="true">
-          {!edit && session.proxy && (
+          {!edit && !is_template_view && session.proxy && (
             <div className={styles.proxy_takeover_hint}>当前由助理代理；发送消息后将由你接管并退出代理。</div>
           )}
           <SlashCommandMenu
@@ -842,13 +917,13 @@ const SessionComposerDock = observer(function SessionComposerDock({
               )}
             </div>
           )}
-          {!edit && !draft_intervening && <AppComposerDraftReceiver text={draft} has_other_content={has_composer_content} on_fill={setDraft} />}
+          {!is_embedded && !edit && !draft_intervening && <AppComposerDraftReceiver text={draft} has_other_content={has_composer_content} on_fill={setDraft} />}
           <ComposerTextarea
             aria-label={edit ? '编辑消息' : '输入消息'}
             readOnly={edit_locked || draft_intervening}
             disabled={
               !edit && (store.connection.state !== 'connected' ||
-              store.composer_pending ||
+              session_busy ||
               attachment_flow.pending ||
               Boolean(manual_compaction) ||
               compaction_command_pending)
@@ -872,7 +947,7 @@ const SessionComposerDock = observer(function SessionComposerDock({
               on_mcp={() => { setSkillPickerOpen(false); setMcpPickerOpen(true); }}
             /> : <ComposerAttachmentButton
               disabled={
-                  store.composer_pending ||
+                  session_busy ||
                   draft_intervening ||
                   attachment_flow.pending ||
                   Boolean(manual_compaction) ||
@@ -882,16 +957,22 @@ const SessionComposerDock = observer(function SessionComposerDock({
             />}
             <ExecutionSettingsPopover
               approval_mode={session.approval_mode}
-              disabled={edit_locked || store.composer_pending || Boolean(manual_compaction) || compaction_command_pending}
+              disabled={edit_locked || session_busy || Boolean(manual_compaction) || compaction_command_pending}
               initial_category={execution_initial_category}
-              on_approval_change={(mode) => store.setSessionApprovalMode(session.session_id, mode)}
+              on_approval_change={async (mode) => {
+                const target_id = await resolveTargetSessionId();
+                return target_id ? store.setSessionApprovalMode(target_id, mode) : false;
+              }}
               on_open_change={(open) => {
                 setShowHelp(false);
                 if (open) setInitialSettingsCategory(null);
                 updateActiveOverlay('execution', open);
               }}
               on_variant_change={async (next_variant) => {
-                if (!edit_key) return store.setSessionVariant(session.session_id, next_variant);
+                if (!edit_key) {
+                  const target_id = await resolveTargetSessionId();
+                  return target_id ? store.setSessionVariant(target_id, next_variant) : false;
+                }
                 editor.update(ordinary_key, edit_key, { variant: next_variant });
                 return true;
               }}
@@ -902,7 +983,7 @@ const SessionComposerDock = observer(function SessionComposerDock({
             <span className={styles.action_spacer} />
             <ContextUsageRing context={context_usage} />
             <ModelSettingsPopover
-              disabled={edit_locked || store.composer_pending || Boolean(manual_compaction) || compaction_command_pending}
+              disabled={edit_locked || session_busy || Boolean(manual_compaction) || compaction_command_pending}
               effort={session.reasoning_effort ?? null}
               effort_options={session_view.composer_capabilities.reasoning_effort_options}
               initial_category={model_initial_category}
@@ -913,8 +994,14 @@ const SessionComposerDock = observer(function SessionComposerDock({
               selection={session.model_selection}
               providers={application?.providers ?? []}
               model_switch_disabled_reason={is_idle_for_model ? undefined : '存在活动运行或排队输入时不能切换模型'}
-              on_effort_change={(effort) => store.setSessionReasoningEffort(session.session_id, effort)}
-              on_model_change={(selection) => store.setSessionModel(session.session_id, selection)}
+              on_effort_change={async (effort) => {
+                const target_id = await resolveTargetSessionId();
+                return target_id ? store.setSessionReasoningEffort(target_id, effort) : false;
+              }}
+              on_model_change={async (selection) => {
+                const target_id = await resolveTargetSessionId();
+                return target_id ? store.setSessionModel(target_id, selection) : false;
+              }}
               on_open_change={(open) => {
                 setShowHelp(false);
                 if (open) setInitialSettingsCategory(null);
@@ -929,10 +1016,10 @@ const SessionComposerDock = observer(function SessionComposerDock({
               action={primary_action}
               disabled={
                 edit ? !edit_can_send : (has_composer_content && Boolean(intervention)) ||
-                (store.composer_pending && !compaction_cancels_from_primary) ||
+                (session_busy && !compaction_cancels_from_primary) ||
                 attachment_flow.pending ||
                 !primary_action_available ||
-                store.pending_compaction_cancel_session_id === session.session_id ||
+                (Boolean(session_id) && store.pending_compaction_cancel_session_id === session_id) ||
                 (has_composer_content && model_required && !is_control_command && !compaction_cancels_from_primary)
               }
               onClick={() => {

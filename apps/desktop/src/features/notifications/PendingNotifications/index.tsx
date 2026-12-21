@@ -15,6 +15,7 @@ export const PendingNotifications = observer(function PendingNotifications() {
 
   async function open(target: NotificationTarget) {
     pending.dismissHint();
+    if (store.navigation?.main_pane_hidden) store.setMainPaneHidden?.(false);
     const opened = await store.notifications.activate(target);
     if (target.scope !== pending.scope) return;
     if (!opened) {

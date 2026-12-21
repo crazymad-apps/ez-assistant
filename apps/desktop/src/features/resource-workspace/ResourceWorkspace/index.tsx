@@ -1,6 +1,14 @@
 import { ApplicationPicker } from "../../mcp-apps/ApplicationPicker";
 import { observer } from "mobx-react-lite";
-import { useEffect, useRef, useState, type KeyboardEvent, type WheelEvent, type RefObject } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type RefObject,
+  type WheelEvent,
+} from "react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -10,6 +18,8 @@ import {
 import { Button } from "../../../components/Button";
 import { Icon, type IconName } from "../../../components/Icon";
 import { ContextPanel } from "../../context-panel/ContextPanel";
+import { PendingNotifications } from "../../notifications";
+import { SessionNavigation } from "../../sessions/SessionNavigation";
 import { useRootStore } from "../../../stores/RootStoreContext";
 import {
   CONTEXT_TAB_KEY,
@@ -30,7 +40,18 @@ export type ResourceWorkspaceMode = "inline" | "overlay" | "hidden";
 export const ResourceWorkspace = observer(function ResourceWorkspace(props: Readonly<{
   hidden?: boolean;
   mode?: ResourceWorkspaceMode;
+  pane_side?: "left" | "right" | "full";
+  pane_dragging?: boolean;
+  layout_revision?: string;
+  show_sidebar_navigation?: boolean;
+  can_swap_pane?: boolean;
+  main_pane_hidden?: boolean;
   on_close_overlay?: () => void;
+  on_toggle_left_sidebar?: () => void;
+  on_search_sessions?: () => void;
+  on_start_pane_drag?: (event: ReactPointerEvent<HTMLElement>) => void;
+  on_swap_pane?: () => void;
+  on_toggle_main_pane?: () => void;
   overlay_root_ref?: RefObject<HTMLDivElement | null>;
 }>) {
   const mode: ResourceWorkspaceMode = props.mode ?? (props.hidden ? "hidden" : "inline");
@@ -42,8 +63,14 @@ export const ResourceWorkspace = observer(function ResourceWorkspace(props: Read
   const viewports = useRef(new Map<string, HTMLDivElement>());
   const fallback_overlay = useRef<HTMLDivElement>(null);
   const active_browser_id = store.active_tab.type === "browser" ? store.active_tab.browserId : null;
-  useBrowserSurface(active_browser_id ? store.browsers.get(active_browser_id) : undefined, !is_hidden && root_store.reading_connection.state === "connected",
-    viewports, active_browser_id, props.overlay_root_ref ?? fallback_overlay);
+  useBrowserSurface(
+    active_browser_id ? store.browsers.get(active_browser_id) : undefined,
+    !is_hidden && !props.pane_dragging && root_store.reading_connection.state === "connected",
+    viewports,
+    active_browser_id,
+    props.overlay_root_ref ?? fallback_overlay,
+    props.layout_revision,
+  );
   const scope_key = root_store.reading_scope;
   const session_id = scope_key.startsWith("session:") ? scope_key.slice(8) : null;
   const draft_key = scope_key.startsWith("draft:") ? scope_key.slice(6) : null;
@@ -153,6 +180,7 @@ export const ResourceWorkspace = observer(function ResourceWorkspace(props: Read
       <aside className={styles.workspace} aria-label="资源栏" aria-hidden={is_hidden}
         aria-modal={is_overlay || undefined}
         data-overlay={is_overlay || undefined}
+        data-pane-side={is_overlay ? undefined : (props.pane_side ?? "right")}
         data-shell-open={is_overlay ? undefined : !is_hidden}
         data-shell-sidebar={is_overlay ? undefined : "right"}
         inert={is_hidden}
@@ -162,11 +190,45 @@ export const ResourceWorkspace = observer(function ResourceWorkspace(props: Read
         <Button size="small" variant="text" onClick={() => void root_store.connectReadingResources()}>重新连接</Button>
       </div>}
       <header className={styles.tab_bar} data-tauri-drag-region="deep">
+        {!is_overlay && props.show_sidebar_navigation && props.on_toggle_left_sidebar && props.on_search_sessions && (
+          <SessionNavigation
+            on_search={props.on_search_sessions}
+            on_toggle={props.on_toggle_left_sidebar}
+            sidebar_open={false}
+          />
+        )}
+        {!is_overlay && props.can_swap_pane && props.on_start_pane_drag && (
+          <button
+            aria-label="拖动工作台以互换左右位置"
+            className={styles.pane_drag_handle}
+            data-pane-drag-handle="workbench"
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                props.on_swap_pane?.();
+              }
+            }}
+            onMouseDown={(event) => event.stopPropagation()}
+            onPointerDown={props.on_start_pane_drag}
+            title="拖动可互换工作台与主对话左右位置（⌘⌥\）"
+            type="button"
+          >
+            <Icon name="grip-vertical" size={14} />
+          </button>
+        )}
         <div aria-label="资源标签" className={styles.tab_scroller} onWheel={handleTabWheel} role="tablist">
           {store.tabs.map((tab) => {
             const key = resourceTabKey(tab);
             const app = tab.type === "app" ? store.apps.get(tab.appId) : undefined;
-            const title = tab.type === "app" ? app?.title ?? "应用" : tab.type === "browser" ? store.browsers.get(tab.browserId)?.title ?? resourceTabTitle(tab) : tab.type === "terminal" ? store.terminals.get(tab.terminalId)?.title ?? resourceTabTitle(tab) : resourceTabTitle(tab);
+            const title = tab.type === "app"
+              ? app?.title ?? "应用"
+              : tab.type === "side_chat"
+                ? store.side_chats.get(tab.tabId)?.title ?? resourceTabTitle(tab)
+                : tab.type === "browser"
+                  ? store.browsers.get(tab.browserId)?.title ?? resourceTabTitle(tab)
+                  : tab.type === "terminal"
+                    ? store.terminals.get(tab.terminalId)?.title ?? resourceTabTitle(tab)
+                    : resourceTabTitle(tab);
             const app_icon = app?.icon_data_url;
             const active = store.active_tab_key === key;
             const shell = tab.type === "terminal" ? store.terminals.get(tab.terminalId)?.shell_kind : null;
@@ -223,6 +285,17 @@ export const ResourceWorkspace = observer(function ResourceWorkspace(props: Read
             );
           })}
         </div>
+        <Button
+          aria-label="打开新标签页"
+          className={styles.add_menu}
+          iconOnly
+          onClick={() => store.openNewTab(owner)}
+          size="small"
+          title="新建标签页（Side chat / 文件 / 终端 / 搜索）"
+          variant="text"
+        >
+          <Icon name="plus" size={16} />
+        </Button>
         {supportsNativeResourceMenu() ? <ResourceAddMenu
           workspace_available={workspace_available}
           terminal_available={terminal_available}
@@ -236,9 +309,15 @@ export const ResourceWorkspace = observer(function ResourceWorkspace(props: Read
           on_error={(failure) => root_store.showInteractionError(String(failure))}
         /> : <DropdownMenu className={styles.add_menu} key={owner.id}>
           <DropdownMenuTrigger aria-label="新建资源标签" iconOnly variant="text">
-            <Icon name="plus" size={17} />
+            <Icon name="more" size={16} />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" aria-label="新建资源标签">
+            <ResourceMenuItem
+              disabled={!connected}
+              icon="message"
+              label="Side chat"
+              on_select={() => { root_store.openSubordinateSideChat(); }}
+            />
             <ResourceMenuItem
               disabled={!workspace_available}
               icon="folder"
@@ -250,6 +329,49 @@ export const ResourceWorkspace = observer(function ResourceWorkspace(props: Read
             <ResourceMenuItem disabled={!desktop_available} icon="desktop" label="远程桌面" on_select={openDesktop} />
           </DropdownMenuContent>
         </DropdownMenu>}
+        {!is_overlay && props.main_pane_hidden && (
+          <PendingNotifications key={root_store.pending_notifications.scope} />
+        )}
+        {!is_overlay && props.can_swap_pane && props.on_swap_pane && (
+          <Button
+            aria-label="互换主对话与工作台位置"
+            className={styles.layout_action}
+            iconOnly
+            onClick={props.on_swap_pane}
+            size="small"
+            title="互换主对话与工作台左右位置（⌘⌥\）"
+            variant="text"
+          >
+            <Icon name="swap-horizontal" size={15} />
+          </Button>
+        )}
+        {!is_overlay && props.on_toggle_main_pane && (
+          props.main_pane_hidden ? (
+            <Button
+              aria-label="显示主对话"
+              className={styles.restore_main_pane}
+              onClick={props.on_toggle_main_pane}
+              size="small"
+              title="恢复显示主对话区（⌘⇧\）"
+              variant="text"
+            >
+              <Icon name="minimize-pane" size={14} />
+              <span>显示主对话</span>
+            </Button>
+          ) : (
+            <Button
+              aria-label="暂时隐藏主对话"
+              className={styles.layout_action}
+              iconOnly
+              onClick={props.on_toggle_main_pane}
+              size="small"
+              title="暂时隐藏主对话，工作台全宽显示（⌘⇧\）"
+              variant="text"
+            >
+              <Icon name="maximize-pane" size={15} />
+            </Button>
+          )
+        )}
         {is_overlay && props.on_close_overlay && (
           <Button
             aria-label="收起资源栏"
@@ -275,7 +397,18 @@ export const ResourceWorkspace = observer(function ResourceWorkspace(props: Read
           return <section className={styles.tab_panel} hidden={!active} key={page.key}
             aria-labelledby={active ? `resource-tab-${encodeURIComponent(key)}` : undefined}
             id={tabPanelId(page.key)} role="tabpanel">
-            <ResourcePage page={page} active={active && !is_hidden} viewports={viewports} />
+            <ResourcePage
+              page={page}
+              active={active && !is_hidden}
+              viewports={viewports}
+              workspace_available={workspace_available}
+              terminal_available={terminal_available}
+              desktop_available={desktop_available}
+              app_available={connected}
+              on_open_terminal={openTerminal}
+              on_open_app={() => setAppPicker(true)}
+              on_open_desktop={openDesktop}
+            />
           </section>;
         })}
       </div>}
@@ -316,6 +449,8 @@ function AppTabIcon({ src }: { src: string }) {
 function tabIcon(tab: ResourceTab): IconName {
   switch (tab.type) {
     case "context": return "sidebar-right";
+    case "new_tab": return "plus";
+    case "side_chat": return "message";
     case "workspace": return "folder";
     case "text":
     case "markdown": return "file";

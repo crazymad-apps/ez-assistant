@@ -31,12 +31,16 @@ import {
 } from "../../native-bridge/desktopLifecycle";
 import { useRootStore } from "../../stores/RootStoreContext";
 import {
+  CONVERSATION_MIN_WIDTH,
   LEFT_SIDEBAR_DEFAULT_WIDTH,
   LEFT_SIDEBAR_MIN_WIDTH,
   RIGHT_SIDEBAR_MIN_WIDTH,
+  type WorkspacePaneOrder,
 } from "../../stores/NavigationStore";
 import { ChildTaskSubheader } from "./ChildTaskSubheader";
 import { SessionHeader } from "./SessionHeader";
+import { usePaneSwapDrag } from "./usePaneSwapDrag";
+import { Icon } from "../../components/Icon";
 import styles from "./index.module.scss";
 
 export const AppShell = observer(function AppShell() {
@@ -54,6 +58,7 @@ export const AppShell = observer(function AppShell() {
   const workspace_editor_presence = usePresence(store.workspace_editor !== null, 120);
   const retained_workspace_editor_ref = useRef(store.workspace_editor);
   const overlay_root_ref = useRef<HTMLDivElement>(null);
+  const app_body_ref = useRef<HTMLDivElement>(null);
   if (store.workspace_editor) retained_workspace_editor_ref.current = store.workspace_editor;
 
   useEffect(() => {
@@ -158,12 +163,52 @@ export const AppShell = observer(function AppShell() {
     store.plugin_operations.consumeNotification(pending_plugin_notice.id);
   }, [pending_plugin_notice, show_message, store]);
   const sidebar_expanded = navigation.effective_left_sidebar_open;
+  const workbench_inline = resource_workspace_mode === "inline";
+  const main_pane_hidden = !assistant_mode && !right_slot_hidden && navigation.effective_main_pane_hidden;
+  const can_swap_panes = !assistant_mode && !right_slot_hidden && workbench_inline && !main_pane_hidden;
+  const pane_order: WorkspacePaneOrder = can_swap_panes ? navigation.pane_order : "chat-first";
+  const workbench_is_leftmost = workbench_inline && (main_pane_hidden || pane_order === "workbench-first");
+  const chat_is_leftmost = !main_pane_hidden && !workbench_is_leftmost;
+  const left_offset_px = sidebar_expanded ? navigation.effective_left_sidebar_width : 0;
+  const { drag_state: pane_drag, startPaneDrag } = usePaneSwapDrag({
+    enabled: can_swap_panes,
+    pane_order,
+    app_body_ref,
+    left_offset_px,
+    on_commit_order: (order) => store.setPaneOrder(order),
+  });
   const can_moki_wander = sidebar_expanded
     && !assistant_settings
+    && !main_pane_hidden
+    && !pane_drag
     && !store.settings.is_open
     && !search_dialog_open
     && !store.directory_picker
     && !store.workspace_editor;
+
+  useEffect(() => {
+    if (assistant_mode || assistant_settings || schedules_open) return;
+    function handleLayoutShortcut(event: KeyboardEvent) {
+      if (store.settings.is_open || search_dialog_open || store.directory_picker || store.workspace_editor) return;
+      if (!(event.metaKey || event.ctrlKey) || event.code !== "Backslash") return;
+      if (event.shiftKey && !event.altKey) {
+        event.preventDefault();
+        store.toggleMainPaneHidden();
+      } else if (event.altKey && !event.shiftKey && can_swap_panes) {
+        event.preventDefault();
+        store.swapPaneOrder();
+      }
+    }
+    window.addEventListener("keydown", handleLayoutShortcut);
+    return () => window.removeEventListener("keydown", handleLayoutShortcut);
+  }, [assistant_mode, assistant_settings, schedules_open, search_dialog_open, can_swap_panes, store]);
+
+  const workbench_pane_side: "left" | "right" | "full" = main_pane_hidden
+    ? "full"
+    : pane_order === "workbench-first"
+      ? "left"
+      : "right";
+  const browser_layout_revision = `${pane_order}:${main_pane_hidden}:${sidebar_expanded}:${navigation.effective_left_sidebar_width}:${navigation.effective_right_sidebar_width}:${pane_drag !== null}`;
   const assistant_debug = store.assistants.debug_open && store.assistants.debug_switch.enabled;
   function assistantMiddle() {
     if (group_selected) return <GroupView />;
@@ -176,13 +221,16 @@ export const AppShell = observer(function AppShell() {
       className={styles.app_shell}
       data-left-sidebar={sidebar_expanded}
       data-right-sidebar={right_slot_open}
+      data-pane-order={pane_order}
+      data-main-pane-hidden={main_pane_hidden}
       data-platform={desktop_platform}
       style={{
         "--ez-left-sidebar-width": `${navigation.left_sidebar_width}px`,
         "--ez-right-sidebar-width": `${navigation.effective_right_sidebar_width}px`,
+        "--ez-pane-region-left": `${left_offset_px}px`,
       } as CSSProperties}
     >
-      <div className={styles.app_body}>
+      <div className={styles.app_body} ref={app_body_ref}>
         {assistant_settings ? <AssistantSettingsPage
           key={assistant_settings.kind === "edit" ? `edit:${assistant_settings.id}` : `create:${assistant_settings.agent?.name ?? ""}`}
           target={assistant_settings}
@@ -199,9 +247,26 @@ export const AppShell = observer(function AppShell() {
         {!assistant_settings && sidebar_expanded && <SidebarResizeHandle side="left" />}
         {!assistant_settings && (schedules_open ? <SchedulesPage sidebar_open={sidebar_expanded}
           on_toggle_sidebar={() => store.toggleLeftSidebar()} on_close={() => setSchedulesOpen(false)} /> :
-          assistant_mode ? assistantMiddle() : <section className={styles.conversation_area} data-conversation-area data-new-session={store.navigation.selected_draft_key !== null}>
+          assistant_mode ? assistantMiddle() : <section
+            aria-hidden={main_pane_hidden || undefined}
+            className={styles.conversation_area}
+            data-conversation-area
+            data-main-pane-hidden={main_pane_hidden}
+            data-new-session={store.navigation.selected_draft_key !== null}
+            inert={main_pane_hidden}
+          >
           <div className={styles.conversation_headers} data-tauri-drag-region="deep">
-            <SessionHeader on_search={() => setSearchDialogOpen(true)} on_toggle_sidebar={() => store.toggleLeftSidebar()} session={session} sidebar_open={sidebar_expanded} />
+            <SessionHeader
+              can_hide_main_pane={!right_slot_hidden}
+              can_swap_pane={can_swap_panes}
+              on_search={() => setSearchDialogOpen(true)}
+              on_start_pane_drag={(event) => startPaneDrag("chat", event)}
+              on_toggle_sidebar={() => store.toggleLeftSidebar()}
+              pane_order={pane_order}
+              session={session}
+              show_sidebar_navigation={!sidebar_expanded && chat_is_leftmost}
+              sidebar_open={sidebar_expanded}
+            />
             <ChildTaskSubheader />
           </div>
           <div className={styles.connection_notice}>
@@ -226,7 +291,14 @@ export const AppShell = observer(function AppShell() {
             {<ComposerDock key={navigation.target_device ?? "local"} read_only={store.navigation.selected_child_task_id !== null} />}
           </div>
         </section>)}
-        {right_slot_open && <SidebarResizeHandle side="right" label={assistant_mode ? "助理信息栏" : undefined} />}
+        {right_slot_open && !main_pane_hidden && (
+          <SidebarResizeHandle
+            label={assistant_mode ? "助理信息栏" : undefined}
+            on_collapse_main_pane={!assistant_mode && !right_slot_hidden ? () => store.setMainPaneHidden(true) : undefined}
+            side="right"
+            swapped={pane_order === "workbench-first"}
+          />
+        )}
         {assistant_mode && !right_slot_hidden && active_group && (
           <GroupInfoPanel key={active_group.group_id} group={active_group} mode={assistant_panel_mode} />
         )}
@@ -237,7 +309,62 @@ export const AppShell = observer(function AppShell() {
             mode={assistant_panel_mode}
           />
         )}
-        {<ResourceWorkspace key={store.reading_device ?? "local"} mode={resource_workspace_mode} on_close_overlay={() => store.closeRightSidebarOverlay()} overlay_root_ref={overlay_root_ref} />}
+        {<ResourceWorkspace
+          can_swap_pane={can_swap_panes}
+          key={store.reading_device ?? "local"}
+          layout_revision={browser_layout_revision}
+          main_pane_hidden={main_pane_hidden}
+          mode={resource_workspace_mode}
+          on_close_overlay={() => store.closeRightSidebarOverlay()}
+          on_search_sessions={() => { setSchedulesOpen(false); setSearchDialogOpen(true); }}
+          on_start_pane_drag={(event) => startPaneDrag("workbench", event)}
+          on_swap_pane={() => store.swapPaneOrder()}
+          on_toggle_left_sidebar={() => store.toggleLeftSidebar()}
+          on_toggle_main_pane={() => store.toggleMainPaneHidden()}
+          overlay_root_ref={overlay_root_ref}
+          pane_dragging={pane_drag !== null}
+          pane_side={workbench_pane_side}
+          show_sidebar_navigation={!sidebar_expanded && workbench_is_leftmost}
+        />}
+        {pane_drag && (
+          <div aria-hidden="true" className={styles.pane_drag_overlay} data-pane-drag-overlay>
+            <div
+              className={styles.pane_drop_zone}
+              data-active={pane_drag.target_side === "left"}
+              data-side="left"
+              data-swap={pane_drag.target_side === "left" && pane_drag.will_swap}
+            >
+              {pane_drag.target_side === "left" && (
+                <span className={styles.pane_drop_hint}>
+                  {pane_drag.will_swap
+                    ? `松手将「${pane_drag.source === "workbench" ? "工作台" : "主对话"}」移至左侧`
+                    : "保持当前位置"}
+                </span>
+              )}
+            </div>
+            <div
+              className={styles.pane_drop_zone}
+              data-active={pane_drag.target_side === "right"}
+              data-side="right"
+              data-swap={pane_drag.target_side === "right" && pane_drag.will_swap}
+            >
+              {pane_drag.target_side === "right" && (
+                <span className={styles.pane_drop_hint}>
+                  {pane_drag.will_swap
+                    ? `松手将「${pane_drag.source === "workbench" ? "工作台" : "主对话"}」移至右侧`
+                    : "保持当前位置"}
+                </span>
+              )}
+            </div>
+            <div
+              className={styles.pane_drag_ghost}
+              style={{ transform: `translate3d(${Math.round(pane_drag.pointer_x + 14)}px, ${Math.round(pane_drag.pointer_y + 14)}px, 0)` }}
+            >
+              <Icon name="grip-vertical" size={14} />
+              <span>{pane_drag.source === "workbench" ? "资源工作台" : "主对话区"}</span>
+            </div>
+          </div>
+        )}
       </div>
       <div className={styles.window_controls} data-app-title-bar>
         <DesktopWindowControls />
@@ -264,9 +391,13 @@ export const AppShell = observer(function AppShell() {
   );
 });
 
+const MAIN_PANE_COLLAPSE_THRESHOLD_PX = 240;
+
 const SidebarResizeHandle = observer(function SidebarResizeHandle(props: Readonly<{
   side: "left" | "right";
   label?: string;
+  swapped?: boolean;
+  on_collapse_main_pane?: () => void;
 }>) {
   const store = useRootStore();
   const navigation = store.navigation;
@@ -276,7 +407,9 @@ const SidebarResizeHandle = observer(function SidebarResizeHandle(props: Readonl
     start_x: number;
     start_width: number;
   }> | null>(null);
+  const collapse_armed_ref = useRef(false);
   const [dragging, setDragging] = useState(false);
+  const [collapse_armed, setCollapseArmed] = useState(false);
   const [announcement, setAnnouncement] = useState("");
   const width = props.side === "left" ? navigation.effective_left_sidebar_width : navigation.effective_right_sidebar_width;
   const minimum = props.side === "left" ? LEFT_SIDEBAR_MIN_WIDTH : RIGHT_SIDEBAR_MIN_WIDTH;
@@ -284,6 +417,8 @@ const SidebarResizeHandle = observer(function SidebarResizeHandle(props: Readonl
     ? navigation.left_sidebar_current_max_width
     : navigation.right_sidebar_current_max_width;
   const label = props.label ?? (props.side === "left" ? "会话栏" : "资源栏");
+  // 左栏或已互换至左侧的工作台向右拖加宽 (+1)；默认位于右侧的工作台向左拖加宽 (-1)。
+  const direction = props.side === "left" || props.swapped ? 1 : -1;
 
   function announce(next_width: number) {
     setAnnouncement(`${label}宽度 ${Math.round(next_width)} 像素`);
@@ -292,12 +427,22 @@ const SidebarResizeHandle = observer(function SidebarResizeHandle(props: Readonl
   function finishDrag() {
     const drag = drag_ref.current;
     if (!drag) return;
+    const should_collapse = collapse_armed_ref.current;
     drag_ref.current = null;
+    collapse_armed_ref.current = false;
     setDragging(false);
+    setCollapseArmed(false);
     delete document.documentElement.dataset.sidebarResizing;
     const handle = handle_ref.current;
-    if (handle?.hasPointerCapture(drag.pointer_id)) {
-      handle.releasePointerCapture(drag.pointer_id);
+    if (handle?.hasPointerCapture?.(drag.pointer_id)) {
+      handle.releasePointerCapture?.(drag.pointer_id);
+    }
+    if (should_collapse && props.on_collapse_main_pane) {
+      // 隐藏主对话前把分割宽度复原到拖动前，便于稍后点「显示主对话」恢复原有比例。
+      store.setSidebarWidth("right", drag.start_width, false);
+      props.on_collapse_main_pane();
+      setAnnouncement("已暂时隐藏主对话区");
+      return;
     }
     const next_width = props.side === "left"
       ? navigation.left_sidebar_width
@@ -316,16 +461,29 @@ const SidebarResizeHandle = observer(function SidebarResizeHandle(props: Readonl
     const drag = drag_ref.current;
     if (!drag) return;
     drag_ref.current = null;
+    collapse_armed_ref.current = false;
     delete document.documentElement.dataset.sidebarResizing;
     const handle = handle_ref.current;
-    if (handle?.hasPointerCapture(drag.pointer_id)) handle.releasePointerCapture(drag.pointer_id);
+    if (handle?.hasPointerCapture?.(drag.pointer_id)) handle.releasePointerCapture?.(drag.pointer_id);
   }, []);
 
   function updateFromPointer(client_x: number) {
     const drag = drag_ref.current;
     if (!drag) return;
     const delta = client_x - drag.start_x;
-    store.setSidebarWidth(props.side, drag.start_width + (props.side === "left" ? delta : -delta));
+    const raw_width = drag.start_width + direction * delta;
+    if (props.side === "right" && props.on_collapse_main_pane) {
+      const left_width = navigation.effective_left_sidebar_open ? navigation.effective_left_sidebar_width : 0;
+      const available = navigation.viewport_width - left_width;
+      const implied_chat_width = available - raw_width;
+      const armed = available >= CONVERSATION_MIN_WIDTH + RIGHT_SIDEBAR_MIN_WIDTH
+        && implied_chat_width < MAIN_PANE_COLLAPSE_THRESHOLD_PX;
+      if (armed !== collapse_armed_ref.current) {
+        collapse_armed_ref.current = armed;
+        setCollapseArmed(armed);
+      }
+    }
+    store.setSidebarWidth(props.side, raw_width);
   }
 
   function updateFromKeyboard(event: React.KeyboardEvent<HTMLDivElement>) {
@@ -333,8 +491,8 @@ const SidebarResizeHandle = observer(function SidebarResizeHandle(props: Readonl
     let next_width: number | null = null;
     if (event.key === "Home") next_width = minimum;
     if (event.key === "End") next_width = maximum;
-    if (event.key === "ArrowLeft") next_width = width + (props.side === "left" ? -step : step);
-    if (event.key === "ArrowRight") next_width = width + (props.side === "left" ? step : -step);
+    if (event.key === "ArrowLeft") next_width = width - direction * step;
+    if (event.key === "ArrowRight") next_width = width + direction * step;
     if (next_width === null) return;
     event.preventDefault();
     store.setSidebarWidth(props.side, next_width, true);
@@ -350,8 +508,10 @@ const SidebarResizeHandle = observer(function SidebarResizeHandle(props: Readonl
         aria-valuemin={minimum}
         aria-valuenow={width}
         className={styles.sidebar_resize_handle}
+        data-collapse-armed={collapse_armed || undefined}
         data-dragging={dragging}
         data-side={props.side}
+        data-swapped={props.swapped || undefined}
         onDoubleClick={() => {
           store.resetSidebarWidth(props.side);
           announce(props.side === "left" ? LEFT_SIDEBAR_DEFAULT_WIDTH : navigation.effective_right_sidebar_width);
@@ -362,8 +522,10 @@ const SidebarResizeHandle = observer(function SidebarResizeHandle(props: Readonl
         onPointerDown={(event) => {
           if (event.button !== 0) return;
           event.preventDefault();
+          collapse_armed_ref.current = false;
+          setCollapseArmed(false);
           drag_ref.current = { pointer_id: event.pointerId, start_x: event.clientX, start_width: width };
-          event.currentTarget.setPointerCapture(event.pointerId);
+          event.currentTarget.setPointerCapture?.(event.pointerId);
           document.documentElement.dataset.sidebarResizing = props.side;
           setDragging(true);
         }}
@@ -372,7 +534,11 @@ const SidebarResizeHandle = observer(function SidebarResizeHandle(props: Readonl
         ref={handle_ref}
         role="separator"
         tabIndex={0}
-      />
+      >
+        {collapse_armed && (
+          <span aria-hidden="true" className={styles.collapse_snap_hint}>松手隐藏主对话</span>
+        )}
+      </div>
       <span aria-live="polite" className={styles.sr_only} role="status">{announcement}</span>
     </>
   );

@@ -9,6 +9,7 @@ import type {
   ConversationOwner,
   MessageId,
   QuotedTextSnapshot,
+  SessionId,
   ToolFileReference,
   ToolCallId,
   UserMessageSnapshot,
@@ -52,12 +53,25 @@ import { useOutputFollow } from "./useOutputFollow";
 
 const BOTTOM_THRESHOLD = 72;
 
-export const ConversationView = observer(function ConversationView({ navigation_slot }: Readonly<{
+export const ConversationView = observer(function ConversationView({
+  navigation_slot,
+  session_id: explicit_session_id,
+  collapse_inherited = false,
+  empty_override,
+}: Readonly<{
   navigation_slot?: HTMLDivElement | null;
+  session_id?: SessionId | null;
+  /** 副对话模式下默认折叠继承自父会话的 pre-fork 上下文，点击可随时展开。 */
+  collapse_inherited?: boolean;
+  /** 传入 null 时隐藏空白占位提示，保持干净空白画布。 */
+  empty_override?: Readonly<{ title: string; detail: string }> | null;
 }>) {
   const store = useRootStore();
-  const session_id = store.navigation.selected_session_id;
-  const child_task_id = store.navigation.selected_child_task_id;
+  const is_embedded = explicit_session_id !== undefined;
+  const session_id = is_embedded ? explicit_session_id : store.navigation.selected_session_id;
+  const child_task_id = is_embedded ? null : store.navigation.selected_child_task_id;
+  const embedded_reading_ref = useRef<import("../../../stores/NavigationStore").ConversationReadingPosition | undefined>(undefined);
+  const [inherited_expanded, setInheritedExpanded] = useState(false);
   const history = child_task_id && session_id
     ? store.projection.child_conversation_histories.get(childKey(session_id, child_task_id))
     : session_id ? store.projection.conversation_histories.get(session_id) : undefined;
@@ -83,21 +97,30 @@ export const ConversationView = observer(function ConversationView({ navigation_
   const follow = useOutputFollow({
     scroll: scroll_ref,
     content: message_list_ref,
-    identity: `${session_id}:${child_task_id}:${store.navigation.conversation_history_index}:${history?.generation}`,
+    identity: is_embedded
+      ? `embedded:${session_id}:${history?.generation}`
+      : `${session_id}:${child_task_id}:${store.navigation.conversation_history_index}:${history?.generation}`,
     active: Boolean(history && (history.items.length > 0 || live_run || child_view)),
     restore: () => {
+      if (is_embedded) return embedded_reading_ref.current;
       const location = store.navigation.current_conversation_location;
       if (location?.session_id !== session_id || location.child_task_id !== child_task_id) return undefined;
       if (location.reading_generation === history?.generation) return location.reading;
       return location.reading?.anchor ? { ...location.reading, top: 0 } : undefined;
     },
-    recoverAnchor: (message_id) => session_id
-      ? store.restoreReadingAnchor(session_id, child_task_id, message_id) : Promise.resolve(false),
+    recoverAnchor: is_embedded
+      ? undefined
+      : (message_id) => session_id
+        ? store.restoreReadingAnchor(session_id, child_task_id, message_id) : Promise.resolve(false),
     onUserScroll: node => { if (node.scrollTop < 160) void loadPrevious(); },
     save: (position) => {
-      const location = store.navigation.current_conversation_location;
-      if (history && location?.session_id === session_id && location.child_task_id === child_task_id) {
-        store.navigation.updateReadingPosition(position, history.generation);
+      if (is_embedded) {
+        embedded_reading_ref.current = position;
+      } else {
+        const location = store.navigation.current_conversation_location;
+        if (history && location?.session_id === session_id && location.child_task_id === child_task_id) {
+          store.navigation.updateReadingPosition(position, history.generation);
+        }
       }
       const node = scroll_ref.current;
       setShowScrollBottom(Boolean(node && node.scrollHeight - node.scrollTop - node.clientHeight > BOTTOM_THRESHOLD));
@@ -126,31 +149,48 @@ export const ConversationView = observer(function ConversationView({ navigation_
   const selection_presence = usePresence(selection_action !== null, 90);
   const retained_selection_action_ref = useRef(selection_action);
   if (selection_action) retained_selection_action_ref.current = selection_action;
-  const conversation_rows = useMemo(
+  const { inherited_rows, inherited_count, conversation_rows } = useMemo(
     () => {
       const items = history?.items ?? [];
+      if (collapse_inherited) {
+        const inherited_items = items.filter((item) => "inherited" in item && Boolean(item.inherited));
+        const own_items = items.filter((item) => !("inherited" in item && Boolean(item.inherited)));
+        const visible_own = receipts ? [...own_items, ...receipts.map((receipt) => receipt.message)] : own_items;
+        return {
+          // 继承历史默认折叠时不执行分组计算，避免长会话每次流式刷新都重建上百条旧消息。
+          inherited_rows: inherited_expanded && inherited_items.length > 0
+            ? groupConversationTurns(inherited_items, false)
+            : [],
+          inherited_count: inherited_items.length,
+          conversation_rows: attachLiveTurn(groupConversationTurns(visible_own, false), live_run, null),
+        };
+      }
       const visible = receipts ? [...items, ...receipts.map(receipt => receipt.message)] : items;
-      return attachLiveTurn(groupConversationTurns(visible, child_task_id !== null), live_run, child_task_id);
+      return {
+        inherited_rows: [] as readonly ConversationRow[],
+        inherited_count: 0,
+        conversation_rows: attachLiveTurn(groupConversationTurns(visible, child_task_id !== null), live_run, child_task_id),
+      };
     },
-    [child_task_id, history?.items, live_run, receipts],
+    [child_task_id, collapse_inherited, history?.items, inherited_expanded, live_run, receipts],
   );
 
   let owner: ConversationOwner | null = history?.owner ?? null;
   if (!owner && session_id) owner = child_task_id
     ? { type: "child_task", session_id, child_task_id }
     : { type: "main_session", session_id };
-  let reveal_message_id = store.navigation.conversation_anchor_message_id;
-  const focus_target = store.transient_focus.target;
+  let reveal_message_id = is_embedded ? null : store.navigation.conversation_anchor_message_id;
+  const focus_target = is_embedded ? null : store.transient_focus.target;
   if (focus_target && owner && sameConversationOwner(focus_target.owner, owner)
     && focus_target.generation === history?.generation) reveal_message_id = focus_target.message_id;
   const session = store.projection.sessionSummary(session_id);
   const session_view = session_id ? store.projection.session_views.get(session_id) : undefined;
   const editor = store.history_edit;
-  const edit_target = !child_task_id ? editor.draft?.message_id : undefined;
+  const edit_target = !is_embedded && !child_task_id ? editor.draft?.message_id : undefined;
   const active_session_run = session_id && store.live_execution.activeRunId(session_id,
     receipts?.at(-1)?.run.run_id ?? session_view?.session.active_run_id ?? session?.active_run_id ?? null);
-  const show_edit = !active_session_run;
-  const switch_target = editor.switchTarget;
+  const show_edit = !is_embedded && !active_session_run;
+  const switch_target = is_embedded ? null : editor.switchTarget;
   const child_task_items = session_id
     ? mergeChildTaskItems(
         [...(history?.child_tasks ?? []), ...(session_view?.child_tasks ?? [])],
@@ -197,6 +237,7 @@ export const ConversationView = observer(function ConversationView({ navigation_
   }, []);
 
   useLayoutEffect(() => {
+    if (is_embedded) return;
     const message_id = store.navigation.conversation_anchor_message_id;
     const node = scroll_ref.current;
     if (!message_id || !node) {
@@ -240,14 +281,18 @@ export const ConversationView = observer(function ConversationView({ navigation_
       expected_quote_scroll_top !== null
       && Math.abs(node.scrollTop - expected_quote_scroll_top) < 1
     );
-    store.navigation.updateCurrentScrollOffset(node.scrollTop);
+    if (!is_embedded) {
+      store.navigation.updateCurrentScrollOffset(node.scrollTop);
+    }
     updateScrollState(node);
     if (is_quote_positioning_scroll) {
       return;
     }
     setSelectionAction(null);
-    store.transient_focus.clear();
-  }, [store.navigation, updateScrollState]);
+    if (!is_embedded) {
+      store.transient_focus.clear();
+    }
+  }, [is_embedded, store.navigation, updateScrollState]);
 
   const captureSelection = useCallback(() => {
     if (!session_id || !owner || !history) return;
@@ -361,6 +406,7 @@ export const ConversationView = observer(function ConversationView({ navigation_
   }, [store.composer_pending]);
 
   useLayoutEffect(() => {
+    if (is_embedded) return;
     const target = store.transient_focus.target;
     const node = scroll_ref.current;
     if (!target || !node || !owner || !sameConversationOwner(target.owner, owner)) return;
@@ -495,6 +541,7 @@ export const ConversationView = observer(function ConversationView({ navigation_
 
   useEffect(() => {
     setSummaryExpanded(false);
+    setInheritedExpanded(false);
     setAttachmentMenu(null);
   }, [history?.generation, session_id]);
 
@@ -591,7 +638,7 @@ export const ConversationView = observer(function ConversationView({ navigation_
                   ? (item) => void store.openChildTask(session_id, item.task.child_task_id)
                   : undefined}
                 onFork={setForkPoint}
-                show_fork={session?.role !== "controller"}
+                show_fork={!is_embedded && session?.role !== "controller"}
                 onLiveToolClick={openLiveToolDetail}
                 onToolClick={openToolDetail}
               />
@@ -654,17 +701,28 @@ export const ConversationView = observer(function ConversationView({ navigation_
         </>
       );
     }
-    return <EmptyConversation
-      title={load_state?.error ? "读取会话失败" : "正在读取会话"}
-      detail={load_state?.error ?? "正在从运行时获取可靠消息投影。"}
-      on_retry={load_state?.error && session_id ? () => { void store.reloadSelectedConversation(); } : undefined}
-    />;
+    if (empty_override === null && !load_state?.error) {
+      if (!live_run) return null;
+    } else {
+      return <EmptyConversation
+        title={load_state?.error ? "读取会话失败" : "正在读取会话"}
+        detail={load_state?.error ?? "正在从运行时获取可靠消息投影。"}
+        on_retry={load_state?.error && session_id ? () => { void store.reloadSelectedConversation(); } : undefined}
+      />;
+    }
   }
-  if (load_state?.status === "error" && history.items.length === 0 && !live_run) {
+  const history_items_count = history?.items.length ?? 0;
+  if (load_state?.status === "error" && history_items_count === 0 && !live_run) {
     return <EmptyConversation title="读取会话失败" detail={load_state.error ?? "请重试。"} on_retry={() => { void store.reloadSelectedConversation(); }} />;
   }
-  if (history.items.length === 0 && !live_run) {
+  if (history_items_count === 0 && !live_run) {
     if (!child_view) {
+      if (empty_override === null) {
+        return null;
+      }
+      if (empty_override) {
+        return <EmptyConversation title={empty_override.title} detail={empty_override.detail} />;
+      }
       return store.remote_device
         ? <EmptyConversation title="会话暂无消息" detail="当前正在查看远端会话。" />
         : <EmptyConversation title="开始一段新会话" detail="从下方输入消息开始对话。" />;
@@ -686,15 +744,42 @@ export const ConversationView = observer(function ConversationView({ navigation_
       >
         <div className={styles.message_list} ref={message_list_ref}>
           {load_failure}
-          {child_view && history.items.length === 0 && !live_run && (
+          {child_view && history_items_count === 0 && !live_run && (
             <EmptyConversation title={child_view.task.task.title} detail="子智能体尚未产生可展示的消息。" />
           )}
-          {history.has_more && (
+          {history?.has_more && (
             <button className={styles.load_previous} disabled={history.is_loading_previous} onClick={() => void loadPrevious(true)} type="button">
               {history.is_loading_previous ? "正在加载更早消息…" : history.load_error ? "重试" : "加载更早消息"}
             </button>
           )}
-          {history.load_error && <p className={styles.load_error}>{history.load_error}</p>}
+          {history?.load_error && <p className={styles.load_error}>{history.load_error}</p>}
+          {collapse_inherited && inherited_count > 0 && (
+            <div className={styles.context_summary_boundary}>
+              <span className={styles.context_summary_line} />
+              <button
+                aria-expanded={inherited_expanded}
+                onClick={() => setInheritedExpanded((current) => !current)}
+                type="button"
+              >
+                {inherited_expanded
+                  ? `收起主会话共享上下文（${inherited_count} 条）`
+                  : `已共享主会话上下文（${inherited_count} 条）· 查看`}
+              </button>
+              <span className={styles.context_summary_line} />
+              <div className={styles.context_summary_collapse}>
+                <Collapse open={inherited_expanded}>
+                  {inherited_expanded ? (
+                    <div className={styles.inherited_context_body}>
+                      {renderConversationRows(inherited_rows)}
+                    </div>
+                  ) : null}
+                </Collapse>
+              </div>
+            </div>
+          )}
+          {collapse_inherited && conversation_rows.length === 0 && empty_override && (
+            <EmptyConversation title={empty_override.title} detail={empty_override.detail} />
+          )}
           {renderConversationRows(conversation_rows)}
         </div>
       </div>

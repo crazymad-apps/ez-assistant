@@ -40,12 +40,16 @@
 }
 
 .app_shell[data-platform="windows"][data-right-sidebar="false"] .conversation_headers,
-.app_shell[data-platform="linux"][data-right-sidebar="false"] .conversation_headers {
+.app_shell[data-platform="linux"][data-right-sidebar="false"] .conversation_headers,
+.app_shell[data-platform="windows"][data-pane-order="workbench-first"][data-main-pane-hidden="false"] .conversation_headers,
+.app_shell[data-platform="linux"][data-pane-order="workbench-first"][data-main-pane-hidden="false"] .conversation_headers {
   padding-right: 126px;
 }
 
-.app_shell[data-platform="windows"] .app_body > aside:last-child > header:first-child,
-.app_shell[data-platform="linux"] .app_body > aside:last-child > header:first-child {
+.app_shell[data-platform="windows"][data-pane-order="chat-first"] .app_body > aside[data-shell-sidebar="right"] > header:first-child,
+.app_shell[data-platform="linux"][data-pane-order="chat-first"] .app_body > aside[data-shell-sidebar="right"] > header:first-child,
+.app_shell[data-platform="windows"][data-main-pane-hidden="true"] .app_body > aside[data-shell-sidebar="right"] > header:first-child,
+.app_shell[data-platform="linux"][data-main-pane-hidden="true"] .app_body > aside[data-shell-sidebar="right"] > header:first-child {
   padding-right: 126px;
 }
 
@@ -70,10 +74,12 @@
 }
 
 .app_body > aside[data-shell-sidebar="left"] {
+  order: 0;
   width: var(--ez-left-sidebar-width);
 }
 
 .app_body > aside[data-shell-sidebar="right"] {
+  order: 4;
   width: var(--ez-right-sidebar-width);
 }
 
@@ -85,8 +91,37 @@
   transition-duration: var(--ez-motion-sidebar-exit);
 }
 
-:global(html[data-sidebar-resizing]) .app_body > aside {
+:global(html[data-sidebar-resizing]) .app_body > aside,
+:global(html[data-pane-dragging]) .app_body > aside {
   transition: none;
+}
+
+.app_shell[data-pane-order="workbench-first"] {
+  .app_body > aside[data-shell-sidebar="right"] {
+    order: 2;
+  }
+
+  .conversation_area {
+    order: 4;
+  }
+}
+
+.app_shell[data-main-pane-hidden="true"] {
+  .conversation_area {
+    flex: 0 0 0;
+    width: 0;
+    min-width: 0;
+    border-inline-width: 0;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .app_body > aside[data-shell-sidebar="right"] {
+    order: 2;
+    flex: 1 1 auto;
+    width: auto;
+    border-inline-width: 0;
+  }
 }
 
 .sidebar_resize_handle {
@@ -117,7 +152,12 @@
     background: var(--ez-primary);
   }
 
+  &[data-side="left"] {
+    order: 1;
+  }
+
   &[data-side="right"] {
+    order: 3;
     // 命中区全部覆盖在资源栏一侧，给中栏滚动条让出完整宽度。
     margin-inline: 0 calc(-1 * var(--ez-sidebar-resize-handle-width));
 
@@ -125,7 +165,40 @@
       inset-inline-start: 0;
       transform: none;
     }
+
+    &[data-swapped="true"] {
+      // 工作台互换到左侧后，命中区镜像到左侧工作台内缘，继续避免遮挡右侧主对话滚动条。
+      margin-inline: calc(-1 * var(--ez-sidebar-resize-handle-width)) 0;
+
+      &::after {
+        inset-inline-start: auto;
+        inset-inline-end: 0;
+      }
+    }
   }
+
+  &[data-collapse-armed="true"]::after {
+    width: 2px;
+    background: var(--ez-primary);
+  }
+}
+
+.collapse_snap_hint {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 16;
+  padding: 5px 10px;
+  border: 1px solid var(--ez-primary-border);
+  border-radius: 999px;
+  color: var(--ez-primary-text);
+  background: var(--ez-surface);
+  box-shadow: var(--ez-shadow-small);
+  font-size: var(--ez-font-small);
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
 }
 
 :global(html[data-sidebar-resizing]) {
@@ -133,6 +206,85 @@
   user-select: none;
 
   * { cursor: col-resize !important; }
+  iframe { pointer-events: none !important; }
+}
+
+:global(html[data-pane-dragging]) {
+  cursor: grabbing;
+  user-select: none;
+
+  * { cursor: grabbing !important; }
+  iframe { pointer-events: none !important; }
+}
+
+.pane_drag_overlay {
+  position: absolute;
+  z-index: 20;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: var(--ez-pane-region-left, 0px);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  padding: 10px;
+  pointer-events: none;
+}
+
+.pane_drop_zone {
+  display: grid;
+  place-items: center;
+  border: 2px dashed transparent;
+  border-radius: var(--ez-radius-medium);
+  background: transparent;
+  transition:
+    background-color var(--ez-motion-fast) var(--ez-ease-standard),
+    border-color var(--ez-motion-fast) var(--ez-ease-standard);
+
+  &[data-active="true"] {
+    border-color: var(--ez-border);
+    background: color-mix(in srgb, var(--ez-surface-subtle) 55%, transparent);
+  }
+
+  &[data-active="true"][data-swap="true"] {
+    border-color: var(--ez-primary);
+    background: color-mix(in srgb, var(--ez-primary) 12%, transparent);
+  }
+}
+
+.pane_drop_hint {
+  padding: 7px 14px;
+  border: 1px solid var(--ez-border);
+  border-radius: 999px;
+  color: var(--ez-text);
+  background: var(--ez-surface);
+  box-shadow: var(--ez-shadow-shell);
+  font-size: var(--ez-font-small);
+  font-weight: 600;
+}
+
+.pane_drop_zone[data-swap="true"] .pane_drop_hint {
+  border-color: var(--ez-primary-border);
+  color: var(--ez-primary-text);
+}
+
+.pane_drag_ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 25;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--ez-primary-border);
+  border-radius: var(--ez-radius-small);
+  color: var(--ez-text);
+  background: var(--ez-surface);
+  box-shadow: var(--ez-shadow-shell);
+  font-size: var(--ez-font-small);
+  font-weight: 600;
+  pointer-events: none;
 }
 
 .sr_only {
@@ -147,6 +299,7 @@
 
 .conversation_area {
   position: relative;
+  order: 2;
   isolation: isolate;
   display: grid;
   width: 0;
@@ -179,13 +332,49 @@
   border-bottom: 1px solid var(--ez-border);
 }
 
-.session_header[data-sidebar-open="true"] {
+.session_header[data-has-leading-nav="false"] {
   grid-template-columns: minmax(0, 1fr) auto;
 }
 
-.app_shell[data-platform="macos"][data-left-sidebar="false"] .session_header {
-  // 左栏消失后，原生交通灯覆盖中栏左侧；按钮命中区与交通灯之间再留出间距。
+.app_shell[data-platform="macos"][data-left-sidebar="false"][data-pane-order="chat-first"][data-main-pane-hidden="false"] .session_header {
+  // 左栏消失且主对话居左时，原生交通灯覆盖主对话左侧；按钮命中区与交通灯之间再留出间距。
   padding-left: var(--ez-macos-window-controls-inset);
+}
+
+.app_shell[data-platform="macos"][data-left-sidebar="false"][data-pane-order="workbench-first"] .app_body > aside[data-shell-sidebar="right"] > header:first-child,
+.app_shell[data-platform="macos"][data-left-sidebar="false"][data-main-pane-hidden="true"] .app_body > aside[data-shell-sidebar="right"] > header:first-child {
+  // 左栏消失且工作台居左（或全宽专注）时，原生交通灯留白自动迁移到工作台顶栏。
+  padding-left: var(--ez-macos-window-controls-inset);
+}
+
+.pane_drag_handle {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: var(--ez-control-height-small);
+  padding: 0;
+  border: 0;
+  border-radius: var(--ez-radius-small);
+  color: var(--ez-text-muted);
+  background: transparent;
+  cursor: grab;
+  touch-action: none;
+
+  &:hover {
+    color: var(--ez-text);
+    background: var(--ez-surface-subtle);
+  }
+
+  &:active {
+    cursor: grabbing;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--ez-primary);
+    outline-offset: -2px;
+  }
 }
 
 .child_task_header {

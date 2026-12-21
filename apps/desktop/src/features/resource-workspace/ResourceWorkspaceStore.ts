@@ -1,6 +1,7 @@
 import { AppController } from "./AppController";
 import { normalizeAppTarget, type AppTarget } from "../mcp-apps/appLinks";
 import { DesktopController } from "./DesktopController";
+import { SideChatController, type SideChatInit } from "./SideChatController";
 import type { RuntimeClient } from "../../runtime-client/RuntimeClient";
 import { action, computed, makeObservable, observable, runInAction } from "mobx";
 import { TerminalController } from "./TerminalController";
@@ -53,6 +54,8 @@ export type ResourceHandle = Readonly<{
 
 export type ResourceTab =
   | Readonly<{ type: "context" }>
+  | Readonly<{ type: "new_tab"; tabId: string }>
+  | Readonly<{ type: "side_chat"; tabId: string }>
   | Readonly<{ type: "workspace"; scopeKey: ResourceScopeKey }>
   | Readonly<{ type: "text"; resource: ResourceHandle; line: number | null }>
   | Readonly<{ type: "markdown"; resource: ResourceHandle }>
@@ -99,7 +102,10 @@ export class ResourceWorkspaceStore {
   readonly browsers = observable.map<string, BrowserController>({}, { deep: false });
   readonly terminals = observable.map<string, TerminalController>({}, { deep: false });
   readonly desktops = observable.map<string, DesktopController>({}, { deep: false });
+  readonly side_chats = observable.map<string, SideChatController>({}, { deep: false });
   #next_desktop_id = 1;
+  #next_new_tab_id = 1;
+  #next_side_chat_id = 1;
   #restoring = false;
   #generation = 0;
   #next_terminal_id = 1;
@@ -108,13 +114,19 @@ export class ResourceWorkspaceStore {
   #next_resource_key = 1;
   readonly #resource_keys = new Map<string, string>();
 
-  constructor(private readonly getClient: () => RuntimeClient | null = () => null, private readonly desktopControl?: (device: string) => boolean) {
+  constructor(
+    private readonly getClient: () => RuntimeClient | null = () => null,
+    private readonly desktopControl?: (device: string) => boolean,
+    private readonly onSideChatClose?: (side_chat: SideChatController) => void,
+  ) {
     makeObservable(this, {
       current_scope_key: observable, shutting_down: observable,
       tabs: computed, active_group: computed, mounted_pages: computed,
       active_tab_key: computed, focused_tab_key: computed,
       workspace_locations: observable,
       browser_error: observable,
+      openNewTab: action,
+      openSideChat: action,
       openBrowser: action,
       openApp: action,
       openTerminal: action,
@@ -156,7 +168,7 @@ export class ResourceWorkspaceStore {
     const pages = [...this.cached_pages.values()].sort((left, right) => left.key.localeCompare(right.key));
     for (const group of this.groups.values()) {
       for (const tab of group.tabs) {
-        if (tab.type === "terminal") pages.push({ key: this.pageKey(group, tab), group, tab });
+        if (tab.type === "terminal" || tab.type === "side_chat") pages.push({ key: this.pageKey(group, tab), group, tab });
       }
     }
     for (const tab of this.tabs) {
@@ -174,6 +186,68 @@ export class ResourceWorkspaceStore {
     let state = this.view_states.get(key);
     if (!state) { state = {}; this.view_states.set(key, state); }
     return state;
+  }
+
+  openNewTab(owner = this.active_group): string | null {
+    if (this.shutting_down || owner.closing || this.groups.get(owner.scope_key) !== owner) return null;
+    const existing = owner.tabs.find((tab) => tab.type === "new_tab");
+    if (existing) {
+      const key = resourceTabKey(existing);
+      if (owner === this.active_group) this.activateTab(key);
+      else {
+        owner.active_tab_key = key;
+        owner.focused_tab_key = key;
+      }
+      return key;
+    }
+    const tabId = `new-tab-${this.#next_new_tab_id++}`;
+    const tab: ResourceTab = { type: "new_tab", tabId };
+    this.openTab(tab, owner);
+    return resourceTabKey(tab);
+  }
+
+  openSideChat(init: SideChatInit = {}, owner = this.active_group, replace_new_tab_key?: string): SideChatController | null {
+    if (this.shutting_down || owner.closing || this.groups.get(owner.scope_key) !== owner) return null;
+    if (init.session_id) {
+      const existing = owner.tabs.find(
+        (tab) => tab.type === "side_chat" && this.side_chats.get(tab.tabId)?.session_id === init.session_id,
+      );
+      if (existing?.type === "side_chat") {
+        const controller = this.side_chats.get(existing.tabId)!;
+        const key = resourceTabKey(existing);
+        if (replace_new_tab_key && replace_new_tab_key.startsWith("new-tab:")) {
+          this.closeTab(replace_new_tab_key, owner);
+        }
+        if (owner === this.active_group) this.activateTab(key);
+        else {
+          owner.active_tab_key = key;
+          owner.focused_tab_key = key;
+        }
+        return controller;
+      }
+    }
+    const tabId = `side-chat-${this.#next_side_chat_id++}`;
+    const controller = new SideChatController(tabId, init);
+    this.side_chats.set(tabId, controller);
+    const next_tab: ResourceTab = { type: "side_chat", tabId };
+    const next_key = resourceTabKey(next_tab);
+    const replace_index = replace_new_tab_key && replace_new_tab_key.startsWith("new-tab:")
+      ? owner.tabs.findIndex((tab) => resourceTabKey(tab) === replace_new_tab_key)
+      : -1;
+    if (replace_index >= 0) {
+      const old_tab = owner.tabs[replace_index]!;
+      const old_page_key = this.pageKey(owner, old_tab);
+      this.cached_pages.delete(old_page_key);
+      this.view_states.delete(old_page_key);
+      owner.tabs[replace_index] = next_tab;
+      this.pageState(this.pageKey(owner, next_tab));
+      owner.active_tab_key = next_key;
+      owner.focused_tab_key = next_key;
+      if (owner === this.active_group) this.#touchActivePage();
+    } else {
+      this.openTab(next_tab, owner);
+    }
+    return controller;
   }
 
   openDesktop(device: string, name: string, can_control = false): void {
@@ -427,26 +501,47 @@ export class ResourceWorkspaceStore {
       current_scope_key: this.current_scope_key,
       desktops: [...this.desktops.values()].map((desktop) => ({ device: desktop.device, name: desktop.name, display_id: desktop.display_id })),
       active_desktop: this.active_tab.type === "desktop" ? this.desktops.get(this.active_tab.desktopId)?.device ?? null : null,
-      groups: [...this.groups.values()].filter((group) => group.tabs.length > 1 || group.scope_key === this.current_scope_key).map((group) => ({
-        scope_key: group.scope_key,
-        active_index: group.tabs.filter((tab) => tab.type !== "desktop").findIndex((tab) => resourceTabKey(tab) === group.active_tab_key),
-        focused_index: group.tabs.filter((tab) => tab.type !== "desktop").findIndex((tab) => resourceTabKey(tab) === group.focused_tab_key),
-        workspace_location: this.workspace_locations.get(group.scope_key),
-        tabs: group.tabs.filter((tab) => tab.type !== "desktop").map((tab): SavedResourceTab => {
-          let page: SavedResourceTab["page"];
-          if ("resource" in tab) page = savedResourcePage(tab);
-          else if (tab.type === "app") {
-            const app = this.apps.get(tab.appId)!;
-            page = { type: "app", target: app.target, instance_key: app.instance_key };
+      groups: [...this.groups.values()].filter((group) => group.tabs.length > 1 || group.scope_key === this.current_scope_key).map((group) => {
+        const persistable = group.tabs.filter((tab) => {
+          if (tab.type === "desktop" || tab.type === "new_tab") return false;
+          if (tab.type === "side_chat") {
+            const side_chat = this.side_chats.get(tab.tabId);
+            return Boolean(side_chat && !side_chat.ephemeral && side_chat.session_id);
           }
-          else if (tab.type === "browser") {
-            const browser = this.browsers.get(tab.browserId)!;
-            page = { type: "browser", url: browser.url, title: browser.title };
-          } else if (tab.type === "terminal") page = { type: "terminal", source: this.terminals.get(tab.terminalId)!.source };
-          else page = { type: tab.type };
-          return { page, view_state: this.view_states.get(this.pageKey(group, tab)) };
-        }),
-      })),
+          return true;
+        });
+        const active_index = persistable.findIndex((tab) => resourceTabKey(tab) === group.active_tab_key);
+        const focused_index = persistable.findIndex((tab) => resourceTabKey(tab) === group.focused_tab_key);
+        return {
+          scope_key: group.scope_key,
+          active_index: active_index >= 0 ? active_index : 0,
+          focused_index: focused_index >= 0 ? focused_index : Math.max(0, active_index),
+          workspace_location: this.workspace_locations.get(group.scope_key),
+          tabs: persistable.map((tab): SavedResourceTab => {
+            let page: SavedResourceTab["page"];
+            if ("resource" in tab) page = savedResourcePage(tab);
+            else if (tab.type === "app") {
+              const app = this.apps.get(tab.appId)!;
+              page = { type: "app", target: app.target, instance_key: app.instance_key };
+            }
+            else if (tab.type === "browser") {
+              const browser = this.browsers.get(tab.browserId)!;
+              page = { type: "browser", url: browser.url, title: browser.title };
+            } else if (tab.type === "terminal") page = { type: "terminal", source: this.terminals.get(tab.terminalId)!.source };
+            else if (tab.type === "side_chat") {
+              const side_chat = this.side_chats.get(tab.tabId)!;
+              page = {
+                type: "side_chat",
+                session_id: side_chat.session_id!,
+                title: side_chat.title,
+                workspace_id: side_chat.workspace_id,
+              };
+            }
+            else page = { type: tab.type as "context" | "workspace" };
+            return { page, view_state: this.view_states.get(this.pageKey(group, tab)) };
+          }),
+        };
+      }),
     };
     // 保存任务排队期间视图仍会变化；冻结本次描述，不能让退出清理改写它。
     return JSON.parse(JSON.stringify(snapshot)) as ResourceWorkspaceSnapshot;
@@ -480,6 +575,12 @@ export class ResourceWorkspaceStore {
               case "workspace": this.openWorkspace(group.scope_key); break;
               case "terminal": this.openTerminal(page.source, group, true); break;
               case "app": this.openApp(page.target, {}, page.instance_key, group); break;
+              case "side_chat": this.openSideChat({
+                session_id: page.session_id,
+                title: page.title,
+                workspace_id: page.workspace_id,
+                ephemeral: false,
+              }, group); break;
               case "browser": {
                 this.openBrowser(undefined, group);
                 const opened = group.tabs.at(-1)!;
@@ -634,6 +735,14 @@ export class ResourceWorkspaceStore {
       if (terminal && terminal.status !== "closed") return this.focused_tab_key;
       this.terminals.delete(tab.terminalId);
     }
+    if (tab?.type === "side_chat") {
+      const side_chat = this.side_chats.get(tab.tabId);
+      this.side_chats.delete(tab.tabId);
+      if (side_chat) {
+        side_chat.dispose();
+        this.onSideChatClose?.(side_chat);
+      }
+    }
     if (tab) {
       const pageKey = this.pageKey(group, tab);
       this.cached_pages.delete(pageKey);
@@ -659,6 +768,11 @@ export class ResourceWorkspaceStore {
       void terminal.close().catch((failure: unknown) => runInAction(() => { this.browser_error = `终端清理失败：${String(failure)}`; }));
     }
     this.terminals.clear();
+    for (const side_chat of this.side_chats.values()) {
+      side_chat.dispose();
+      this.onSideChatClose?.(side_chat);
+    }
+    this.side_chats.clear();
     this.desktops.clear();
     this.cached_pages.clear();
     this.view_states.clear();
@@ -674,7 +788,7 @@ export class ResourceWorkspaceStore {
   #touchActivePage(): void {
     if (this.#restoring) return;
     const tab = this.active_tab;
-    if (tab.type === "context" || tab.type === "terminal" || tab.type === "desktop") return;
+    if (tab.type === "context" || tab.type === "terminal" || tab.type === "desktop" || tab.type === "side_chat") return;
     const group = this.active_group;
     const key = this.pageKey(group, tab);
     this.cached_pages.delete(key);
@@ -713,6 +827,8 @@ export class ResourceWorkspaceStore {
 export function resourceTabKey(tab: ResourceTab): string {
   switch (tab.type) {
     case "context": return CONTEXT_TAB_KEY;
+    case "new_tab": return `new-tab:${tab.tabId}`;
+    case "side_chat": return `side-chat:${tab.tabId}`;
     case "workspace": return `workspace:${tab.scopeKey}`;
     case "text":
     case "markdown":
@@ -757,6 +873,8 @@ export function isPreviewableResource(display_name: string, media_type?: string 
 export function resourceTabTitle(tab: ResourceTab): string {
   switch (tab.type) {
     case "context": return "当前上下文";
+    case "new_tab": return "新标签页";
+    case "side_chat": return "Side chat";
     case "workspace": return "项目";
     case "text":
     case "markdown":

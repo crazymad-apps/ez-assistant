@@ -10,6 +10,7 @@ export function useBrowserSurface(
   viewports: RefObject<Map<string, HTMLDivElement>>,
   browser_id: string | null,
   overlay_root: RefObject<HTMLDivElement | null>,
+  layout_revision?: string,
 ): void {
   const current = useRef({ controller, visible, browser_id });
   current.current = { controller, visible, browser_id };
@@ -130,6 +131,7 @@ export function useBrowserSurface(
     window.addEventListener("focus", windowChanged);
     document.addEventListener("visibilitychange", windowChanged);
     overlays?.addEventListener("transitionend", schedule);
+    document.addEventListener("transitionend", schedule, true);
     invalidate.current();
     return () => {
       disposed = true;
@@ -144,9 +146,10 @@ export function useBrowserSurface(
       window.removeEventListener("focus", windowChanged);
       document.removeEventListener("visibilitychange", windowChanged);
       overlays?.removeEventListener("transitionend", schedule);
+      document.removeEventListener("transitionend", schedule, true);
       void layoutResourceBrowser(null, null).catch((failure: unknown) => current.current.controller?.reportError(failure));
     };
   }, [overlay_root, viewports]);
 
-  useLayoutEffect(() => { invalidate.current(); }, [controller, visible, browser_id, native_id, error]);
+  useLayoutEffect(() => { invalidate.current(); }, [controller, visible, browser_id, native_id, error, layout_revision]);
 }
