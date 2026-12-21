@@ -58,3 +58,14 @@
 .reply:not(:empty) {
   margin-top: 10px;
 }
+.inline_card {
+  min-width: 0;
+  margin: 10px 0;
+}
+.card_footer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  margin-top: 10px;
+}

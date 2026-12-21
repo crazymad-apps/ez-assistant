@@ -1,8 +1,8 @@
 //! 目标登录复用唯一 UserState；同一用户初始化串行，显式登录和退出优先。
 use super::{CenterClient, CenterError, CenterLogin, Credentials, UserKey, UserState, end_user};
-use crate::access::{AccessError, AccessPermit, credentials::issue};
+use crate::access::{AccessError, AccessPermit, credentials::issue_ephemeral};
 use assistant_protocol::{ClientCompatibility, SecretValue};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, atomic::AtomicBool};
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 use tokio_util::sync::CancellationToken;
 
@@ -166,6 +166,7 @@ impl Credentials {
                     connections: CancellationToken::new(),
                     activity: Arc::new(()),
                     center_available: tokio::sync::watch::channel(true).0,
+                    verified_this_boot: AtomicBool::new(true),
                 },
             );
             initialized.candidate = Some(current);
@@ -175,7 +176,8 @@ impl Credentials {
             if cancelled.is_cancelled() || initialized.init.cancelled.is_cancelled() {
                 return Err(AccessError::Unauthorized);
             }
-            let (_, session) = issue(&mut state, ClientCompatibility::current(), Some(key))?;
+            let (_, session) =
+                issue_ephemeral(&mut state, ClientCompatibility::current(), Some(key))?;
             initialized.permit = Some(AccessPermit::new(false, Some(session), cancelled));
         }
         self.verify_enterprise(initialized.permit.as_mut().expect("permit installed"))

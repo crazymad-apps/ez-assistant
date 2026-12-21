@@ -3,6 +3,7 @@ import { runInAction } from "mobx";
 import { describe, expect, it, vi } from "vitest";
 import { AccountMenu } from "../../src/features/runtime-access/AccountMenu";
 import { ApplicationConnectionStore } from "../../src/features/runtime-access/ApplicationConnectionStore";
+import { DesktopUpdateStore } from "../../src/features/desktop-update";
 import { RootStore } from "../../src/stores/RootStore";
 
 describe("AccountMenu", () => {
@@ -127,7 +128,7 @@ describe("AccountMenu", () => {
 
     const view = render(<AccountMenu connection={connection} />);
     expect(screen.getByRole("button", { name: "账号与 Runtime" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "账号与 Runtime" }).querySelector('[data-icon="settings"]')).not.toBeNull();
+    expect(screen.getByRole("button", { name: "账号与 Runtime" }).querySelector('[data-icon="settings"]')).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "账号与 Runtime" }));
     expect(screen.getByRole("menuitem", { name: "设置" })).toBeEnabled();
     expect(screen.getByText("Runtime 已连接")).toBeVisible();
@@ -153,6 +154,75 @@ describe("AccountMenu", () => {
       width: "calc(min(360px, 100vw - 56px) - 24px)",
     });
     view.unmount();
+    connection.dispose();
+  });
+
+  it("shows a download icon button when an update is available and turns into a circular progress ring while downloading", () => {
+    const root = new RootStore();
+    const connection = new ApplicationConnectionStore(root);
+    const updates = new DesktopUpdateStore(true);
+    Object.defineProperty(connection, "updates", { configurable: true, value: updates });
+    const show = vi.spyOn(updates, "show");
+    runInAction(() => {
+      root.local_connection.state = "connected";
+      connection.phase = "workspace";
+      connection.current = root;
+    });
+
+    const view = render(<AccountMenu connection={connection} sidebar />);
+    expect(screen.queryByRole("button", { name: /新版本|下载更新/ })).not.toBeInTheDocument();
+
+    act(() => {
+      connection.updates.receive({
+        revision: 1,
+        phase: "available",
+        available: true,
+        required: false,
+        version: "0.38.0",
+        notes: "新增特性",
+        received: 0,
+        total: 0,
+        error: null,
+        resume_remote: null,
+        stops_local_host: false,
+        binding_id: "b1",
+        host_mode: "personal",
+      });
+    });
+
+    const download_button = screen.getByRole("button", { name: "发现新版本 v0.38.0，查看更新说明" });
+    expect(download_button.querySelector('[data-icon="download"]')).not.toBeNull();
+    fireEvent.click(download_button);
+    expect(show).toHaveBeenCalledOnce();
+
+    act(() => {
+      connection.updates.receive({
+        revision: 2,
+        phase: "downloading",
+        available: true,
+        required: false,
+        version: "0.38.0",
+        notes: "新增特性",
+        received: 42,
+        total: 100,
+        error: null,
+        resume_remote: null,
+        stops_local_host: false,
+        binding_id: "b1",
+        host_mode: "personal",
+      });
+    });
+
+    const progress_button = screen.getByRole("button", { name: "正在下载更新 42%，点击查看详情" });
+    expect(progress_button).toHaveAttribute("data-phase", "downloading");
+    expect(progress_button).toHaveAttribute("data-progress", "42");
+    expect(progress_button.querySelector("svg circle")).not.toBeNull();
+    expect(progress_button).toHaveTextContent("42%");
+    fireEvent.click(progress_button);
+    expect(show).toHaveBeenCalledTimes(2);
+
+    view.unmount();
+    updates.dispose();
     connection.dispose();
   });
 });

@@ -89,6 +89,7 @@ pub(crate) struct UpdateSnapshot {
     phase: Phase,
     available: bool,
     required: bool,
+    version: Option<String>,
     notes: String,
     received: u64,
     total: u64,
@@ -392,6 +393,10 @@ impl DesktopUpdater {
             }
             inner.candidate = result.ok().flatten();
             inner.snapshot.available = inner.candidate.is_some();
+            inner.snapshot.version = inner
+                .candidate
+                .as_ref()
+                .map(|c| c.manifest.version.clone());
             inner.snapshot.notes = inner
                 .candidate
                 .as_ref()
@@ -414,6 +419,7 @@ impl DesktopUpdater {
             {
                 inner.candidate = None;
                 inner.snapshot.available = false;
+                inner.snapshot.version = None;
                 if inner.snapshot.phase == Phase::Available {
                     inner.snapshot.phase = Phase::Idle;
                 }

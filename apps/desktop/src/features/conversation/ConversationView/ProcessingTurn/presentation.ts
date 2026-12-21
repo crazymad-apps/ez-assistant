@@ -1,4 +1,4 @@
-import type { AssistantMessageSnapshot, AssistantSegment, RunStatus } from '@ez-assistant/protocol';
+import type { AssistantMessageSnapshot, AssistantSegment, MessageCardSummary, RunStatus } from '@ez-assistant/protocol';
 import type { LiveExecutionSegment, LiveRunProjection } from '../../../../stores/LiveExecutionStore';
 
 /** 只组织显示顺序；可靠 message 身份用于引用/详情，step 身份用于流式提交前后连续展示。 */
@@ -72,6 +72,78 @@ export function groupProcessEntries(entries: readonly TurnEntry[]): TurnEntry[][
     else groups.push([entry]);
   }
   return groups;
+}
+
+export type TurnTimelineBlock =
+  | Readonly<{ type: 'process'; key: string; entries: readonly TurnEntry[] }>
+  | Readonly<{ type: 'card'; card: MessageCardSummary }>;
+
+export type TurnCardLayout = Readonly<{
+  /** 按真实执行顺序穿插排列的「处理过程段落」与「阶段内联卡片」。 */
+  timeline: readonly TurnTimelineBlock[];
+  /** 锚定在最终回复或未能匹配到具体中间步骤的兜底卡片。 */
+  trailing_cards: readonly MessageCardSummary[];
+}>;
+
+/** 将本轮卡片锚定到触发它的工具调用或步骤下方，随上下文自然排列而非堆在最底部。 */
+export function buildTurnTimeline(
+  process: readonly TurnEntry[],
+  cards: readonly MessageCardSummary[],
+): TurnCardLayout {
+  if (cards.length === 0) {
+    return {
+      timeline: process.length > 0 ? [{ type: 'process', key: process[0]!.key, entries: process }] : [],
+      trailing_cards: [],
+    };
+  }
+  const tool_call_index = new Map<string, number>();
+  const message_last_index = new Map<string, number>();
+  for (let index = 0; index < process.length; index += 1) {
+    const entry = process[index]!;
+    if (entry.message_id) {
+      message_last_index.set(entry.message_id, index);
+    }
+    if (entry.segment.type === 'tool_group') {
+      for (const tool of entry.segment.tools) {
+        tool_call_index.set(tool.call_id, index);
+      }
+    }
+  }
+  const cards_after = new Map<number, MessageCardSummary[]>();
+  const trailing_cards: MessageCardSummary[] = [];
+  for (const card of cards) {
+    let target_index: number | undefined;
+    if (card.tool_call_id) {
+      target_index = tool_call_index.get(card.tool_call_id);
+    }
+    if (target_index === undefined) {
+      target_index = message_last_index.get(card.anchor_message_id);
+    }
+    if (target_index === undefined) {
+      trailing_cards.push(card);
+    } else {
+      const bucket = cards_after.get(target_index);
+      if (bucket) bucket.push(card);
+      else cards_after.set(target_index, [card]);
+    }
+  }
+  const timeline: TurnTimelineBlock[] = [];
+  let chunk: TurnEntry[] = [];
+  for (let index = 0; index < process.length; index += 1) {
+    chunk.push(process[index]!);
+    const attached = cards_after.get(index);
+    if (attached && attached.length > 0) {
+      timeline.push({ type: 'process', key: chunk[0]!.key, entries: chunk });
+      chunk = [];
+      for (const card of attached) {
+        timeline.push({ type: 'card', card });
+      }
+    }
+  }
+  if (chunk.length > 0) {
+    timeline.push({ type: 'process', key: chunk[0]!.key, entries: chunk });
+  }
+  return { timeline, trailing_cards };
 }
 
 export function isRunActive(status: LiveRunProjection['status'] | null | undefined): boolean {

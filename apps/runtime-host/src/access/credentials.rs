@@ -22,17 +22,18 @@ use super::{
 };
 
 const LOGIN_LIFETIME: Duration = Duration::from_secs(7 * 24 * 60 * 60);
-const MAX_SESSIONS: usize = 64;
+pub(super) const MAX_SESSIONS: usize = 64;
 
 #[derive(Clone)]
 pub(crate) struct LoginSession {
-    id: [u8; 32],
+    pub(super) id: [u8; 32],
     pub(crate) expires_at_ms: u64,
-    compatibility: ClientCompatibility,
-    deadline: Instant,
+    pub(super) compatibility: ClientCompatibility,
+    pub(super) deadline: Instant,
     pub(super) cancelled: CancellationToken,
     pub(super) user_key: Option<UserKey>,
-    changes: tokio::sync::watch::Sender<()>,
+    pub(super) changes: tokio::sync::watch::Sender<()>,
+    pub(super) persistable: bool,
 }
 
 impl LoginSession {
@@ -148,9 +149,16 @@ pub(super) struct CredentialState {
     refilled: Instant,
 }
 
+impl CredentialState {
+    pub(super) fn password_hash(&self) -> Option<&str> {
+        self.password_hash.as_deref()
+    }
+}
+
 pub(crate) struct Credentials {
     pub(super) state: Mutex<CredentialState>,
     hashing: Arc<Semaphore>,
+    persistence: Option<super::session_store::SessionStore>,
 }
 
 impl Credentials {
@@ -201,17 +209,20 @@ impl Credentials {
     }
 
     pub(crate) fn end_personal_login(&self) {
-        let mut state = self.state.lock().expect("credential state poisoned");
-        state.personal.cancel();
-        state.sessions.retain(|_, session| {
-            if session.user_key.is_none() {
-                session.cancelled.cancel();
-                false
-            } else {
-                true
-            }
-        });
-        state.changes.send_replace(());
+        {
+            let mut state = self.state.lock().expect("credential state poisoned");
+            state.personal.cancel();
+            state.sessions.retain(|_, session| {
+                if session.user_key.is_none() {
+                    session.cancelled.cancel();
+                    false
+                } else {
+                    true
+                }
+            });
+            state.changes.send_replace(());
+        }
+        self.persist_snapshot();
     }
 
     pub(crate) fn personal_transport(&self) -> CancellationToken {
@@ -223,6 +234,14 @@ impl Credentials {
     }
 
     pub(crate) fn new() -> Self {
+        Self::with_persistence(None)
+    }
+
+    pub(super) fn with_session_store(runtime_home: &std::path::Path) -> Self {
+        Self::with_persistence(Some(super::session_store::SessionStore::new(runtime_home)))
+    }
+
+    fn with_persistence(persistence: Option<super::session_store::SessionStore>) -> Self {
         Self {
             state: Mutex::new(CredentialState {
                 changes: tokio::sync::watch::channel(()).0,
@@ -236,21 +255,50 @@ impl Credentials {
                 refilled: Instant::now(),
             }),
             hashing: Arc::new(Semaphore::new(2)),
+            persistence,
         }
     }
 
-    pub(crate) fn replace_password(&self, password_hash: Option<String>) {
+    pub(super) fn restore_persisted(&self, policy: &super::session_store::RestorePolicy) -> usize {
+        let Some(store) = self.persistence.as_ref() else {
+            return 0;
+        };
         let mut state = self.state.lock().expect("credential state poisoned");
-        if state.password_hash != password_hash {
-            state.sessions.retain(|_, session| {
-                if session.user_key.is_none() {
-                    session.cancelled.cancel();
-                    false
-                } else {
-                    true
-                }
-            });
-            state.password_hash = password_hash;
+        store.load_into(&mut state, policy)
+    }
+
+    pub(crate) fn persist_snapshot(&self) {
+        let Some(store) = self.persistence.as_ref() else {
+            return;
+        };
+        let (generation, document) = {
+            let state = self.state.lock().expect("credential state poisoned");
+            (store.next_generation(), store.snapshot(&state))
+        };
+        store.write_snapshot(generation, &document);
+    }
+
+    pub(crate) fn replace_password(&self, password_hash: Option<String>) {
+        let revoked = {
+            let mut state = self.state.lock().expect("credential state poisoned");
+            if state.password_hash != password_hash {
+                let before = state.sessions.len();
+                state.sessions.retain(|_, session| {
+                    if session.user_key.is_none() {
+                        session.cancelled.cancel();
+                        false
+                    } else {
+                        true
+                    }
+                });
+                state.password_hash = password_hash;
+                state.sessions.len() != before
+            } else {
+                false
+            }
+        };
+        if revoked {
+            self.persist_snapshot();
         }
     }
 
@@ -312,12 +360,16 @@ impl Credentials {
         })
         .await
         .map_err(|_| AccessError::Unavailable)?;
-        let mut state = self.state.lock().expect("credential state poisoned");
-        // 散列完成后再次核对，禁止旧密码计算结果跨过改密提交边界。
-        if !valid || state.password_hash.as_ref() != Some(&expected) {
-            return Err(AccessError::Unauthorized);
-        }
-        issue(&mut state, compatibility, None)
+        let issued = {
+            let mut state = self.state.lock().expect("credential state poisoned");
+            // 散列完成后再次核对，禁止旧密码计算结果跨过改密提交边界。
+            if !valid || state.password_hash.as_ref() != Some(&expected) {
+                return Err(AccessError::Unauthorized);
+            }
+            issue(&mut state, compatibility, None)?
+        };
+        self.persist_snapshot();
+        Ok(issued)
     }
 
     pub(crate) fn issue(
@@ -325,9 +377,13 @@ impl Credentials {
         permit: &AccessPermit,
         compatibility: ClientCompatibility,
     ) -> Result<(SecretValue, LoginSession), AccessError> {
-        let mut state = self.state.lock().expect("credential state poisoned");
-        permit.check()?;
-        issue(&mut state, compatibility, permit.user_key().cloned())
+        let issued = {
+            let mut state = self.state.lock().expect("credential state poisoned");
+            permit.check()?;
+            issue(&mut state, compatibility, permit.user_key().cloned())?
+        };
+        self.persist_snapshot();
+        Ok(issued)
     }
 
     /// 快捷登录交换为当前页面版本的独立会话，不改原 token 的不可变声明。
@@ -336,20 +392,24 @@ impl Credentials {
         token: &str,
         compatibility: ClientCompatibility,
     ) -> Result<(SecretValue, LoginSession), AccessError> {
-        let mut state = self.state.lock().expect("credential state poisoned");
-        if token.len() != 43
-            || !state
+        let issued = {
+            let mut state = self.state.lock().expect("credential state poisoned");
+            if token.len() != 43
+                || !state
+                    .sessions
+                    .get(&digest(token))
+                    .is_some_and(LoginSession::valid)
+            {
+                return Err(AccessError::Unauthorized);
+            }
+            let key = state
                 .sessions
                 .get(&digest(token))
-                .is_some_and(LoginSession::valid)
-        {
-            return Err(AccessError::Unauthorized);
-        }
-        let key = state
-            .sessions
-            .get(&digest(token))
-            .and_then(|session| session.user_key.clone());
-        issue(&mut state, compatibility, key)
+                .and_then(|session| session.user_key.clone());
+            issue(&mut state, compatibility, key)?
+        };
+        self.persist_snapshot();
+        Ok(issued)
     }
 
     pub(crate) fn authenticate(&self, token: &str) -> Option<LoginSession> {
@@ -370,17 +430,38 @@ pub(super) fn issue(
     compatibility: ClientCompatibility,
     user_key: Option<UserKey>,
 ) -> Result<(SecretValue, LoginSession), AccessError> {
-    let expires_at_ms = user_key
-        .as_ref()
-        .map(|key| {
-            state
-                .users
-                .get(key)
-                .map(|user| user.login.expires_at_ms)
-                .ok_or(AccessError::Unauthorized)
-        })
-        .transpose()?;
-    issue_with_expiration(state, compatibility, user_key, expires_at_ms)
+    issue_with_options(state, compatibility, user_key, None, true)
+}
+
+pub(super) fn issue_ephemeral(
+    state: &mut CredentialState,
+    compatibility: ClientCompatibility,
+    user_key: Option<UserKey>,
+) -> Result<(SecretValue, LoginSession), AccessError> {
+    issue_with_options(state, compatibility, user_key, None, false)
+}
+
+fn issue_with_options(
+    state: &mut CredentialState,
+    compatibility: ClientCompatibility,
+    user_key: Option<UserKey>,
+    center_expiration: Option<u64>,
+    persistable: bool,
+) -> Result<(SecretValue, LoginSession), AccessError> {
+    let expires_at_ms = match center_expiration {
+        Some(expires) => Some(expires),
+        None => user_key
+            .as_ref()
+            .map(|key| {
+                state
+                    .users
+                    .get(key)
+                    .map(|user| user.login.expires_at_ms)
+                    .ok_or(AccessError::Unauthorized)
+            })
+            .transpose()?,
+    };
+    issue_with_expiration_and_persistence(state, compatibility, user_key, expires_at_ms, persistable)
 }
 
 pub(super) fn current_time_ms() -> Result<u64, super::enterprise::CenterError> {
@@ -396,6 +477,16 @@ pub(super) fn issue_with_expiration(
     compatibility: ClientCompatibility,
     user_key: Option<UserKey>,
     center_expiration: Option<u64>,
+) -> Result<(SecretValue, LoginSession), AccessError> {
+    issue_with_expiration_and_persistence(state, compatibility, user_key, center_expiration, true)
+}
+
+fn issue_with_expiration_and_persistence(
+    state: &mut CredentialState,
+    compatibility: ClientCompatibility,
+    user_key: Option<UserKey>,
+    center_expiration: Option<u64>,
+    persistable: bool,
 ) -> Result<(SecretValue, LoginSession), AccessError> {
     if !compatibility.is_valid() {
         return Err(AccessError::Invalid("软件版本声明无效。"));
@@ -422,6 +513,7 @@ pub(super) fn issue_with_expiration(
         deadline: Instant::now() + Duration::from_millis(expires_at_ms - now_ms),
         cancelled: CancellationToken::new(),
         changes: state.changes.clone(),
+        persistable,
     };
     state.sessions.insert(digest(&token), session.clone());
     state.changes.send_replace(());

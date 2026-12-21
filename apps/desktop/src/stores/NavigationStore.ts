@@ -305,9 +305,13 @@ export class NavigationStore {
     if (!current) {
       return;
     }
+    const next_offset = Math.max(0, scroll_offset);
+    if (current.scroll_offset === next_offset) {
+      return;
+    }
     this.conversation_history[this.conversation_history_index] = {
       ...current,
-      scroll_offset: Math.max(0, scroll_offset),
+      scroll_offset: next_offset,
     };
   }
 

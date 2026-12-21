@@ -1,7 +1,7 @@
 import { render } from "../support/renderWithAppearance";
 import { act, cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { AssistantMessageSnapshot, AssistantSegment } from '@ez-assistant/protocol';
+import type { AssistantMessageSnapshot, AssistantSegment, MessageCardSummary } from '@ez-assistant/protocol';
 import { RootStore } from '../../src/stores/RootStore';
 import { RootStoreProvider } from '../../src/stores/RootStoreContext';
 import { emptyRun, hostClockAnchor } from '../../src/stores/liveExecutionProjection';
@@ -340,6 +340,222 @@ describe('processing turn', () => {
     expect(screen.getByText('引用的中间说明')).toBeVisible();
     rerender(view());
     expect(screen.getByRole('button', { name: '处理过程' })).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('anchors HITL cards inline at their invoking step so subsequent steps flow below without remounting', () => {
+    const store = new RootStore();
+    let mounts = 0;
+    function SpyCard({ card }: { card: MessageCardSummary }) {
+      return (
+        <section
+          data-testid={`card-${card.card_id}`}
+          ref={(node) => {
+            if (node && !node.dataset.counted) {
+              node.dataset.counted = '1';
+              mounts += 1;
+            }
+          }}
+        >
+          {card.title}
+        </section>
+      );
+    }
+    const qr_card: MessageCardSummary = {
+      card_id: 'card-qr',
+      owner: { type: 'main_session', session_id: 's' },
+      run_id: 'r',
+      anchor_message_id: 'msg-1',
+      tool_call_id: 'call-qr',
+      title: 'WhatsApp 扫码登录',
+      source: { type: 'plugin', name: 'whatsapp', entry_id: 'qr', published_sha256: 'abc' },
+      position: 1,
+      snapshot_revision: 0,
+      inherited: false,
+      awaiting_interaction: true,
+    };
+    const card_items = { cards: [qr_card], error: false, has_more: false, retry: noop, loadMore: noop };
+    const live_step1: LiveRunProjection = {
+      ...emptyRun('s', 'r', 1000),
+      started_at_ms: 1000,
+      status: 'running',
+      active_step: 1,
+      steps: [{
+        step: 1,
+        segments: [
+          { type: 'text', part_id: 't1', text: '先登录账号' },
+          {
+            type: 'tool_group',
+            group_id: 'g1',
+            tools: [{
+              call_id: 'call-qr',
+              tool_name: 'publish_card',
+              input: { value: { type: 'general', summary: 'qr' }, truncated: false, redacted: false },
+              status: 'running',
+              stdout: '',
+              stderr: '',
+            }],
+          },
+        ],
+      }],
+    };
+    const { rerender } = render(
+      <RootStoreProvider store={store}>
+        <ProcessingTurn
+          {...options}
+          messages={[]}
+          live_run={live_step1}
+          card_items={card_items}
+          render_card={(card) => <SpyCard card={card} />}
+        />
+      </RootStoreProvider>,
+    );
+    expect(screen.getByTestId('card-card-qr')).toBeVisible();
+    expect(mounts).toBe(1);
+
+    // Step 1 提交，Step 2 继续思考和执行：扫码卡片必须留在 Step 1 下方，Step 2 出现在卡片下方。
+    const step1_committed = message('msg-1', 1, [
+      { type: 'text', part_id: 't1', text: '先登录账号' },
+      {
+        type: 'tool_group',
+        tools: [{
+          call_id: 'call-qr',
+          tool_name: 'publish_card',
+          status: 'completed',
+          input: { value: { type: 'general', summary: 'qr' }, truncated: false, redacted: false },
+          summary: null,
+        }],
+      },
+    ], 'running');
+    const live_step2: LiveRunProjection = {
+      ...live_step1,
+      active_step: 2,
+      steps: [
+        {
+          step: 2,
+          segments: [
+            { type: 'text', part_id: 't2', text: '已登录，继续查询会话列表' },
+            {
+              type: 'tool_group',
+              group_id: 'g2',
+              tools: [{
+                call_id: 'call-list',
+                tool_name: 'list_chats',
+                input: { value: { type: 'general', summary: 'list' }, truncated: false, redacted: false },
+                status: 'running',
+                stdout: '',
+                stderr: '',
+              }],
+            },
+          ],
+        },
+      ],
+    };
+    rerender(
+      <RootStoreProvider store={store}>
+        <ProcessingTurn
+          {...options}
+          messages={[step1_committed]}
+          live_run={live_step2}
+          card_items={{ ...card_items, cards: [{ ...qr_card, awaiting_interaction: false }] }}
+          render_card={(card) => <SpyCard card={card} />}
+        />
+      </RootStoreProvider>,
+    );
+    const step1_text = screen.getByText('先登录账号');
+    const card_node = screen.getByTestId('card-card-qr');
+    const step2_text = screen.getByText('已登录，继续查询会话列表');
+    expect(step1_text.compareDocumentPosition(card_node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(card_node.compareDocumentPosition(step2_text) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(mounts).toBe(1);
+  });
+
+  it('preserves chronological inline cards across process collapse/expand and falls back cleanly', () => {
+    const store = new RootStore();
+    let card1_mounts = 0;
+    const card1: MessageCardSummary = {
+      card_id: 'card-1',
+      owner: { type: 'main_session', session_id: 's' },
+      run_id: 'r',
+      anchor_message_id: 'msg-1',
+      tool_call_id: null,
+      title: '阶段一卡片',
+      source: { type: 'plugin', name: 'p', entry_id: 'e1', published_sha256: 'a' },
+      position: 1,
+      snapshot_revision: 0,
+      inherited: false,
+      awaiting_interaction: false,
+    };
+    const card2: MessageCardSummary = {
+      ...card1,
+      card_id: 'card-2',
+      anchor_message_id: 'msg-2',
+      tool_call_id: 'call-2',
+      title: '阶段二卡片',
+      position: 2,
+    };
+    const trailing_card: MessageCardSummary = {
+      ...card1,
+      card_id: 'card-fallback',
+      anchor_message_id: 'msg-unmatched',
+      tool_call_id: null,
+      title: '兜底卡片',
+      position: 3,
+    };
+    const messages = [
+      message('msg-1', 1, [{ type: 'text', part_id: 'p1', text: '第一步思考说明' }], 'completed'),
+      message('msg-2', 2, [{
+        type: 'tool_group',
+        tools: [{
+          call_id: 'call-2',
+          tool_name: 'publish_card',
+          status: 'completed',
+          input: { value: { type: 'general', summary: 'card2' }, truncated: false, redacted: false },
+          summary: null,
+        }],
+      }], 'completed'),
+      message('msg-3', 3, [{ type: 'text', part_id: 'p3', text: '全部处理完成' }], 'completed'),
+    ];
+    render(
+      <RootStoreProvider store={store}>
+        <ProcessingTurn
+          {...options}
+          messages={messages}
+          live_run={null}
+          card_items={{ cards: [card1, card2, trailing_card], error: false, has_more: false, retry: noop, loadMore: noop }}
+          render_card={(card) => (
+            <section
+              data-testid={`card-${card.card_id}`}
+              ref={(node) => {
+                if (card.card_id === 'card-1' && node && !node.dataset.counted) {
+                  node.dataset.counted = '1';
+                  card1_mounts += 1;
+                }
+              }}
+            >
+              {card.title}
+            </section>
+          )}
+        />
+      </RootStoreProvider>,
+    );
+    // 默认折叠时，卡片按阶段顺序展示在最终回复之前，兜底卡片仍在最终回复之后。
+    expect(screen.queryByText('第一步思考说明')).not.toBeInTheDocument();
+    const c1 = screen.getByTestId('card-card-1');
+    const c2 = screen.getByTestId('card-card-2');
+    const reply = screen.getByText('全部处理完成');
+    const fallback = screen.getByTestId('card-card-fallback');
+    expect(c1.compareDocumentPosition(c2) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(c2.compareDocumentPosition(reply) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(reply.compareDocumentPosition(fallback) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    // 展开与再次收起「处理过程」不会卸载卡片，且展开后卡片精确嵌在对应步骤下方。
+    const toggle = screen.getByRole('button', { name: '处理过程' });
+    fireEvent.click(toggle);
+    const step1 = screen.getByText('第一步思考说明');
+    expect(step1.compareDocumentPosition(c1) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(c1.compareDocumentPosition(c2) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(toggle);
+    expect(card1_mounts).toBe(1);
   });
 });
 

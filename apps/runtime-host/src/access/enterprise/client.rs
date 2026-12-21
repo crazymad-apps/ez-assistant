@@ -138,7 +138,7 @@ fn check_expiration(
     u64::try_from(expires.unix_timestamp_nanos() / 1_000_000).map_err(|_| CenterError::Unavailable)
 }
 
-pub(super) fn valid_center_id(id: &str) -> bool {
+pub(in crate::access) fn valid_center_id(id: &str) -> bool {
     id.len() == 36
         && id.bytes().enumerate().all(|(i, b)| {
             if matches!(i, 8 | 13 | 18 | 23) {
@@ -148,7 +148,7 @@ pub(super) fn valid_center_id(id: &str) -> bool {
             }
         })
 }
-pub(super) fn valid_secret(value: &SecretValue, prefix: &str) -> bool {
+pub(in crate::access) fn valid_secret(value: &SecretValue, prefix: &str) -> bool {
     value.expose().strip_prefix(prefix).is_some_and(|v| {
         v.len() == 64
             && v.bytes()
@@ -156,7 +156,7 @@ pub(super) fn valid_secret(value: &SecretValue, prefix: &str) -> bool {
     })
 }
 
-pub(super) fn valid_jwt(value: &SecretValue) -> bool {
+pub(in crate::access) fn valid_jwt(value: &SecretValue) -> bool {
     let value = value.expose();
     value.len() <= 8192
         && value.split('.').count() == 3

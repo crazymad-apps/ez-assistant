@@ -107,11 +107,8 @@
   grid-column: 1 / -1;
 }
 
-.user_message,
-.assistant_message {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 140px;
-}
+// 历史消息已按页加载，内嵌卡片另有离屏卸载机制；不在消息行启用 content-visibility: auto，
+// 避免 WKWebView 在默认 140px 估算高度与真实高度之间突变造成滚动跳跃，或导致离屏卡片测高归零。
 
 .user_message {
   display: flex;

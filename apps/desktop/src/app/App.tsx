@@ -67,7 +67,12 @@ export const App = observer(function App(props: AppProps) {
           <ApplicationConnectionContext.Provider value={connection}>
             <AccountDialog connection={connection} />
             <OrganizationSwitchDialog connection={connection} />
-            {connection.desktop && <DesktopUpdatePanel store={connection.updates} />}
+            {connection.desktop && (
+              <DesktopUpdatePanel
+                store={connection.updates}
+                collapse_on_download={connection.phase === "workspace"}
+              />
+            )}
             <WorkspaceTransition
               ready={connection.phase === "workspace"}
               entry={entry}

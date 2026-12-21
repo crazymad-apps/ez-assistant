@@ -25,6 +25,7 @@ export type McpAppViewProps = Readonly<{
   show_tool_approval?: boolean;
   tool_page_current?: () => boolean;
   on_state_change?: (state: AppPageState) => void;
+  on_height_change?: (height: number) => void;
 }>;
 
 function withPageTheme(context: McpUiHostContext): McpUiHostContext {
@@ -79,6 +80,7 @@ export function McpAppView(props: McpAppViewProps) {
           tools,
           current.initial_height,
           current.interaction,
+          (height) => latest.current.on_height_change?.(height),
         );
         connection.current = mounted;
       } catch (error) {
@@ -105,7 +107,7 @@ export function McpAppView(props: McpAppViewProps) {
   return (
     <section className={styles.page} data-app-state={state.status} aria-label="应用页面">
       {state.status === 'connecting' && (
-        <p className={props.initial_height !== undefined ? styles.loading_overlay : undefined} role="status">
+        <p className={styles.loading_overlay} role="status">
           正在连接应用…
         </p>
       )}
@@ -114,7 +116,11 @@ export function McpAppView(props: McpAppViewProps) {
       <div
         ref={parent}
         className={styles.surface}
-        style={{ minHeight: state.status === 'connecting' ? props.initial_height : undefined }}
+        style={{
+          minHeight: state.status === 'connecting'
+            ? (props.initial_height ?? 'var(--ez-mcp-app-min-height, 240px)')
+            : undefined,
+        }}
       />
       {prompt && props.show_tool_approval && <AppToolApprovalDialog key={prompt.approval.approval_id} prompt={prompt} />}
     </section>

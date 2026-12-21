@@ -143,6 +143,7 @@ pub(super) async fn login(
     {
         // Cookie 切换只结束被替换的浏览器登录，不结束该用户统一企业状态。
         previous.logout();
+        credentials.persist_snapshot();
     }
     let permit = AccessPermit::new(false, Some(session.clone()), state.connections.clone());
     if permit.user_key().is_some()
@@ -211,9 +212,19 @@ pub(super) async fn logout(
 
 pub(super) async fn session(
     State(state): State<HttpState>,
-    Extension(permit): Extension<AccessPermit>,
-) -> Json<HostLoginResult> {
-    Json(project_session(&state, &permit))
+    Extension(mut permit): Extension<AccessPermit>,
+) -> Response {
+    if state.access.center().is_some()
+        && !permit.native
+        && let Err(error) = state
+            .access
+            .credentials
+            .verify_restored_enterprise(&mut permit)
+            .await
+    {
+        return access_error(error);
+    }
+    Json(project_session(&state, &permit)).into_response()
 }
 
 fn project_session(state: &HttpState, permit: &AccessPermit) -> HostLoginResult {

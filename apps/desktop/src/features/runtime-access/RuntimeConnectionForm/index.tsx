@@ -129,7 +129,7 @@ export const RuntimeConnectionForm = observer(function RuntimeConnectionForm({ c
     if (submit_disabled) return;
     read_owner.current += 1;
     setShowPassword(false);
-    if (local_upgrade) { void connection.upgradeLocal().catch(() => undefined); return; }
+    if (local_upgrade) { void connection.upgradeAndRestoreLocal().catch(() => undefined); return; }
     if (connection.mode === "enterprise") setPassword("");
     void connection.connectDesktop(connection.target === "local" ? null : origin.trim(), password, remember, username);
   }}>

@@ -221,7 +221,7 @@ export class ApplicationConnectionStore {
       this.#update_selection += 1; this.#discovery += 1;
       this.#clear(true); generation = this.#generation; this.#local_start = null;
       runInAction(() => { this.pending = true; this.credentials_epoch += 1; this.phase = "entry"; this.progress = "正在应用登录选项…"; this.local_state = "starting"; this.error = null; });
-      const binding = await beginRuntimeConnection();
+      const binding = await beginRuntimeConnection({ clearSaved: true });
       if (!this.#ownsLoginOptions(owner, generation)) return;
       let bootstrap: RuntimeBootstrap | null;
       try { bootstrap = await restartNativeRuntime({ instance_id: saved.instance_id, revision: saved.revision }); }
@@ -318,13 +318,15 @@ export class ApplicationConnectionStore {
       try {
         const saved = await restoreRuntimeConnection();
         if (saved && generation === this.#generation) {
+          this.#applyRestoredTarget(saved);
           if (!await this.#recoverOrganizationSwitch(saved)) await this.#enter(saved, generation);
           return;
         }
       } catch (error) { if (generation === this.#generation) this.#connectionError(error); }
+      if (generation !== this.#generation || this.update_required) return;
       const remote = this.updates.snapshot.resume_remote;
       if (remote) runInAction(() => { this.target = "remote"; this.address = remote; });
-      if (update.binding_id) return;
+      if (update.binding_id || this.updates.snapshot.binding_id) return;
       void this.#prepareEntryUpdate(remote);
       return;
     }
@@ -361,6 +363,34 @@ export class ApplicationConnectionStore {
   upgradeLocal(): Promise<RuntimeBootstrap> {
     if (this.#local_start && this.local_state === "starting") return this.#local_start;
     return this.#startLocal(upgradeRuntime);
+  }
+
+  /** 覆盖安装完成本机 Runtime 换代后，尝试自动恢复更新前的登录状态。 */
+  async upgradeAndRestoreLocal(): Promise<void> {
+    const generation = this.#generation;
+    await this.upgradeLocal();
+    if (!this.desktop || generation !== this.#generation || this.phase === "workspace" || this.update_required) return;
+    try {
+      const saved = await restoreRuntimeConnection({ allowDiskRestore: true });
+      if (saved && generation === this.#generation && !this.update_required) {
+        this.#applyRestoredTarget(saved);
+        if (!await this.#recoverOrganizationSwitch(saved)) await this.#enter(saved, generation);
+      }
+    } catch (error) {
+      if (generation === this.#generation) this.#connectionError(error);
+    }
+  }
+
+  #applyRestoredTarget(saved: RuntimeBootstrap): void {
+    runInAction(() => {
+      this.target = saved.target_kind === "remote" ? "remote" : "local";
+      this.address = saved.target_kind === "remote" ? saved.base_url : "";
+      this.mode = saved.capabilities.mode;
+      if (saved.target_kind !== "remote") {
+        this.local_state = "ready";
+        this.local_error = null;
+      }
+    });
   }
 
   #startLocal(start: () => Promise<RuntimeBootstrap>): Promise<RuntimeBootstrap> {
@@ -423,7 +453,7 @@ export class ApplicationConnectionStore {
       this.address = origin ?? ""; this.progress = "正在验证 Host 与账号…"; this.phase = "entry";
     });
     try {
-      const binding = await beginRuntimeConnection();
+      const binding = await beginRuntimeConnection({ clearSaved: true });
       if (generation !== this.#generation) return;
       if (origin === null) {
         try { await this.startLocal(true); }
@@ -780,7 +810,7 @@ export class ApplicationConnectionStore {
       }
       if (generation !== this.#generation) return;
       this.#clear();
-      if (this.desktop) await beginRuntimeConnection();
+      if (this.desktop) await beginRuntimeConnection({ clearSaved: true });
       else if (notify_host) this.#channel?.postMessage("changed");
       runInAction(() => { this.phase = this.desktop ? "entry" : "login"; this.warning = warning; });
     } catch (error) { if (generation === this.#generation) this.#connectionError(error); }
@@ -838,7 +868,7 @@ export class ApplicationConnectionStore {
   async #prepareEntryUpdate(origin: string | null): Promise<void> {
     const selection = ++this.#update_selection;
     try {
-      const binding = await beginRuntimeConnection();
+      const binding = await beginRuntimeConnection({ clearSaved: true });
       if (selection !== this.#update_selection) return;
       if (origin === null) await this.startLocal().catch(() => undefined);
       // DMG 已替换随包来源时，先由用户确认接续本机 Host；不能用仍在运行的旧协议遮住该入口。
@@ -868,7 +898,7 @@ export class ApplicationConnectionStore {
   #authenticationRequired(): void {
     this.#clear();
     if (this.desktop) {
-      void beginRuntimeConnection().catch(() => undefined);
+      void beginRuntimeConnection({ clearSaved: true }).catch(() => undefined);
       void this.startLocal(true).catch(() => undefined);
     }
     runInAction(() => { this.phase = this.desktop ? "entry" : "login"; this.error = "登录已失效，请重新登录。"; });

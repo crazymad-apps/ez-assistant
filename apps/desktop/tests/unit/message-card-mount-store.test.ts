@@ -12,6 +12,7 @@ function mounted(id: string): MountMessageCardResult {
       owner,
       run_id: 'run-one',
       anchor_message_id: 'message-one',
+      tool_call_id: 'call-one',
       title: 'Counter',
       source: { type: 'plugin', name: 'fixture', entry_id: 'counter', published_sha256: 'a'.repeat(64) },
       position: 1,

@@ -1,6 +1,12 @@
-.account_root { width: 100%; }
+.account_root {
+  min-width: 0;
+  flex: 1 1 auto;
+}
 .account_footer {
+  display: flex;
   flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
   border-top: 1px solid var(--ez-border);
   background: var(--ez-left-account-background, var(--ez-sidebar));
 }
@@ -8,17 +14,138 @@
 .account_trigger {
   display: flex;
   width: 100%;
+  min-width: 0;
+  height: auto;
   min-height: calc(var(--ez-control-height-large) + 16px);
   align-items: center;
   gap: 10px;
   padding: 8px 12px;
   border: 0;
   color: var(--ez-text-secondary);
-  background: var(--ez-left-account-background, var(--ez-sidebar));
+  background: transparent;
   text-align: left;
 
   &:hover { background: var(--ez-surface-muted); }
-  > svg:last-child { flex: 0 0 auto; margin-left: auto; }
+}
+
+.update_trigger {
+  position: relative;
+  display: grid;
+  width: var(--ez-control-height);
+  height: var(--ez-control-height);
+  flex: 0 0 var(--ez-control-height);
+  place-items: center;
+  margin-right: 10px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--ez-primary) 26%, transparent);
+  border-radius: 50%;
+  color: var(--ez-primary);
+  background: color-mix(in srgb, var(--ez-primary) 10%, transparent);
+  transition:
+    background-color var(--ez-motion-fast) var(--ez-ease-standard),
+    border-color var(--ez-motion-fast) var(--ez-ease-standard),
+    transform var(--ez-motion-fast) var(--ez-ease-standard);
+
+  &:hover {
+    border-color: color-mix(in srgb, var(--ez-primary) 45%, transparent);
+    background: color-mix(in srgb, var(--ez-primary) 16%, transparent);
+  }
+
+  &:active { transform: scale(0.95); }
+
+  &:focus-visible {
+    outline: 2px solid var(--ez-primary-border);
+    outline-offset: 2px;
+  }
+
+  &[data-phase="downloading"],
+  &[data-phase="installing"] {
+    border-color: transparent;
+    background: color-mix(in srgb, var(--ez-primary) 8%, transparent);
+
+    &:hover {
+      background: color-mix(in srgb, var(--ez-primary) 14%, transparent);
+    }
+  }
+
+  &[data-phase="failed"] {
+    border-color: color-mix(in srgb, var(--ez-danger) 36%, transparent);
+    color: var(--ez-danger);
+    background: color-mix(in srgb, var(--ez-danger) 10%, transparent);
+
+    &:hover {
+      background: color-mix(in srgb, var(--ez-danger) 16%, transparent);
+    }
+  }
+}
+
+.update_dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid var(--ez-surface);
+  border-radius: 50%;
+  background: var(--ez-primary);
+  pointer-events: none;
+}
+
+.update_trigger[data-phase="failed"] .update_dot {
+  background: var(--ez-danger);
+}
+
+.progress_ring {
+  display: block;
+  transform: rotate(-90deg);
+}
+
+.progress_track {
+  fill: none;
+  stroke: color-mix(in srgb, var(--ez-primary) 22%, transparent);
+  stroke-width: 2.4;
+}
+
+.progress_arc {
+  fill: none;
+  stroke: var(--ez-primary);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 180ms ease-out;
+}
+
+.update_trigger[data-indeterminate="true"] .progress_ring,
+.update_trigger[data-phase="installing"] .progress_ring {
+  animation: update-ring-spin 1.1s linear infinite;
+}
+
+.progress_center {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--ez-primary-text);
+  pointer-events: none;
+}
+
+.progress_value {
+  font-size: 8.5px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.04em;
+}
+
+@keyframes update-ring-spin {
+  from { transform: rotate(-90deg); }
+  to { transform: rotate(270deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .update_trigger { transition: none; }
+  .progress_arc { transition: none; }
+  .update_trigger[data-indeterminate="true"] .progress_ring,
+  .update_trigger[data-phase="installing"] .progress_ring { animation: none; }
 }
 
 .avatar {
@@ -90,4 +217,3 @@
   gap: 12px;
   padding-inline: 8px;
 }
-.update_button { width: auto; min-height: var(--ez-control-height-small); padding: 3px 8px; color: var(--ez-primary); }

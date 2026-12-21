@@ -2,6 +2,8 @@ import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type {
   AssistantMessageSnapshot,
   ChildTaskTreeItemSnapshot,
+  ConversationOwner,
+  MessageCardSummary,
   MessageId,
   RunStatus,
   ToolCallId,
@@ -9,15 +11,25 @@ import type {
 import { Collapse } from '../../../../components/Collapse';
 import { Icon } from '../../../../components/Icon';
 import type { LiveRunProjection, LiveToolSnapshot } from '../../../../stores/LiveExecutionStore';
+import { MessageCardView, type MessageCardsState } from '../../../message-cards';
 import { MessageActions } from '../MessageActions';
 import { AssistantSegmentView, LiveSegmentView } from '../ToolSegments';
 import { ReasoningBox } from '../ReasoningBox';
 import { ProcessToolGroup } from '../ProcessToolGroup';
 import { formatDateTime, liveRunStatusLabel, runFailureMessage, runStatusLabel } from '../conversationRows';
 import { ElapsedTime } from './ElapsedTime';
-import { groupProcessEntries, isRunActive, presentTurn, type TurnEntry } from './presentation';
+import { buildTurnTimeline, groupProcessEntries, isRunActive, presentTurn, type TurnEntry } from './presentation';
 import shared from '../index.module.scss';
 import styles from './index.module.scss';
+
+type TurnFlowItem =
+  | Readonly<{ type: 'process'; key: string; entries: readonly TurnEntry[]; first_process: boolean }>
+  | Readonly<{ type: 'waiting'; key: string }>
+  | Readonly<{ type: 'card'; key: string; card: MessageCardSummary }>
+  | Readonly<{ type: 'error'; key: string; text: string }>
+  | Readonly<{ type: 'reply'; key: string; entries: readonly TurnEntry[] }>
+  | Readonly<{ type: 'card_footer'; key: string }>
+  | Readonly<{ type: 'legacy_cards'; key: string; node: ReactNode }>;
 
 export function ProcessingTurn(
   props: Readonly<{
@@ -25,6 +37,9 @@ export function ProcessingTurn(
     live_run: LiveRunProjection | null;
     child_tasks: readonly ChildTaskTreeItemSnapshot[];
     cards?: ReactNode;
+    card_items?: MessageCardsState | null;
+    card_owner?: ConversationOwner | null;
+    render_card?: (card: MessageCardSummary) => ReactNode;
     task?: { status: RunStatus; created_at_ms: number; started_at_ms?: number | null; finished_at_ms: number | null };
     awaiting_feedback?: boolean;
     awaiting_approval?: boolean;
@@ -66,10 +81,18 @@ export function ProcessingTurn(
     });
   }
   const id = useId();
+  const turn_ref = useRef<HTMLElement>(null);
   const header = useRef<HTMLButtonElement>(null);
-  const content = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (!open && content.current?.contains(document.activeElement)) header.current?.focus();
+    const active_element = document.activeElement;
+    if (
+      !open
+      && active_element instanceof Element
+      && turn_ref.current?.contains(active_element)
+      && active_element.closest('[data-process-chunk="true"]')
+    ) {
+      header.current?.focus();
+    }
   }, [open]);
   const clock = {
     status: status ?? 'completed',
@@ -112,9 +135,78 @@ export function ProcessingTurn(
       )}
     </div>
   );
-  const groups = groupProcessEntries(process);
+  const renderProcessEntries = (entries: readonly TurnEntry[]) =>
+    groupProcessEntries(entries).map((group) => {
+      const first = group[0]!;
+      if (first.segment.type === 'tool_group')
+        return (
+          <ProcessToolGroup
+            key={first.key}
+            tools={group.flatMap((entry) =>
+              entry.segment.type === 'tool_group'
+                ? entry.segment.tools.map((tool) => ({ tool_name: tool.tool_name, is_mcp: !!tool.mcp_identity || tool.input?.value.type === 'mcp' }))
+                : [],
+            )}
+          >
+            {group.map(renderEntry)}
+          </ProcessToolGroup>
+        );
+      if (first.segment.type === 'reasoning') {
+        const reasoning = group.flatMap((entry) => (entry.segment.type === 'reasoning' ? [entry.segment] : []));
+        const summary = reasoning.filter((part) => part.source === 'summary');
+        return (
+          <div key={first.key} data-message-id={first.message_id ?? undefined}>
+            <ReasoningBox
+              state_key={first.key}
+              text={(summary.length ? summary : reasoning).map((part) => part.text).join('\n')}
+              summary={summary.length > 0}
+              is_open={reasoning_open[first.key] ?? false}
+              on_toggle={() => setReasoningOpen((current) => ({ ...current, [first.key]: !current[first.key] }))}
+            />
+          </div>
+        );
+      }
+      return renderEntry(first);
+    });
+  const can_render_cards = Boolean(props.render_card || props.card_owner);
+  const card_list = can_render_cards && props.card_items ? props.card_items.cards : [];
+  const { timeline, trailing_cards } = buildTurnTimeline(process, card_list);
+  const flow: TurnFlowItem[] = [];
+  let has_first_process = false;
+  for (const block of timeline) {
+    if (block.type === 'process') {
+      flow.push({ type: 'process', key: block.key, entries: block.entries, first_process: !has_first_process });
+      has_first_process = true;
+    } else {
+      flow.push({ type: 'card', key: `card:${block.card.card_id}`, card: block.card });
+    }
+  }
+  if (process.length === 0 && active && reply.length === 0) {
+    flow.push({ type: 'waiting', key: 'waiting' });
+  }
+  if (error) {
+    flow.push({ type: 'error', key: 'run-error', text: error });
+  }
+  if (reply.length > 0) {
+    flow.push({ type: 'reply', key: 'reply', entries: reply });
+  }
+  for (const card of trailing_cards) {
+    flow.push({ type: 'card', key: `card:${card.card_id}`, card });
+  }
+  if (props.card_items && (props.card_items.error || props.card_items.has_more)) {
+    flow.push({ type: 'card_footer', key: 'card-footer' });
+  }
+  if (props.cards) {
+    flow.push({ type: 'legacy_cards', key: 'legacy-cards', node: props.cards });
+  }
+  const renderCard = (card: MessageCardSummary) => {
+    if (props.render_card) return props.render_card(card);
+    if (props.card_owner) return <MessageCardView card={card} owner={props.card_owner} />;
+    return null;
+  };
   return (
     <article
+      ref={turn_ref}
       className={shared.assistant_message}
       data-processing-turn="true"
       data-quote-root="true"
@@ -126,6 +218,7 @@ export function ProcessingTurn(
         aria-label="处理过程"
         aria-controls={id}
         aria-expanded={open}
+        data-scroll-anchor="true"
         onClick={() => setState({ ...state, open: !open })}
         type="button"
       >
@@ -137,53 +230,73 @@ export function ProcessingTurn(
           <ElapsedTime run={clock} />
         </span>}
       </button>
-      {/* 显式引用定位需在父级 layout effect 前拿到正文 DOM；仅该动作重新挂载 Collapse，正常增量保持身份。 */}
-      <Collapse key={state.reveal_key} open={open} id={id}>
-        <div ref={content} className={styles.process}>
-          {groups.map((group) => {
-            const first = group[0]!;
-            if (first.segment.type === 'tool_group')
-              return (
-                <ProcessToolGroup
-                  key={first.key}
-                  tools={group.flatMap((entry) =>
-                    entry.segment.type === 'tool_group'
-                      ? entry.segment.tools.map((tool) => ({ tool_name: tool.tool_name, is_mcp: !!tool.mcp_identity || tool.input?.value.type === 'mcp' }))
-                      : [],
-                  )}
-                >
-                  {group.map(renderEntry)}
-                </ProcessToolGroup>
-              );
-            if (first.segment.type === 'reasoning') {
-              const reasoning = group.flatMap((entry) => (entry.segment.type === 'reasoning' ? [entry.segment] : []));
-              const summary = reasoning.filter((part) => part.source === 'summary');
-              return (
-                <div key={first.key} data-message-id={first.message_id ?? undefined}>
-                  <ReasoningBox
-                    state_key={first.key}
-                    text={(summary.length ? summary : reasoning).map((part) => part.text).join('\n')}
-                    summary={summary.length > 0}
-                    is_open={reasoning_open[first.key] ?? false}
-                    on_toggle={() => setReasoningOpen((current) => ({ ...current, [first.key]: !current[first.key] }))}
-                  />
-                </div>
-              );
-            }
-            return renderEntry(first);
-          })}
-          {process.length === 0 && active && reply.length === 0 && <p className={shared.waiting_text}>正在准备…</p>}
-        </div>
-      </Collapse>
-      {error && (
-        <p className={shared.run_error} role="alert">
-          {error}
-        </p>
-      )}
-      <div className={styles.reply}>
-        {reply.map(renderEntry)}
-        {props.cards}
-      </div>
+      {/* 卡片与各阶段 Collapse 同层排布：收起/展开处理过程不会卸载或重载内嵌 iframe，
+          且每张卡片固定锚定在触发它的步骤下方随页面自然滚动。 */}
+      {flow.map((item) => {
+        if (item.type === 'process') {
+          return (
+            <Collapse key={`process:${state.reveal_key}:${item.key}`} open={open} id={item.first_process ? id : undefined}>
+              <div className={styles.process} data-process-chunk="true">
+                {renderProcessEntries(item.entries)}
+              </div>
+            </Collapse>
+          );
+        }
+        if (item.type === 'waiting') {
+          return (
+            <Collapse key={`waiting:${state.reveal_key}`} open={open} id={id}>
+              <div className={styles.process} data-process-chunk="true">
+                <p className={shared.waiting_text}>正在准备…</p>
+              </div>
+            </Collapse>
+          );
+        }
+        if (item.type === 'card') {
+          return (
+            <div key={item.key} className={styles.inline_card} data-scroll-anchor="true">
+              {renderCard(item.card)}
+            </div>
+          );
+        }
+        if (item.type === 'error') {
+          return (
+            <p key={item.key} className={shared.run_error} role="alert">
+              {item.text}
+            </p>
+          );
+        }
+        if (item.type === 'reply') {
+          return (
+            <div key={item.key} className={styles.reply}>
+              {item.entries.map(renderEntry)}
+            </div>
+          );
+        }
+        if (item.type === 'card_footer') {
+          return (
+            <div key={item.key} className={styles.card_footer}>
+              {props.card_items?.error && (
+                <p role="alert">
+                  卡片读取失败。
+                  <button type="button" onClick={props.card_items.retry}>
+                    重试
+                  </button>
+                </p>
+              )}
+              {props.card_items?.has_more && (
+                <button type="button" onClick={props.card_items.loadMore}>
+                  加载更多卡片
+                </button>
+              )}
+            </div>
+          );
+        }
+        return (
+          <div key={item.key} className={styles.reply}>
+            {item.node}
+          </div>
+        );
+      })}
       {!active && last && (
         <MessageActions
           copy_label="复制助手正文"

@@ -5,6 +5,7 @@ mod credentials;
 pub(crate) mod enterprise;
 pub(crate) mod offline;
 pub(crate) mod registration;
+mod session_store;
 #[cfg(test)]
 mod tests;
 
@@ -183,7 +184,13 @@ impl HostAccessService {
     pub(crate) fn new(source: Arc<LocalConfigSource>) -> (Self, HostAccessHandle) {
         let (commands, receive) = mpsc::channel(16);
         let (queries, query_receive) = mpsc::channel(16);
-        let credentials = Arc::new(Credentials::new());
+        let credentials = Arc::new(
+            source
+                .path()
+                .parent()
+                .map(Credentials::with_session_store)
+                .unwrap_or_else(Credentials::new),
+        );
         let remote = Arc::new(RwLock::new(RemoteAccess::default()));
         let center = Arc::new(RwLock::new(None));
         let (binding, bindings) = mpsc::channel(16);
@@ -234,18 +241,31 @@ impl HostAccessService {
     /// 在绑定唯一端口前冻结监听配置，凭据与访问策略仍由本服务维护。
     pub(crate) async fn prepare(&mut self) -> Result<HostAccessConfiguration, AccessError> {
         let document = load(self.source.as_ref()).await?;
+        let mut mode = assistant_protocol::HostMode::Personal;
+        let mut center_client = None;
+        let mut bound_center_id = None;
         if document.document.get("version").is_some() {
             let host = crate::host_configuration::parse(&document.document.to_string())
                 .map_err(AccessError::Invalid)?;
+            mode = host.mode;
             if host.mode == assistant_protocol::HostMode::Enterprise {
                 let config = host.enterprise.ok_or(AccessError::Unavailable)?;
-                *self.center.write().expect("center configuration poisoned") =
-                    Some(enterprise::CenterClient::new(config.center_url)?);
+                bound_center_id = config.center_id;
+                let client = enterprise::CenterClient::new(config.center_url)?;
+                *self.center.write().expect("center configuration poisoned") = Some(client.clone());
+                center_client = Some(client);
             }
         }
         validate(&document.access.public)?;
         self.configuration = document.access.public.clone();
         self.apply_policy(&document)?;
+        self.credentials
+            .restore_persisted(&session_store::RestorePolicy {
+                mode,
+                center_client,
+                bound_center_id,
+                password_hash: document.access.password_hash.clone(),
+            });
         Ok(self.configuration.clone())
     }
 
@@ -258,6 +278,9 @@ impl HostAccessService {
         let mut queries = self.queries.take().expect("access service starts once");
         let mut recovery = tokio::time::interval(std::time::Duration::from_secs(30));
         recovery.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        if !self.credentials.enterprise_users().is_empty() && self.publish_network().await.is_err() {
+            self.network.clear();
+        }
         loop {
             tokio::select! {
                 _ = identities.changed() => { if self.publish_network().await.is_err() { self.network.clear(); } },

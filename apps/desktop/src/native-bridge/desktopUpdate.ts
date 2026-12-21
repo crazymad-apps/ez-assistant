@@ -6,6 +6,7 @@ export interface DesktopUpdateSnapshot {
   phase: "idle" | "available" | "downloading" | "installing" | "failed";
   available: boolean;
   required: boolean;
+  version?: string | null;
   notes: string;
   received: number;
   total: number;
