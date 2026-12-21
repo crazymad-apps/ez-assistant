@@ -1,5 +1,6 @@
 import { action, makeObservable, observable, observableRef, runInAction } from 'mobx';
 import type { RuntimeEventEnvelope } from '@ez-assistant/protocol';
+import { getAppBrand } from '../../brand';
 import { createNotificationPlatform } from '../../native-bridge/systemNotifications';
 import { deliverOnce } from './delivery';
 import {
@@ -282,7 +283,7 @@ export class NotificationStore {
       }
       const close = await this.platform.show(
         crypto.randomUUID(),
-        'Moki 测试通知',
+        `${getAppBrand().title} 测试通知`,
         '点击返回应用。',
         () => {
           if (!this.#disposed) void this.platform.focus().catch(() => this.#failure('无法聚焦应用窗口。'));

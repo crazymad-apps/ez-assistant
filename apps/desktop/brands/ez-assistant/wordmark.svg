@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 326 76" role="img" aria-label="EZ Assistant">
+  <title>EZ Assistant</title>
+  <defs>
+    <linearGradient id="ez-wm-plate" x1="120" y1="48" x2="392" y2="464" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#191E2A" />
+      <stop offset="52%" stop-color="#0F131E" />
+      <stop offset="100%" stop-color="#0B152A" />
+    </linearGradient>
+
+    <radialGradient id="ez-wm-ambient" cx="50%" cy="66%" r="52%">
+      <stop offset="0%" stop-color="#2858E0" stop-opacity="0.18" />
+      <stop offset="58%" stop-color="#153282" stop-opacity="0.06" />
+      <stop offset="100%" stop-color="#0A101E" stop-opacity="0" />
+    </radialGradient>
+
+    <linearGradient id="ez-wm-jade-rim" x1="84" y1="48" x2="428" y2="464" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.54" />
+      <stop offset="28%" stop-color="#DCE7F8" stop-opacity="0.28" />
+      <stop offset="56%" stop-color="#A8BEE0" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#E4EEFF" stop-opacity="0.44" />
+    </linearGradient>
+
+    <linearGradient id="ez-wm-lapel-l" x1="88" y1="128" x2="256" y2="418" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#35425A" />
+      <stop offset="55%" stop-color="#222B3E" />
+      <stop offset="100%" stop-color="#131926" />
+    </linearGradient>
+
+    <linearGradient id="ez-wm-lapel-r" x1="424" y1="128" x2="256" y2="418" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2B364B" />
+      <stop offset="55%" stop-color="#1D2536" />
+      <stop offset="100%" stop-color="#111622" />
+    </linearGradient>
+
+    <linearGradient id="ez-wm-shirt" x1="210" y1="124" x2="300" y2="418" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#E2E9F4" />
+    </linearGradient>
+
+    <linearGradient id="ez-wm-knot-l" x1="218" y1="145" x2="256" y2="203" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6499FF" />
+      <stop offset="100%" stop-color="#2550E6" />
+    </linearGradient>
+
+    <linearGradient id="ez-wm-knot-r" x1="256" y1="145" x2="294" y2="203" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2E5CEB" />
+      <stop offset="100%" stop-color="#1535B0" />
+    </linearGradient>
+
+    <linearGradient id="ez-wm-tie-l" x1="215" y1="201" x2="256" y2="418" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5B92FF" />
+      <stop offset="100%" stop-color="#1E43CA" />
+    </linearGradient>
+
+    <linearGradient id="ez-wm-tie-r" x1="256" y1="201" x2="297" y2="418" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2C57E4" />
+      <stop offset="100%" stop-color="#102A92" />
+    </linearGradient>
+
+    <clipPath id="ez-wm-plate-clip">
+      <rect x="48" y="48" width="416" height="416" rx="96" />
+    </clipPath>
+
+    <clipPath id="ez-wm-shirt-v">
+      <polygon points="148,128 364,128 256,418" />
+    </clipPath>
+  </defs>
+
+  <!-- 左侧 64x64 G1-A 墨玉轻润边品牌微标 -->
+  <g transform="translate(2 6) scale(0.15384615) translate(-48 -48)">
+    <rect x="48" y="48" width="416" height="416" rx="96" fill="url(#ez-wm-plate)" />
+    <g clip-path="url(#ez-wm-plate-clip)">
+      <rect x="48" y="48" width="416" height="416" fill="url(#ez-wm-ambient)" />
+      <polygon points="148,128 86,180 122,204 94,234 256,418" fill="url(#ez-wm-lapel-l)" />
+      <polygon points="364,128 426,180 390,204 418,234 256,418" fill="url(#ez-wm-lapel-r)" />
+
+      <polygon points="148,128 256,148 364,128 256,418" fill="url(#ez-wm-shirt)" />
+      <g clip-path="url(#ez-wm-shirt-v)">
+        <polygon points="238,201 256,201 256,418 216,314" fill="url(#ez-wm-tie-l)" />
+        <polygon points="256,201 274,201 296,314 256,418" fill="url(#ez-wm-tie-r)" />
+        <polygon points="222,148 256,148 256,202 238,202 218,164" fill="url(#ez-wm-knot-l)" />
+        <polygon points="256,148 290,148 294,164 274,202 256,202" fill="url(#ez-wm-knot-r)" />
+      </g>
+
+      <polygon points="172,90 256,148 186,200 148,128" fill="#FFFFFF" />
+      <polygon points="340,90 256,148 326,200 364,128" fill="#F2F6FC" />
+    </g>
+    <rect x="52" y="52" width="408" height="408" rx="92" fill="none" stroke="url(#ez-wm-jade-rim)" stroke-width="10" />
+    <rect x="50" y="50" width="412" height="412" rx="94" fill="none" stroke="currentColor" stroke-opacity="0.14" stroke-width="4" />
+  </g>
+
+  <!-- 右侧定制双字重瑞士无衬线字标（currentColor 自动适配全套浅/深色主题） -->
+  <text
+    x="84"
+    y="51"
+    fill="currentColor"
+    font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', system-ui, sans-serif"
+    font-size="38"
+    letter-spacing="-0.025em"
+  ><tspan font-weight="700">EZ</tspan><tspan dx="8" font-weight="400" fill-opacity="0.72">Assistant</tspan></text>
+</svg>

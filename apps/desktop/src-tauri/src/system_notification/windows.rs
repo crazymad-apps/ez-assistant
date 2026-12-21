@@ -36,7 +36,8 @@ pub(super) fn is_focused() -> Result<bool, NotificationError> {
 }
 
 pub(super) async fn permission(app: &AppHandle, _: bool) -> Result<Permission, NotificationError> {
-    let setting = settings::read(&app.config().identifier).map_err(|error| {
+    let product_name = app.config().product_name.as_deref().unwrap_or("Moki");
+    let setting = settings::read(&app.config().identifier, product_name).map_err(|error| {
         eprintln!("Windows notification settings failed: {:?}", error.code());
         NotificationError::Unavailable
     })?;

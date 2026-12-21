@@ -1,0 +1,13 @@
+{
+  "title": "EZ Assistant",
+  "displayName": "EZ Assistant",
+  "artifactName": "EZ-Assistant",
+  "logo": "./logo.svg",
+  "macosIcon": "./icon.macos.svg",
+  "windowsIcon": "./icon.windows.svg",
+  "macosTrayIcon": "./tray.macos.svg",
+  "macosTrayTemplate": true,
+  "wordmark": "./wordmark.svg",
+  "heroImage": "./hero.svg",
+  "copyright": "Copyright © 2026 EZ Assistant. 保留所有权利。"
+}

@@ -1,5 +1,6 @@
 // Build local Ubuntu / Debian x86_64 .deb release artifact and verify its contents.
 import "./check-version.mjs";
+import { BRAND_ENV_VAR, extractBrandCliArgument, resolveBrandConfig } from "./brand-config.mjs";
 import { createHash } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
 import { copyFile, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
@@ -10,9 +11,17 @@ if (process.platform !== "linux") {
   throw new Error("Linux .deb packaging must run on Linux (native Ubuntu 24.04 or linux/amd64 container).");
 }
 
+const { brandSpec, remainingArgs } = extractBrandCliArgument(process.argv.slice(2));
+if (remainingArgs.length > 0) {
+  throw new Error(`Unknown package-linux arguments: ${remainingArgs.join(" ")}`);
+}
+
 const desktopRoot = fileURLToPath(new URL("../", import.meta.url));
 const workspaceRoot = resolve(desktopRoot, "../..");
 const targetRoot = resolve(workspaceRoot, process.env.CARGO_TARGET_DIR ?? "target");
+const brand = resolveBrandConfig({ spec: brandSpec, desktopRoot, workspaceRoot });
+process.env[BRAND_ENV_VAR] = brand.configPath;
+process.env.EZ_ASSISTANT_BRAND_TITLE = brand.title;
 const { version } = JSON.parse(await readFile(resolve(desktopRoot, "src-tauri/tauri.conf.json"), "utf8"));
 const arch = process.arch === "arm64" ? "arm64" : "amd64";
 const started = Date.now();
@@ -54,7 +63,7 @@ for (const expected of [
 
 const outputDirectory = resolve(targetRoot, "linux-release", version);
 await mkdir(outputDirectory, { recursive: true });
-const filename = `EZ-Assistant_${version}_linux_${arch}.deb`;
+const filename = `${brand.artifactName}_${version}_linux_${arch}.deb`;
 const destination = resolve(outputDirectory, filename);
 await copyFile(source, destination);
 

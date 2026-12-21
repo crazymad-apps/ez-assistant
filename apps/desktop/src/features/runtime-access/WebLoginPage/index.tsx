@@ -1,5 +1,6 @@
 import { observer } from "mobx-react-lite";
 import { useState, type FormEvent } from "react";
+import { getAppBrand } from "../../../brand";
 import { Button } from "../../../components/Button";
 import { Icon } from "../../../components/Icon";
 import type { MokiCharacterVariant } from "../../../components/MokiBrand";
@@ -27,7 +28,8 @@ export const WebLoginPage = observer(function WebLoginPage({
     await connection.login(submitted, username);
   }
 
-  let heading = "登录 Moki";
+  const brand = getAppBrand();
+  let heading = `登录 ${brand.title}`;
   let subtitle = "与你的工作搭子，接着往前。";
   let mascot_pose: MokiCharacterVariant = "wave";
 
@@ -36,7 +38,7 @@ export const WebLoginPage = observer(function WebLoginPage({
     subtitle = "当前 Host 版本需要更新以匹配工作空间。";
     mascot_pose = "question";
   } else if (connection.phase !== "login") {
-    heading = "连接 Moki";
+    heading = `连接 ${brand.title}`;
     subtitle = "正在检查本机或远端 Runtime 状态…";
     mascot_pose = connection.error ? "question" : "thinking";
   } else if (connection.organization_selection) {

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { observer } from 'mobx-react-lite';
+import { getAppBrand } from '../../../brand';
 import { Button } from '../../../components/Button';
 import { InlineIconButton } from '../../../components/InlineIconButton';
 import { captureMainWebviewRect } from '../../../native-bridge/resourceBrowser';
@@ -77,24 +78,25 @@ export const ResourceApp = observer(function ResourceApp({
   let status = '未连接';
   if (controller.source && connection_state === 'connected') status = '已连接';
   else if (controller.source && connection_state !== 'error') status = '连接中';
+  const brand_title = getAppBrand().title;
   const access_ui =
     controller.access_mode === 'interactive'
       ? {
           icon: 'sparkles' as const,
-          label: '可读可操：Moki 可查看并操作此工作台（点击切换为仅可读）',
+          label: `可读可操：${brand_title} 可查看并操作此工作台（点击切换为仅可读）`,
           className: styles.access_interactive,
           pressed: true,
         }
       : controller.access_mode === 'read_only'
         ? {
             icon: 'eye' as const,
-            label: '仅可读：Moki 仅可查看此工作台，禁止操控（点击暂停共享）',
+            label: `仅可读：${brand_title} 仅可查看此工作台，禁止操控（点击暂停共享）`,
             className: styles.access_readonly,
             pressed: true,
           }
         : {
             icon: 'eye-off' as const,
-            label: '已暂停共享：Moki 无法查看或操作此工作台（点击恢复可读可操）',
+            label: `已暂停共享：${brand_title} 无法查看或操作此工作台（点击恢复可读可操）`,
             className: styles.access_off,
             pressed: false,
           };

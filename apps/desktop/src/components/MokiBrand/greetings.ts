@@ -89,6 +89,12 @@ export function pickNextMokiGreeting(
   return next;
 }
 
+/** 非 Moki 品牌构建时将标语中的品牌名替换为当前配置的标题，避免透出 Moki 字样。 */
+export function formatBrandGreetingSlogan(slogan: string, brand_title: string, is_moki: boolean): string {
+  if (is_moki) return slogan;
+  return slogan.replaceAll("Moki", brand_title);
+}
+
 export function resetMokiGreetingDeck(): void {
   pose_deck = [];
   slogan_deck = [];

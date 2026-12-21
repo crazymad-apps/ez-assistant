@@ -14,7 +14,13 @@ import type {
 } from '@ez-assistant/protocol';
 import { Button } from '../../../components/Button';
 import { Icon } from '../../../components/Icon';
-import { MokiCharacter, pickNextMokiGreeting, type MokiGreeting } from '../../../components/MokiBrand';
+import { getAppBrand } from '../../../brand';
+import { BrandEmblem } from '../../../components/BrandMark';
+import {
+  formatBrandGreetingSlogan,
+  pickNextMokiGreeting,
+  type MokiGreeting,
+} from '../../../components/MokiBrand/greetings';
 import {
   gsap,
   MOTION_DURATION,
@@ -1542,14 +1548,14 @@ const NewSessionDraftComposer = observer(function NewSessionDraftComposer({
           </footer>
         </Dialog>
         <div className={styles.draft_intro} ref={intro_ref}>
-          <MokiCharacter
+          <BrandEmblem
             alt=""
             className={styles.draft_mascot}
             key={`${draft_visit_id}:${greeting.pose}`}
-            size={92}
+            size={getAppBrand().is_moki ? 92 : 68}
             variant={greeting.pose}
           />
-          <h1>{greeting.slogan}</h1>
+          <h1>{formatBrandGreetingSlogan(greeting.slogan, getAppBrand().title, getAppBrand().is_moki)}</h1>
           <p>选择项目，或直接描述你想完成的任务。</p>
           <div className={styles.draft_quick_actions} aria-label="新会话快捷入口">
             {QUICK_ACTIONS.map((action) => <button disabled={quick_actions_disabled} key={action.id}

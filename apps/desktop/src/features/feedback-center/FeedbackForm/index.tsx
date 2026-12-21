@@ -1,3 +1,4 @@
+import { getAppBrand } from "../../../brand";
 import { Checkbox } from "../../../components/Checkbox";
 import { useState } from "react";
 import { observer } from "mobx-react-lite";
@@ -18,7 +19,7 @@ export const FeedbackForm = observer(function FeedbackForm({ store }: { store: F
   return <form id="submit-feedback-form" className={styles.form} onSubmit={(event) => { event.preventDefault(); if (!draft.kind) { document.querySelector<HTMLElement>('[aria-label="反馈目标"]')?.focus(); } void store.submit(); }}>
     <fieldset disabled={store.busy || store.unknown}>
       <label className={styles.field}><span>反馈目标 *</span><SelectionPopover aria_label="反馈目标" trigger_variant="field" placeholder="请选择目标" open={picker === "kind"} on_open_change={(open) => setPicker(open ? "kind" : "")} selected={draft.kind} options={Object.entries(kinds).map(([value, label]) => ({ value, label }))} on_select={(kind) => { store.edit({ kind: kind as Draft["kind"], name: "", reference: "", version: "", content_ref: "", location: "", specific: false }); setPicker(""); }} /></label>
-      {draft.kind === "platform" && <p className={styles.hint}>EZ Assistant</p>}
+      {draft.kind === "platform" && <p className={styles.hint}>{getAppBrand().title}</p>}
       {draft.kind === "plugin" && <>
         <label className={styles.field}><span>从插件清单选择</span><SelectionPopover aria_label="选择插件" editable trigger_variant="field" placeholder="搜索插件，或在下方手动填写" open={picker === "plugin"} on_open_change={(open) => setPicker(open ? "plugin" : "")} selected={draft.reference} options={store.plugins.map((plugin) => ({ value: plugin.name, label: `${plugin.display_name} · ${plugin.name}` }))} on_select={(name) => { const plugin = store.plugins.find((item) => item.name === name); if (plugin) { store.edit({ reference: name, name: plugin.display_name, version: plugin.version ?? "" }); setPicker(""); } else store.edit({ reference: name }); }} /></label>
         <p className={styles.hint}>清单不可用或插件已下架时，可填写实际使用的标识与名称。</p>

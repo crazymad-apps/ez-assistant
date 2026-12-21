@@ -205,6 +205,40 @@
   gap: 14px;
 }
 
+.custom_brand_showcase {
+  display: flex;
+  align-items: center;
+}
+
+.custom_logo_badge {
+  display: inline-flex;
+  width: 88px;
+  height: 88px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid color-mix(in srgb, var(--ez-primary) 24%, var(--ez-border));
+  border-radius: 24px;
+  background: color-mix(in srgb, var(--ez-surface) 90%, transparent);
+  box-shadow: 0 14px 32px rgb(40 43 40 / 8%);
+  backdrop-filter: blur(10px);
+}
+
+.custom_logo_image {
+  display: block;
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
+  user-select: none;
+}
+
+.custom_hero_image {
+  display: block;
+  max-width: 288px;
+  max-height: 196px;
+  object-fit: contain;
+  user-select: none;
+}
+
 .mascot_stage {
   position: relative;
   display: inline-flex;
@@ -418,6 +452,24 @@
   }
 }
 
+.pillar_card_static {
+  display: flex;
+  height: auto;
+  min-height: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid color-mix(in srgb, var(--ez-border) 90%, transparent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--ez-surface) 76%, transparent);
+  backdrop-filter: blur(8px);
+  color: var(--ez-text);
+  line-height: 1.4;
+  text-align: left;
+}
+
 .pillar_icon {
   display: inline-flex;
   align-items: center;
@@ -514,6 +566,12 @@
   }
 }
 
+.wordmark_static {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+}
+
 .wordmark {
   display: inline-flex;
 }
@@ -570,7 +628,8 @@
     gap: 8px;
   }
 
-  .pillar_card {
+  .pillar_card,
+  .pillar_card_static {
     flex-direction: row;
     align-items: center;
     padding: 10px 12px;

@@ -1,0 +1,216 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 220" role="img" aria-label="EZ Assistant 品牌视觉">
+  <title>EZ Assistant Hero</title>
+  <defs>
+    <radialGradient id="ez-hero-glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#386BFF" stop-opacity="0.20" />
+      <stop offset="52%" stop-color="#386BFF" stop-opacity="0.07" />
+      <stop offset="100%" stop-color="#386BFF" stop-opacity="0" />
+    </radialGradient>
+
+    <linearGradient id="ez-hero-ring" x1="48" y1="24" x2="272" y2="196" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5B84FF" stop-opacity="0.40" />
+      <stop offset="50%" stop-color="#94A3B8" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#386BFF" stop-opacity="0.32" />
+    </linearGradient>
+
+    <linearGradient id="ez-hero-plate" x1="120" y1="48" x2="392" y2="464" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#191E2A" />
+      <stop offset="52%" stop-color="#0F131E" />
+      <stop offset="100%" stop-color="#0B152A" />
+    </linearGradient>
+
+    <radialGradient id="ez-hero-ambient" cx="50%" cy="66%" r="52%">
+      <stop offset="0%" stop-color="#2858E0" stop-opacity="0.18" />
+      <stop offset="58%" stop-color="#153282" stop-opacity="0.06" />
+      <stop offset="100%" stop-color="#0A101E" stop-opacity="0" />
+    </radialGradient>
+
+    <linearGradient id="ez-hero-jade-halo" x1="84" y1="48" x2="428" y2="464" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.34" />
+      <stop offset="28%" stop-color="#D6E2F5" stop-opacity="0.18" />
+      <stop offset="55%" stop-color="#9BB4DA" stop-opacity="0.14" />
+      <stop offset="82%" stop-color="#AFCBF5" stop-opacity="0.20" />
+      <stop offset="100%" stop-color="#DAE8FF" stop-opacity="0.30" />
+    </linearGradient>
+
+    <linearGradient id="ez-hero-jade-rim" x1="84" y1="48" x2="428" y2="464" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.54" />
+      <stop offset="26%" stop-color="#DCE7F8" stop-opacity="0.28" />
+      <stop offset="54%" stop-color="#A8BEE0" stop-opacity="0.22" />
+      <stop offset="80%" stop-color="#BAD3FA" stop-opacity="0.28" />
+      <stop offset="100%" stop-color="#E4EEFF" stop-opacity="0.44" />
+    </linearGradient>
+
+    <linearGradient id="ez-hero-lapel-l" x1="88" y1="128" x2="256" y2="418" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#35425A" />
+      <stop offset="50%" stop-color="#222B3E" />
+      <stop offset="100%" stop-color="#131926" />
+    </linearGradient>
+
+    <linearGradient id="ez-hero-lapel-r" x1="424" y1="128" x2="256" y2="418" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2B364B" />
+      <stop offset="50%" stop-color="#1D2536" />
+      <stop offset="100%" stop-color="#111622" />
+    </linearGradient>
+
+    <linearGradient id="ez-hero-lapel-edge-l" x1="148" y1="128" x2="94" y2="290" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.36" />
+      <stop offset="50%" stop-color="#CBD5E1" stop-opacity="0.14" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+    </linearGradient>
+
+    <linearGradient id="ez-hero-lapel-edge-r" x1="364" y1="128" x2="418" y2="290" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22" />
+      <stop offset="50%" stop-color="#CBD5E1" stop-opacity="0.08" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+    </linearGradient>
+
+    <linearGradient id="ez-hero-shirt" x1="210" y1="124" x2="300" y2="418" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="62%" stop-color="#F6F8FC" />
+      <stop offset="100%" stop-color="#E2E9F4" />
+    </linearGradient>
+
+    <linearGradient id="ez-hero-collar-l" x1="150" y1="90" x2="256" y2="200" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#EFF3FA" />
+    </linearGradient>
+
+    <linearGradient id="ez-hero-collar-r" x1="256" y1="90" x2="364" y2="200" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F9FBFE" />
+      <stop offset="100%" stop-color="#E6EDF7" />
+    </linearGradient>
+
+    <linearGradient id="ez-hero-shadow-l" x1="196" y1="162" x2="208" y2="210" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3B4960" stop-opacity="0.32" />
+      <stop offset="100%" stop-color="#3B4960" stop-opacity="0" />
+    </linearGradient>
+
+    <linearGradient id="ez-hero-shadow-r" x1="316" y1="162" x2="304" y2="210" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3B4960" stop-opacity="0.32" />
+      <stop offset="100%" stop-color="#3B4960" stop-opacity="0" />
+    </linearGradient>
+
+    <linearGradient id="ez-hero-knot-l" x1="218" y1="145" x2="256" y2="203" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6499FF" />
+      <stop offset="45%" stop-color="#3B6EFF" />
+      <stop offset="100%" stop-color="#2550E6" />
+    </linearGradient>
+
+    <linearGradient id="ez-hero-knot-r" x1="256" y1="145" x2="294" y2="203" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2E5CEB" />
+      <stop offset="100%" stop-color="#1535B0" />
+    </linearGradient>
+
+    <linearGradient id="ez-hero-tie-l" x1="215" y1="201" x2="256" y2="418" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5B92FF" />
+      <stop offset="38%" stop-color="#386BFF" />
+      <stop offset="100%" stop-color="#1E43CA" />
+    </linearGradient>
+
+    <linearGradient id="ez-hero-tie-r" x1="256" y1="201" x2="297" y2="418" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2C57E4" />
+      <stop offset="52%" stop-color="#1B3FC2" />
+      <stop offset="100%" stop-color="#102A92" />
+    </linearGradient>
+
+    <linearGradient id="ez-hero-tie-bevel" x1="220" y1="146" x2="256" y2="345" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.56" />
+      <stop offset="45%" stop-color="#C8DEFF" stop-opacity="0.20" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+    </linearGradient>
+
+    <linearGradient id="ez-hero-knot-drop" x1="256" y1="201" x2="256" y2="219" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0A1A59" stop-opacity="0.40" />
+      <stop offset="100%" stop-color="#0A1A59" stop-opacity="0" />
+    </linearGradient>
+
+    <clipPath id="ez-hero-plate-clip">
+      <rect x="48" y="48" width="416" height="416" rx="92" />
+    </clipPath>
+
+    <clipPath id="ez-hero-shirt-v">
+      <polygon points="148,128 364,128 256,418" />
+    </clipPath>
+
+    <filter id="ez-hero-rim-blur-sm" x="-15%" y="-15%" width="130%" height="130%">
+      <feGaussianBlur stdDeviation="4.5" />
+    </filter>
+
+    <filter id="ez-hero-rim-blur-lg" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="8" />
+    </filter>
+
+    <filter id="ez-hero-emblem-elev" x="-14%" y="-12%" width="128%" height="132%">
+      <feDropShadow dx="0" dy="8" stdDeviation="9" flood-color="#03060C" flood-opacity="0.48" />
+    </filter>
+
+    <filter id="ez-hero-tie-elev" x="-20%" y="-8%" width="140%" height="122%">
+      <feDropShadow dx="0" dy="4" stdDeviation="5" flood-color="#10296E" flood-opacity="0.26" />
+    </filter>
+
+    <filter id="ez-hero-shadow" x="-24%" y="-20%" width="148%" height="156%">
+      <feDropShadow dx="0" dy="14" stdDeviation="14" flood-color="#0A1020" flood-opacity="0.26" />
+    </filter>
+  </defs>
+
+  <!-- 柔和钴蓝氛围光晕（透明画布，浅/深色登录背景自然融合） -->
+  <ellipse cx="116" cy="110" rx="112" ry="96" fill="url(#ez-hero-glow)" />
+
+  <!-- 克制的精密几何校准外框与刻度（Linear / Braun 工业仪感） -->
+  <g fill="none" stroke="url(#ez-hero-ring)" stroke-width="1.25">
+    <rect x="24" y="18" width="184" height="184" rx="44" />
+    <line x1="216" y1="64" x2="288" y2="64" stroke-dasharray="3 5" stroke-opacity="0.7" />
+    <line x1="216" y1="110" x2="302" y2="110" />
+    <line x1="216" y1="156" x2="274" y2="156" stroke-dasharray="3 5" stroke-opacity="0.7" />
+  </g>
+
+  <!-- 右侧精密刻度节点 -->
+  <g>
+    <circle cx="288" cy="64" r="3" fill="#64748B" fill-opacity="0.45" />
+    <circle cx="302" cy="110" r="4.5" fill="#386BFF" />
+    <circle cx="302" cy="110" r="9" fill="#386BFF" fill-opacity="0.18" />
+    <circle cx="274" cy="156" r="3" fill="#64748B" fill-opacity="0.45" />
+    <!-- 四个微距校准角标 -->
+    <path d="M 14 28 V 12 H 30 M 202 12 H 218 V 28 M 14 192 V 208 H 30 M 202 208 H 218 V 192" fill="none" stroke="#64748B" stroke-opacity="0.34" stroke-width="1.5" stroke-linecap="round" />
+  </g>
+
+  <!-- 主角 G1-A 墨玉轻润边品牌徽标（144x144，居中于精密框内） -->
+  <g filter="url(#ez-hero-shadow)">
+    <g transform="translate(44 38) scale(0.34615385) translate(-48 -48)">
+      <rect x="48" y="48" width="416" height="416" rx="92" fill="url(#ez-hero-plate)" />
+      <g clip-path="url(#ez-hero-plate-clip)">
+        <rect x="48" y="48" width="416" height="416" fill="url(#ez-hero-ambient)" />
+        <rect x="51.5" y="51.5" width="409" height="409" rx="88.5" fill="none" stroke="url(#ez-hero-jade-halo)" stroke-width="11" filter="url(#ez-hero-rim-blur-lg)" />
+        <rect x="50" y="50" width="412" height="412" rx="90" fill="none" stroke="url(#ez-hero-jade-rim)" stroke-width="4" filter="url(#ez-hero-rim-blur-sm)" />
+
+        <g filter="url(#ez-hero-emblem-elev)">
+          <polygon points="148,128 86,180 122,204 94,234 256,418" fill="url(#ez-hero-lapel-l)" />
+          <polygon points="364,128 426,180 390,204 418,234 256,418" fill="url(#ez-hero-lapel-r)" />
+          <polyline points="148,128 86,180 122,204 94,234 256,418" fill="none" stroke="url(#ez-hero-lapel-edge-l)" stroke-width="2.4" stroke-linejoin="round" />
+          <polyline points="364,128 426,180 390,204 418,234 256,418" fill="none" stroke="url(#ez-hero-lapel-edge-r)" stroke-width="2.4" stroke-linejoin="round" />
+
+          <polygon points="148,128 256,148 364,128 256,418" fill="url(#ez-hero-shirt)" />
+          <polygon points="148,128 256,158 188,210" fill="url(#ez-hero-shadow-l)" />
+          <polygon points="364,128 256,158 324,210" fill="url(#ez-hero-shadow-r)" />
+
+          <g clip-path="url(#ez-hero-shirt-v)" filter="url(#ez-hero-tie-elev)">
+            <polygon points="238,201 256,201 256,418 216,314" fill="url(#ez-hero-tie-l)" />
+            <polygon points="256,201 274,201 296,314 256,418" fill="url(#ez-hero-tie-r)" />
+            <polygon points="237,201 275,201 278,219 234,219" fill="url(#ez-hero-knot-drop)" />
+            <polygon points="222,148 256,148 256,202 238,202 218,164" fill="url(#ez-hero-knot-l)" />
+            <polygon points="256,148 290,148 294,164 274,202 256,202" fill="url(#ez-hero-knot-r)" />
+            <polyline points="222,149 219,164 238,201" fill="none" stroke="url(#ez-hero-tie-bevel)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+            <line x1="256" y1="149" x2="256" y2="394" stroke="url(#ez-hero-tie-bevel)" stroke-width="1.8" stroke-opacity="0.78" />
+          </g>
+
+          <polygon points="172,90 256,148 186,200 148,128" fill="url(#ez-hero-collar-l)" />
+          <polygon points="340,90 256,148 326,200 364,128" fill="url(#ez-hero-collar-r)" />
+          <polyline points="148,128 186,200 256,148 326,200 364,128" fill="none" stroke="#CBD5E1" stroke-width="2.4" stroke-linejoin="round" />
+          <polyline points="149,128 172,91 255,147" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-opacity="0.88" stroke-linejoin="round" />
+        </g>
+      </g>
+      <rect x="49.6" y="49.6" width="412.8" height="412.8" rx="90.4" fill="none" stroke="url(#ez-hero-jade-rim)" stroke-width="3.6" />
+    </g>
+  </g>
+</svg>

@@ -1,7 +1,8 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { observer } from "mobx-react-lite";
 import { useEffect, useRef, useState } from "react";
-import { MokiWordmark } from "../../../../components/MokiBrand";
+import { getAppBrand } from "../../../../brand";
+import { BrandWordmark } from "../../../../components/BrandMark";
 import { Button } from "../../../../components/Button";
 import { Icon } from "../../../../components/Icon";
 import { getDesktopPlatform, type DesktopPlatform } from "../../../../native-bridge/desktopLifecycle";
@@ -29,6 +30,7 @@ type AboutSettingsPageProps = Readonly<{
 
 /** 「设置 → 关于」一级概览与二级信息页，复用统一返回容器与设计 Token。 */
 export const AboutSettingsPage = observer(function AboutSettingsPage(props: AboutSettingsPageProps) {
+  const brand = getAppBrand();
   const root = useRootStore();
   const app_connection = useApplicationConnection();
   const [view, setView] = useState<AboutSubView>("overview");
@@ -178,10 +180,10 @@ export const AboutSettingsPage = observer(function AboutSettingsPage(props: Abou
     <SettingsPageContainer title="关于">
       <div className={styles.root}>
         <section aria-label="版本信息" className={styles.hero}>
-          <MokiWordmark className={styles.wordmark} height={46} variant="wave" />
+          <BrandWordmark className={styles.wordmark} height={46} variant="wave" />
           <div className={styles.brand_copy}>
-            <h4 className={styles.product_name}>莫器 · Moki</h4>
-            <p className={styles.copyright}>Copyright © 2026 Moki. 保留所有权利。</p>
+            <h4 className={styles.product_name}>{brand.about_display_name}</h4>
+            <p className={styles.copyright}>{brand.copyright}</p>
           </div>
           <div className={styles.version_bar}>
             <span className={styles.version_pill}>

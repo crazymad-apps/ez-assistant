@@ -1,0 +1,13 @@
+{
+  "preset": "moki",
+  "title": "Moki",
+  "displayName": "Moki · 莫器",
+  "aboutDisplayName": "莫器 · Moki",
+  "artifactName": "Moki",
+  "logo": "../../app-icon.svg",
+  "macosIcon": "../../app-icon.macos.svg",
+  "windowsIcon": "../../app-icon.windows.svg",
+  "macosTrayIcon": "../../tray-icon.macos.svg",
+  "macosTrayTemplate": true,
+  "copyright": "Copyright © 2026 Moki. 保留所有权利。"
+}

@@ -24,11 +24,14 @@ fn directory_for(executable: &Path) -> Option<PathBuf> {
     if adjacent.is_dir() {
         return Some(adjacent);
     }
-    // Tauri Linux 的 deb/rpm/AppImage 都使用 usr/bin + usr/lib/<package> 布局。
+    // Tauri Linux 的 deb/rpm/AppImage 都使用 usr/bin + usr/lib/<productName> 布局。
     #[cfg(target_os = "linux")]
     if parent.file_name() == Some(OsStr::new("bin")) {
         let prefix = parent.parent()?;
+        let configured_package_dir = format!("lib/{}", env!("EZ_ASSISTANT_PRODUCT_NAME"));
         for package_dir in [
+            configured_package_dir.as_str(),
+            "lib/Moki",
             "lib/EZ Assistant",
             "lib/ez-assistant-desktop",
             "lib/ez-assistant",

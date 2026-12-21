@@ -1,5 +1,5 @@
 import { observer } from "mobx-react-lite";
-import { MokiCharacter } from "../../../components/MokiBrand";
+import { BrandEmblem } from "../../../components/BrandMark";
 import { useRootStore } from "../../../stores/RootStoreContext";
 import { workspaceDisplayName } from "../../sessions/sessionFormatters";
 import styles from "./index.module.scss";
@@ -20,7 +20,7 @@ export const ConversationPlaceholder = observer(function ConversationPlaceholder
     );
     return (
       <div className={styles.state_panel} role="status">
-        <MokiCharacter
+        <BrandEmblem
           alt=""
           className={styles.state_mascot}
           size={68}
@@ -35,7 +35,7 @@ export const ConversationPlaceholder = observer(function ConversationPlaceholder
   if (!session) {
     return (
       <div className={styles.state_panel}>
-        <MokiCharacter alt="" className={styles.state_mascot} size={68} variant="wave" />
+        <BrandEmblem alt="" className={styles.state_mascot} size={68} variant="wave" />
         <strong>开始新会话</strong>
         <span>选择一个工作区新建会话。</span>
         <button
@@ -55,7 +55,7 @@ export const ConversationPlaceholder = observer(function ConversationPlaceholder
 
   return (
     <div className={styles.state_panel}>
-      <MokiCharacter alt="" className={styles.state_mascot} size={68} variant="idle" />
+      <BrandEmblem alt="" className={styles.state_mascot} size={68} variant="idle" />
       <strong>{session.message_count === 0 ? "开始新会话" : "会话已载入"}</strong>
       <span>
         {workspace ? `工作区 · ${workspaceDisplayName(workspace.user_directory)}` : "未绑定工作区"}

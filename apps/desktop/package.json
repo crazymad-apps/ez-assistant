@@ -18,7 +18,7 @@
     "check:protocol": "npm run cargo -- run -p assistant-protocol --example export_typescript -- --check",
     "lint": "oxlint src tests vite.config.ts vitest.config.ts playwright.config.ts",
     "test": "npm run check:protocol && vitest run",
-    "test:packaging": "node --test tests/unit/sidecar-packaging.test.mjs tests/unit/macos-packaging.test.mjs",
+    "test:packaging": "node --test tests/unit/sidecar-packaging.test.mjs tests/unit/macos-packaging.test.mjs tests/unit/brand-config.test.mjs",
     "test:e2e": "npm run build:host && playwright test",
     "test:native:mcp-apps": "node scripts/verify-mcp-apps-native.mjs",
     "test:e2e:web": "npm run build:host && playwright test --config playwright.web.config.ts",

@@ -10,9 +10,10 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
+import { getAppBrand } from "../../../brand";
+import { BrandWordmark } from "../../../components/BrandMark";
 import { Icon } from "../../../components/Icon";
 import {
-  MokiWordmark,
   pickNextMokiGreeting,
   type MokiCharacterVariant,
   type MokiGreeting,
@@ -31,6 +32,7 @@ import {
 } from "../../../native-bridge/desktopLifecycle";
 import { useOptionalAppearance } from "../../../stores/AppearanceContext";
 import { DesktopWindowControls } from "../../desktop-lifecycle/DesktopWindowControls";
+import { BrandLoginStage } from "./BrandLoginStage";
 import { DotsBackground } from "./DotsBackground";
 import { MokiLoginStage, type LoginFormMood } from "./MokiLoginStage";
 import styles from "./index.module.scss";
@@ -59,14 +61,16 @@ function isTextualInput(el: EventTarget | null): el is HTMLInputElement | HTMLTe
   return el.type !== "checkbox" && el.type !== "radio" && el.type !== "button" && el.type !== "submit";
 }
 
-/** Desktop 连接与 Web 登录共用 55/45 Moki 分屏入口外壳；表单和连接状态由各自 children 承载。 */
+/** Desktop 连接与 Web 登录共用 55/45 分屏入口外壳；表单和连接状态由各自 children 承载。 */
 export const RuntimeEntryLayout = observer(function RuntimeEntryLayout({
   children,
-  heading = "登录 Moki",
+  heading,
   subtitle = "与你的工作搭子，接着往前。",
   mascot_pose = "wave",
   mode_label,
 }: RuntimeEntryLayoutProps) {
+  const brand = getAppBrand();
+  const resolved_heading = heading ?? `登录 ${brand.title}`;
   const page_ref = useRef<HTMLElement>(null);
   const action_body_ref = useRef<HTMLDivElement>(null);
   const appearance = useOptionalAppearance();
@@ -263,7 +267,7 @@ export const RuntimeEntryLayout = observer(function RuntimeEntryLayout({
         data-tauri-drag-region
       >
         <div className={styles.title_meta} data-tauri-drag-region>
-          <span data-tauri-drag-region>Moki</span>
+          <span data-tauri-drag-region>{brand.title}</span>
           <small data-tauri-drag-region>v{__APP_VERSION__}</small>
         </div>
         <div className={styles.title_actions}>
@@ -284,37 +288,51 @@ export const RuntimeEntryLayout = observer(function RuntimeEntryLayout({
       </header>
 
       <div className={styles.split_shell}>
-        {/* 左侧 55%：活体骨骼 Moki 品牌交互舞台 */}
-        <MokiLoginStage
-          bounceSeed={mascot_bounce}
-          formMood={form_mood}
-          heroSubtitle={hero_subtitle}
-          heroTitle={hero_title}
-          isSystemPose={mascot_pose !== "wave"}
-          onCycleMascot={handleCycleMascot}
-          pose={effective_pose}
-          typingProgress={typing_progress}
-        />
+        {/* 左侧 55%：默认 Moki 使用活体骨骼舞台，自定义品牌展示配置的 Logo / 主视觉。 */}
+        {brand.is_moki ? (
+          <MokiLoginStage
+            bounceSeed={mascot_bounce}
+            formMood={form_mood}
+            heroSubtitle={hero_subtitle}
+            heroTitle={hero_title}
+            isSystemPose={mascot_pose !== "wave"}
+            onCycleMascot={handleCycleMascot}
+            pose={effective_pose}
+            typingProgress={typing_progress}
+          />
+        ) : (
+          <BrandLoginStage
+            brand={brand}
+            heroSubtitle={DEFAULT_HERO_SUBTITLE}
+            heroTitle={DEFAULT_HERO_TITLE}
+          />
+        )}
 
-        {/* 右侧 45%：干净聚焦的认证与连接工作台（实时驱动左侧 Moki 情绪反馈） */}
+        {/* 右侧 45%：干净聚焦的认证与连接工作台 */}
         <section className={styles.action_stage} data-runtime-entry-content>
           <div aria-hidden="true" className={styles.action_spacer} />
 
           <div className={styles.action_card}>
             <header className={styles.action_header} data-entry-brand>
               <div className={styles.wordmark_row}>
-                <button
-                  aria-label="点击 Moki 标志与角色互动"
-                  className={styles.wordmark_pill}
-                  onClick={handleCycleMascot}
-                  title="点一下，让左侧 Moki 翻跟头打招呼"
-                  type="button"
-                >
-                  <MokiWordmark className={styles.wordmark} height={42} variant="standing" />
-                </button>
+                {brand.is_moki ? (
+                  <button
+                    aria-label="点击 Moki 标志与角色互动"
+                    className={styles.wordmark_pill}
+                    onClick={handleCycleMascot}
+                    title="点一下，让左侧 Moki 翻跟头打招呼"
+                    type="button"
+                  >
+                    <BrandWordmark className={styles.wordmark} height={42} variant="standing" />
+                  </button>
+                ) : (
+                  <div className={styles.wordmark_static}>
+                    <BrandWordmark className={styles.wordmark} height={36} variant="standing" />
+                  </div>
+                )}
               </div>
               <div className={styles.header_copy}>
-                <h2 className={styles.action_heading}>{heading}</h2>
+                <h2 className={styles.action_heading}>{resolved_heading}</h2>
                 <p className={styles.action_subtitle}>{subtitle}</p>
               </div>
             </header>
@@ -322,12 +340,12 @@ export const RuntimeEntryLayout = observer(function RuntimeEntryLayout({
             <div
               className={styles.action_body}
               data-entry-body
-              onBlurCapture={handleActionBlur}
-              onClickCapture={handleActionClick}
-              onFocusCapture={handleActionFocus}
-              onInputCapture={handleActionInput}
-              onMouseOutCapture={handleActionMouseOut}
-              onMouseOverCapture={handleActionMouseOver}
+              onBlurCapture={brand.is_moki ? handleActionBlur : undefined}
+              onClickCapture={brand.is_moki ? handleActionClick : undefined}
+              onFocusCapture={brand.is_moki ? handleActionFocus : undefined}
+              onInputCapture={brand.is_moki ? handleActionInput : undefined}
+              onMouseOutCapture={brand.is_moki ? handleActionMouseOut : undefined}
+              onMouseOverCapture={brand.is_moki ? handleActionMouseOver : undefined}
               ref={action_body_ref}
             >
               {children}
@@ -335,7 +353,7 @@ export const RuntimeEntryLayout = observer(function RuntimeEntryLayout({
           </div>
 
           <footer className={styles.action_footer}>
-            <span>Moki · 莫器 v{__APP_VERSION__}</span>
+            <span>{brand.display_name} v{__APP_VERSION__}</span>
             {mode_label && (
               <>
                 <span aria-hidden="true" className={styles.footer_dot}>·</span>

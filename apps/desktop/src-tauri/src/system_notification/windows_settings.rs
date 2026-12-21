@@ -11,7 +11,7 @@ use windows::{
 const SETTINGS_NOT_INITIALIZED: windows::core::HRESULT =
     windows::core::HRESULT(0x80070490_u32 as i32);
 
-pub(super) fn read(app_id: &str) -> windows::core::Result<NotificationSetting> {
+pub(super) fn read(app_id: &str, product_name: &str) -> windows::core::Result<NotificationSetting> {
     let app_id = HSTRING::from(app_id);
     let notifier = ToastNotificationManager::CreateToastNotifierWithId(&app_id)?;
     match notifier.Setting() {
@@ -21,9 +21,10 @@ pub(super) fn read(app_id: &str) -> windows::core::Result<NotificationSetting> {
             // 最终仍由 Setting 判断禁用/策略状态，其他错误原样返回。
             // https://github.com/CommunityToolkit/WindowsCommunityToolkit/blob/main/Microsoft.Toolkit.Uwp.Notifications/Toasts/Compat/ToastNotificationManagerCompat.cs
             let xml = XmlDocument::new()?;
-            xml.LoadXml(&HSTRING::from(
-                "<toast><visual><binding template=\"ToastGeneric\"><text>Moki</text></binding></visual><audio silent=\"true\"/></toast>",
-            ))?;
+            let escaped_title = super::escape(product_name);
+            xml.LoadXml(&HSTRING::from(format!(
+                "<toast><visual><binding template=\"ToastGeneric\"><text>{escaped_title}</text></binding></visual><audio silent=\"true\"/></toast>"
+            )))?;
             let toast = ToastNotification::CreateToastNotification(&xml)?;
             let tag = HSTRING::from("initialization");
             let group = HSTRING::from("ez-registration");
@@ -79,9 +80,9 @@ mod tests {
         );
 
         // 不假定验收机必然允许通知；返回值须与系统设置一致，重复读取不得重新发通知。
-        let setting = read(&app_id).unwrap();
+        let setting = read(&app_id, "Moki").unwrap();
         assert_eq!(notifier.Setting().unwrap(), setting);
-        assert_eq!(read(&app_id).unwrap(), setting);
+        assert_eq!(read(&app_id, "Moki").unwrap(), setting);
         let history = ToastNotificationManager::History()
             .unwrap()
             .GetHistoryWithId(&HSTRING::from(&app_id))

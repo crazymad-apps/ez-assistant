@@ -1,5 +1,6 @@
 // Build local release artifacts only; publishing is an explicit separate action.
 import "./check-version.mjs";
+import { BRAND_ENV_VAR, extractBrandCliArgument, resolveBrandConfig } from "./brand-config.mjs";
 import { createReleaseManifest, requireUpdateSigning } from "./release-manifest.mjs";
 import { spawn } from "node:child_process";
 import { copyFile, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
@@ -8,14 +9,19 @@ import { resolve } from "node:path";
 
 if (process.platform !== "win32") throw new Error("Windows MSI builds require Windows and Visual Studio C++ tools.");
 requireUpdateSigning();
-const arguments_ = process.argv.slice(2);
+const { brandSpec, remainingArgs: arguments_ } = extractBrandCliArgument(process.argv.slice(2));
 if (arguments_.length !== 0 && (arguments_.length !== 2 || arguments_[0] !== "--arch" || !["x64", "arm64"].includes(arguments_[1]))) {
-  throw new Error("Usage: release-windows.mjs [--arch x64|arm64] (default: both)");
+  throw new Error("Usage: release-windows.mjs [--brand <name-or-path>] [--arch x64|arm64] (default: both)");
 }
 const desktopRoot = fileURLToPath(new URL("../", import.meta.url));
 const workspaceRoot = resolve(desktopRoot, "../..");
 const targetRoot = resolve(workspaceRoot, process.env.CARGO_TARGET_DIR ?? "target");
-const { version, productName } = JSON.parse(await readFile(resolve(desktopRoot, "src-tauri/tauri.conf.json"), "utf8"));
+const brand = resolveBrandConfig({ spec: brandSpec, desktopRoot, workspaceRoot });
+process.env[BRAND_ENV_VAR] = brand.configPath;
+process.env.EZ_ASSISTANT_BRAND_TITLE = brand.title;
+const { version } = JSON.parse(await readFile(resolve(desktopRoot, "src-tauri/tauri.conf.json"), "utf8"));
+const productName = brand.title;
+const artifactName = brand.artifactName;
 const output = resolve(targetRoot, "windows-release", version);
 await mkdir(output, { recursive: true });
 const architectures = arguments_[1] ? [arguments_[1]] : ["x64", "arm64"];
@@ -26,7 +32,7 @@ for (const architecture of architectures) {
   const source = resolve(targetRoot, triple, "release/bundle/msi", `${productName}_${version}_${architecture}_en-US.msi`);
   if ((await stat(source)).mtimeMs < started - 2000) throw new Error(`Refusing stale MSI: ${source}`);
   await run("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts/verify-windows-release.ps1", "-Msi", source, "-Architecture", architecture, "-Version", version]);
-  const filename = `EZ-Assistant_${version}_windows_${architecture}.msi`;
+  const filename = `${artifactName}_${version}_windows_${architecture}.msi`;
   await copyFile(source, resolve(output, filename));
   const manifest = await createReleaseManifest({
     target: architecture === "x64" ? "windows-x86_64" : "windows-aarch64",
@@ -38,7 +44,7 @@ for (const architecture of architectures) {
   console.log(`Created ${resolve(output, filename)} (SHA-256: ${digest})`);
 }
 const files = (await readdir(output)).filter((name) => name.endsWith(".msi"));
-await writeFile(resolve(output, "RELEASE.md"), `# EZ Assistant ${version} — Windows\n\n` +
+await writeFile(resolve(output, "RELEASE.md"), `# ${productName} ${version} — Windows\n\n` +
   `本目录包含本次构建产物；发布前须完成安装和运行验收。\n\n` +
   `- x64：Windows 10 1809 或更高版本。\n- arm64：Windows 11 ARM，原生 Desktop 与同架构 Runtime Host。\n` +
   `- 当前用户安装；卸载仅移除程序和快捷方式，保留 Runtime Home 与桌面偏好。\n` +

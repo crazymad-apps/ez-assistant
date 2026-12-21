@@ -1,0 +1,64 @@
+.wordmark_custom {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  height: var(--brand-wordmark-height, 28px);
+  flex: 0 1 auto;
+  align-items: center;
+  color: var(--ez-text);
+  line-height: 0;
+  user-select: none;
+
+  svg {
+    display: block;
+    width: auto;
+    max-width: 100%;
+    height: 100%;
+  }
+}
+
+.wordmark_image {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.lockup {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 8px;
+  color: var(--ez-text);
+  user-select: none;
+}
+
+.lockup_icon {
+  display: block;
+  width: var(--brand-lockup-icon-size, 24px);
+  height: var(--brand-lockup-icon-size, 24px);
+  flex: 0 0 auto;
+  object-fit: contain;
+}
+
+.lockup_title {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ez-text);
+  font-size: var(--ez-font-large);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.emblem {
+  display: block;
+  flex: 0 0 auto;
+  object-fit: contain;
+  user-select: none;
+}

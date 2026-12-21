@@ -1,6 +1,12 @@
 fn main() {
     // 公钥在构建时嵌入，WebView 和运行时环境不能替换更新信任根。
     println!("cargo:rerun-if-env-changed=EZ_DESKTOP_UPDATE_PUBLIC_KEY_FILE");
+    println!("cargo:rerun-if-env-changed=EZ_ASSISTANT_BRAND");
+    println!("cargo:rerun-if-env-changed=EZ_ASSISTANT_BRAND_CONFIG");
+    println!("cargo:rerun-if-env-changed=EZ_ASSISTANT_BRAND_TITLE");
+    println!("cargo:rerun-if-env-changed=EZ_ASSISTANT_BRAND_TRAY_ICON");
+    println!("cargo:rerun-if-env-changed=EZ_ASSISTANT_BRAND_TRAY_TEMPLATE");
+    println!("cargo:rerun-if-env-changed=TAURI_CONFIG");
     let key_path = std::env::var_os("EZ_DESKTOP_UPDATE_PUBLIC_KEY_FILE")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
@@ -20,16 +26,43 @@ fn main() {
         }
         Err(error) => panic!("cannot read update public key: {error}"),
     };
-    std::fs::write(
-        std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR"))
-            .join("desktop-update.pub"),
-        key,
-    )
-    .expect("embed update public key");
+    let out_dir = std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR"));
+    std::fs::write(out_dir.join("desktop-update.pub"), key).expect("embed update public key");
+
+    // 托盘图标按品牌构建期嵌入 OUT_DIR，避免覆写仓库内置图标或跨品牌构建残留旧字节。
+    let tray_icon_override = std::env::var_os("EZ_ASSISTANT_BRAND_TRAY_ICON")
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from);
+    let tray_icon_path =
+        tray_icon_override.unwrap_or_else(|| std::path::PathBuf::from("icons/macos/tray-icon.png"));
+    println!("cargo:rerun-if-changed={}", tray_icon_path.display());
+    let tray_icon_bytes = std::fs::read(&tray_icon_path).unwrap_or_else(|error| {
+        panic!(
+            "cannot read tray icon {}: {error}",
+            tray_icon_path.display()
+        )
+    });
+    assert!(!tray_icon_bytes.is_empty(), "tray icon must not be empty");
+    std::fs::write(out_dir.join("tray-icon.png"), tray_icon_bytes).expect("embed tray icon");
+
+    let tray_template = match std::env::var("EZ_ASSISTANT_BRAND_TRAY_TEMPLATE")
+        .ok()
+        .as_deref()
+    {
+        Some("false") => "false",
+        Some("true") | Some("") | None => "true",
+        Some(other) => panic!("invalid EZ_ASSISTANT_BRAND_TRAY_TEMPLATE: {other}"),
+    };
+    println!("cargo:rustc-env=EZ_ASSISTANT_BRAND_TRAY_TEMPLATE={tray_template}");
+
     if std::env::var("CARGO_CFG_TARGET_OS").ok().as_deref() == Some("macos") {
         // The development binary embeds this icon through `generate_context!`.
         // Track it explicitly so icon updates cannot reuse a stale debug binary.
         println!("cargo:rerun-if-changed=icons/macos/icon.icns");
+        let brand_macos_icon = std::path::Path::new("binaries/brand/icons/macos/icon.icns");
+        if brand_macos_icon.is_file() {
+            println!("cargo:rerun-if-changed={}", brand_macos_icon.display());
+        }
     }
 
     if std::env::var("CARGO_CFG_TARGET_OS").ok().as_deref() == Some("windows")

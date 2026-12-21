@@ -1,4 +1,5 @@
 import { action, makeObservable, observable, observableRef, runInAction } from 'mobx';
+import { getAppBrand } from '../../brand';
 import type { RuntimeClient } from '../../runtime-client/RuntimeClient';
 import type {
   PluginUiCapability,
@@ -37,8 +38,9 @@ export type AppActOutcome = Readonly<{
 }>;
 
 function describeActPayload(payload: UiAppActPayload): string {
+  const brand_title = getAppBrand().title;
   if (payload.kind === 'app_action') {
-    return `Moki 正在执行：${payload.name}`;
+    return `${brand_title} 正在执行：${payload.name}`;
   }
   const labels = payload.steps.map((step: UiAppActStep) => {
     switch (step.op) {
@@ -58,7 +60,7 @@ function describeActPayload(payload: UiAppActPayload): string {
         return step.ref ? `滚动至 ${step.ref}` : `滚动页面`;
     }
   });
-  return `Moki 正在操作：${labels.slice(0, 3).join(' → ')}${labels.length > 3 ? '…' : ''}`;
+  return `${brand_title} 正在操作：${labels.slice(0, 3).join(' → ')}${labels.length > 3 ? '…' : ''}`;
 }
 
 /** 单标签的短期页面投影；恢复只保存入口，不保存参数、代码、关联或外部来源许可。 */

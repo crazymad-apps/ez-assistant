@@ -250,15 +250,22 @@ impl DesktopLifecycleCoordinator {
                 &tray_quit,
             ],
         )?;
+        let tray_tooltip = app_handle
+            .config()
+            .product_name
+            .as_deref()
+            .unwrap_or("Moki");
         let mut tray = TrayIconBuilder::with_id("ez-assistant-main")
             .menu(&tray_menu)
-            .tooltip("Moki")
+            .tooltip(tray_tooltip)
             .show_menu_on_left_click(true)
             .on_menu_event(handle_menu_event);
         #[cfg(target_os = "macos")]
         {
-            let icon = Image::from_bytes(include_bytes!("../icons/macos/tray-icon.png"))?;
-            tray = tray.icon(icon).icon_as_template(true);
+            let icon =
+                Image::from_bytes(include_bytes!(concat!(env!("OUT_DIR"), "/tray-icon.png")))?;
+            let as_template = env!("EZ_ASSISTANT_BRAND_TRAY_TEMPLATE") == "true";
+            tray = tray.icon(icon).icon_as_template(as_template);
         }
         #[cfg(not(target_os = "macos"))]
         if let Some(icon) = app_handle.default_window_icon().cloned() {

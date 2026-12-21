@@ -1,4 +1,5 @@
 import type { RuntimeHostCapabilities } from "@ez-assistant/protocol";
+import { getAppBrand } from "../../../../brand";
 import type { IconName } from "../../../../components/Icon";
 import type { DesktopPlatform } from "../../../../native-bridge/desktopLifecycle";
 
@@ -23,6 +24,7 @@ export type LicenseAttribution = Readonly<{
 }>;
 
 export type EnvironmentSummaryInput = Readonly<{
+  app_name?: string;
   app_version: string;
   client_kind: "desktop" | "web";
   desktop_platform: DesktopPlatform;
@@ -257,9 +259,9 @@ export function formatArchitectureLabel(architecture: string | null | undefined)
 }
 
 export function buildEnvironmentSummary(input: EnvironmentSummaryInput): string {
-  const { app_version, client_kind, desktop_platform, connected, capabilities } = input;
+  const { app_name = getAppBrand().title, app_version, client_kind, desktop_platform, connected, capabilities } = input;
   const lines: string[] = [
-    "应用: Moki",
+    `应用: ${app_name}`,
     `客户端: ${client_kind === "desktop" ? "Desktop" : "Web"}`,
     `客户端版本: v${app_version}`,
   ];

@@ -6,6 +6,7 @@ import { AssistantInfoPanel } from "../../features/assistants/AssistantInfoPanel
 import { GroupInfoPanel } from "../../features/assistants/AssistantInfoPanel/GroupInfoPanel";
 import { GroupView } from "../../features/assistants/GroupView";
 import { ConnectionNotice } from "../../components/ConnectionNotice";
+import { getAppBrand } from "../../brand";
 import { MokiWanderProvider } from "../../components/MokiWander";
 import { useAppMessage } from "../../components/AppMessage";
 import { DesktopWindowControls } from "../../features/desktop-lifecycle/DesktopWindowControls";
@@ -162,6 +163,7 @@ export const AppShell = observer(function AppShell() {
     show_message(pending_plugin_notice.text, pending_plugin_notice.kind);
     store.plugin_operations.consumeNotification(pending_plugin_notice.id);
   }, [pending_plugin_notice, show_message, store]);
+  const brand = getAppBrand();
   const sidebar_expanded = navigation.effective_left_sidebar_open;
   const workbench_inline = resource_workspace_mode === "inline";
   const main_pane_hidden = !assistant_mode && !right_slot_hidden && navigation.effective_main_pane_hidden;
@@ -177,7 +179,8 @@ export const AppShell = observer(function AppShell() {
     left_offset_px,
     on_commit_order: (order) => store.setPaneOrder(order),
   });
-  const can_moki_wander = sidebar_expanded
+  const can_moki_wander = brand.is_moki
+    && sidebar_expanded
     && !assistant_settings
     && !main_pane_hidden
     && !pane_drag
@@ -215,8 +218,7 @@ export const AppShell = observer(function AppShell() {
     return assistant_debug ? <AssistantDebugView /> : <AssistantView />;
   }
 
-  return (
-    <MokiWanderProvider canWander={can_moki_wander}>
+  const shell = (
     <main
       className={styles.app_shell}
       data-left-sidebar={sidebar_expanded}
@@ -387,8 +389,11 @@ export const AppShell = observer(function AppShell() {
       )}
       <div id="overlay-root" ref={overlay_root_ref} />
     </main>
-    </MokiWanderProvider>
   );
+
+  return brand.is_moki ? (
+    <MokiWanderProvider canWander={can_moki_wander}>{shell}</MokiWanderProvider>
+  ) : shell;
 });
 
 const MAIN_PANE_COLLAPSE_THRESHOLD_PX = 240;

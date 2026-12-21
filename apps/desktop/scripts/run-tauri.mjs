@@ -5,19 +5,42 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { env, platform } from "node:process";
 
+import {
+  extractBrandCliArgument,
+  prepareTauriBrandOverlay,
+  resolveBrandConfig,
+} from "./brand-config.mjs";
 import { selectMacDeveloperDirectory } from "./mac-developer-directory.mjs";
 
 selectMacDeveloperDirectory("tauri");
 
-const arguments_ = process.argv.slice(2);
-if (arguments_[0] === "dev") {
+const { brandSpec, remainingArgs: arguments_ } = extractBrandCliArgument(process.argv.slice(2));
+const command = arguments_[0];
+const isDev = command === "dev";
+const isBuildOrBundle = ["build", "bundle"].includes(command);
+
+let brandOverlay = null;
+if (isDev || isBuildOrBundle) {
+  const brand = resolveBrandConfig({ spec: brandSpec });
+  const targetIndex = arguments_.indexOf("--target");
+  const target = targetIndex < 0
+    ? arguments_.find((value) => value.startsWith("--target="))?.slice(9)
+    : arguments_[targetIndex + 1];
+  brandOverlay = await prepareTauriBrandOverlay({ brand, target, isDev });
+  Object.assign(env, brandOverlay.env);
+  if (!brand.isDefault) {
+    console.log(`Using brand "${brand.title}" (${brand.configPath}).`);
+  }
+}
+
+if (isDev) {
   // 用户指定开发环境使用现有 Runtime 数据；显式覆盖仍可用于隔离测试。
   env.EZ_ASSISTANT_RUNTIME_HOME ??= join(homedir(), ".ez-assistant");
   await run(platform === "win32" ? "npm.cmd" : "npm", ["run", "build:host"]);
   // 独立标识隔离 WebView 存储、窗口状态和偏好；开发配置不覆盖 windows 数组，保留平台标题栏。
   arguments_.push("--config", "src-tauri/tauri.dev.conf.json");
 }
-if (arguments_[0] === "build") {
+if (command === "build") {
   const targetIndex = arguments_.indexOf("--target");
   const target = targetIndex < 0 ? arguments_.find((value) => value.startsWith("--target="))?.slice(9) : arguments_[targetIndex + 1];
   const targetArguments = target ? ["--target", target] : [];
@@ -40,7 +63,10 @@ if (arguments_[0] === "build") {
     arguments_.push("--config", "src-tauri/tauri.capture.conf.json");
   }
 }
-if (platform === "win32" && ["build", "bundle"].includes(arguments_[0])) {
+if (brandOverlay?.overlayConfigPath) {
+  arguments_.push("--config", brandOverlay.overlayConfigPath);
+}
+if (platform === "win32" && isBuildOrBundle) {
   // 含文件和 HKCU KeyPath 的组件不能由 WiX 自动生成 GUID。按最终应用标识生成稳定 GUID，
   // 防止正式版与 Dev 安装共享组件身份；保留 Tauri 对模板其余字段的正式渲染。
   let identifier = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8")).identifier;

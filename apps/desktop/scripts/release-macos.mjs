@@ -1,4 +1,5 @@
 import "./check-version.mjs";
+import { BRAND_ENV_VAR, extractBrandCliArgument, resolveBrandConfig } from "./brand-config.mjs";
 import { createReleaseManifest, requireUpdateSigning } from "./release-manifest.mjs";
 import { createMacosInstaller } from "./package-macos.mjs";
 import { access, readFile, stat } from "node:fs/promises";
@@ -8,9 +9,17 @@ import { arch, env, platform } from "node:process";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
 
+const { brandSpec, remainingArgs } = extractBrandCliArgument(process.argv.slice(2));
+if (remainingArgs.length > 0) {
+  throw new Error(`Unknown release-macos arguments: ${remainingArgs.join(" ")}`);
+}
+
 const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const desktopRoot = resolve(scriptDirectory, "..");
 const workspaceRoot = resolve(desktopRoot, "../..");
+const brand = resolveBrandConfig({ spec: brandSpec, desktopRoot, workspaceRoot });
+env[BRAND_ENV_VAR] = brand.configPath;
+env.EZ_ASSISTANT_BRAND_TITLE = brand.title;
 requireUpdateSigning();
 const signingIdentity = requiredEnvironment("APPLE_SIGNING_IDENTITY");
 const installerIdentity = requiredEnvironment("APPLE_INSTALLER_SIGNING_IDENTITY");
@@ -67,10 +76,11 @@ const packageConfig = JSON.parse(
   await readFile(resolve(desktopRoot, "package.json"), "utf8"),
 );
 const workspaceManifest = await readFile(resolve(workspaceRoot, "Cargo.toml"), "utf8");
-const productName = tauriConfig.productName;
+const productName = brand.title;
+const artifactName = brand.artifactName;
 const version = tauriConfig.version;
 if (typeof productName !== "string" || typeof version !== "string") {
-  throw new Error("tauri.conf.json must define productName and version");
+  throw new Error("tauri.conf.json must define version and brand config must define title");
 }
 const workspaceVersion = workspaceManifest.match(
   /^\[workspace\.package\][\s\S]*?^version\s*=\s*"([^"]+)"/m,
@@ -100,7 +110,7 @@ const bundleRoot = resolve(
   "target/aarch64-apple-darwin/release/bundle",
 );
 const appPath = resolve(bundleRoot, "macos", `${productName}.app`);
-const dmgPath = resolve(bundleRoot, "dmg", `${productName}_${version}_aarch64.dmg`);
+const dmgPath = resolve(bundleRoot, "dmg", `${artifactName}_${version}_aarch64.dmg`);
 
 await createMacosInstaller({ app: appPath, output: dmgPath, installerIdentity, signingIdentity, replace: true });
 
@@ -124,7 +134,7 @@ await run(
 
 // Tauri 已完成 App 公证；最终装订后再打在线更新包，避免签名/摘要指向旧 App 字节。
 await run("xcrun", ["stapler", "validate", appPath], desktopRoot);
-const updaterPath = resolve(bundleRoot, "macos", `${productName}.app.tar.gz`);
+const updaterPath = resolve(bundleRoot, "macos", `${artifactName}.app.tar.gz`);
 // AppleDouble 资源叉会生成包外的 ._App.app，更新器剥离首层目录时无法解包。
 await run("tar", ["--no-mac-metadata", "--no-xattrs", "-czf", updaterPath, "-C", dirname(appPath), basename(appPath)], desktopRoot);
 const manifest = await createReleaseManifest({ target: "darwin-aarch64", host: resolve(appPath, "Contents/MacOS/ez-assistant-runtime"),

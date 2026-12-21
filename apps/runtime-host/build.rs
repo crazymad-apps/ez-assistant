@@ -11,6 +11,24 @@ use std::{
 mod center_url;
 
 fn main() -> Result<(), Box<dyn Error>> {
+    println!("cargo:rerun-if-env-changed=EZ_ASSISTANT_BRAND_TITLE");
+    let product_name = match env::var("EZ_ASSISTANT_BRAND_TITLE") {
+        Ok(value) => {
+            let trimmed = value.trim();
+            if trimmed.is_empty()
+                || trimmed.contains(['/', '\\'])
+                || trimmed.chars().any(char::is_control)
+            {
+                return Err("EZ_ASSISTANT_BRAND_TITLE must be a valid product name".into());
+            }
+            trimmed.to_owned()
+        }
+        Err(env::VarError::NotPresent) => "Moki".to_owned(),
+        Err(env::VarError::NotUnicode(_)) => {
+            return Err("EZ_ASSISTANT_BRAND_TITLE must be valid UTF-8".into());
+        }
+    };
+    println!("cargo:rustc-env=EZ_ASSISTANT_PRODUCT_NAME={product_name}");
     println!("cargo:rerun-if-env-changed=EZ_ASSISTANT_DEFAULT_CENTER_URL");
     let default_center_url = env::var_os("EZ_ASSISTANT_DEFAULT_CENTER_URL");
     if let Some(value) = &default_center_url {
@@ -45,6 +63,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let manifest_path = directory.join("host-web-manifest.json");
     println!("cargo:rerun-if-changed={}", directory.display());
+    println!("cargo:rerun-if-changed={}", manifest_path.display());
     let manifest: serde_json::Value = serde_json::from_slice(&fs::read(manifest_path)?)?;
     if manifest["version"].as_str() != Some(env::var("CARGO_PKG_VERSION")?.as_str()) {
         return Err("frontend and Host product versions differ".into());

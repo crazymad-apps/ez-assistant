@@ -8,8 +8,9 @@ import { DesktopPins } from "./DesktopPins";
 import { DeviceSelector } from "../DeviceSelector";
 import { observer } from "mobx-react-lite";
 import { useState } from "react";
+import { getAppBrand } from "../../../brand";
+import { BrandWordmark } from "../../../components/BrandMark";
 import { Icon } from "../../../components/Icon";
-import { MokiWordmark } from "../../../components/MokiBrand";
 import { useMokiWander } from "../../../components/MokiWander";
 import { Collapse } from "../../../components/Collapse";
 import { Tooltip } from "../../../components/Tooltip";
@@ -34,6 +35,7 @@ export const SessionSidebar = observer(function SessionSidebar({ hidden = false,
   on_conversation?: () => void;
 }>) {
   const store = useRootStore();
+  const brand = getAppBrand();
   const { wandering: moki_wandering, triggerWander: trigger_moki_wander } = useMokiWander();
   const assistant_mode = store.assistants.mode === "assistant";
   const scroll_ref = useSidebarDrag(store);
@@ -70,17 +72,23 @@ export const SessionSidebar = observer(function SessionSidebar({ hidden = false,
         <SessionNavigation assistant_mode={assistant_mode} on_search={on_search} on_toggle={on_toggle} sidebar_open />
       </div>
       <div className={styles.brand_mode_row}>
-        <button
-          aria-label={moki_wandering ? "喊 Moki 回到标志位置" : "点击让 Moki 跳出来打招呼"}
-          className={styles.wordmark_launcher}
-          data-moki-wordmark-home="true"
-          data-wandering={moki_wandering ? "true" : undefined}
-          onClick={trigger_moki_wander}
-          title={moki_wandering ? "点一下喊 Moki 回家" : "点一点，让 Moki 跳出来打招呼"}
-          type="button"
-        >
-          <MokiWordmark empty={moki_wandering} height={28} variant={assistant_mode ? "standing" : "wave"} />
-        </button>
+        {brand.is_moki ? (
+          <button
+            aria-label={moki_wandering ? "喊 Moki 回到标志位置" : "点击让 Moki 跳出来打招呼"}
+            className={styles.wordmark_launcher}
+            data-moki-wordmark-home="true"
+            data-wandering={moki_wandering ? "true" : undefined}
+            onClick={trigger_moki_wander}
+            title={moki_wandering ? "点一下喊 Moki 回家" : "点一点，让 Moki 跳出来打招呼"}
+            type="button"
+          >
+            <BrandWordmark empty={moki_wandering} height={28} variant={assistant_mode ? "standing" : "wave"} />
+          </button>
+        ) : (
+          <div className={styles.brand_identity}>
+            <BrandWordmark height={24} />
+          </div>
+        )}
         <ModePicker on_change={() => on_conversation?.()} />
       </div>
       <div className={styles.primary_actions}>

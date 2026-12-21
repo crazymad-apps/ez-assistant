@@ -2,12 +2,19 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { nativeTarget, prepareRuntimeTools } from "../../runtime-host/scripts/prepare-runtime-tools.mjs";
+import { BRAND_ENV_VAR, resolveBrandConfig } from "./brand-config.mjs";
 import { selectMacDeveloperDirectory } from "./mac-developer-directory.mjs";
 
 selectMacDeveloperDirectory("desktop-capture");
 
 const desktop = fileURLToPath(new URL("../", import.meta.url));
-const environment = { ...process.env, EZ_ASSISTANT_WEB_DIST: fileURLToPath(new URL("../dist", import.meta.url)) };
+const brand = resolveBrandConfig({ desktopRoot: desktop });
+const environment = {
+  ...process.env,
+  [BRAND_ENV_VAR]: brand.configPath,
+  EZ_ASSISTANT_BRAND_TITLE: brand.title,
+  EZ_ASSISTANT_WEB_DIST: fileURLToPath(new URL("../dist", import.meta.url)),
+};
 const npm = process.platform === "win32" ? "npm.cmd" : "npm";
 await run(["run", "build"]);
 // 随包 Windows Host 不要求目标机器另外安装 VC++ Redistributable。

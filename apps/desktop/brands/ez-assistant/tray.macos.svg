@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="60 66 392 392" role="img" aria-labelledby="title desc">
+  <title id="title">EZ Assistant menu bar icon</title>
+  <desc id="desc">Monochrome balanced wide-shoulder suit with outlined lapels, crisp collar wings, and necktie for the macOS menu bar.</desc>
+
+  <!-- 正方形 viewBox 以兼容 tauri icon；与主标一致的宽肩近似 1:1 比例，18pt 菜单栏视觉饱满清晰。 -->
+  <path d="M 148 132 L 84 188 L 122 212 L 94 242 L 256 426 L 418 242 L 390 212 L 428 188 L 364 132"
+        fill="none" stroke="black" stroke-width="22" stroke-linejoin="round" stroke-linecap="round" />
+
+  <polygon points="170,92 242,148 184,206 144,132" fill="black" />
+  <polygon points="342,92 270,148 328,206 368,132" fill="black" />
+
+  <polygon points="222,158 290,158 294,178 274,210 238,210 218,178" fill="black" />
+  <polygon points="236,226 276,226 298,324 256,398 214,324" fill="black" />
+</svg>
