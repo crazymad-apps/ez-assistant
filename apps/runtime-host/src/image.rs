@@ -449,19 +449,27 @@ fn read_tool_image_bytes(
 }
 
 /// 将源 Session 的稳定图片复制到目标 Session，不建立跨 Session 链接或引用计数。
+/// 源图片首次落盘时已完成完整解码与尺寸限制校验；复制阶段按稳定内容哈希与 MIME 复核，
+/// 避免长会话 Fork 对全部历史图片重复执行耗时的像素解码与逐文件目录 fsync。
 pub(crate) fn copy_tool_image(
     source_directory: &Path,
     target_directory: &Path,
     reference: &ToolImageReference,
 ) -> Result<(), ImageResourceError> {
-    validate_tool_image_file(source_directory, reference)?;
-    let bytes = fs::read(source_directory.join(reference.relative_path()))
-        .map_err(|_| ImageResourceError::Unavailable)?;
-    let stored = store_tool_image_bytes(target_directory, &bytes)?;
-    if &stored != reference {
-        return Err(ImageResourceError::Conflict);
-    }
-    Ok(())
+    let bytes = read_tool_image_for_preview(source_directory, reference)?;
+    commit_copied_tool_image(target_directory, &bytes, reference)
+}
+
+pub(crate) fn copy_tool_image_if_valid(
+    source_directory: &Path,
+    target_directory: &Path,
+    reference: &ToolImageReference,
+) -> Result<bool, ImageResourceError> {
+    let Ok(bytes) = read_tool_image_for_preview(source_directory, reference) else {
+        return Ok(false);
+    };
+    commit_copied_tool_image(target_directory, &bytes, reference)?;
+    Ok(true)
 }
 
 fn store_reference_for_bytes(bytes: &[u8]) -> Result<ToolImageReference, ImageResourceError> {
@@ -530,7 +538,53 @@ fn commit_tool_image(
         }
         platform::set_private_readonly_at(&target).map_err(|_| ImageResourceError::Unavailable)?;
         platform::sync_directory(directory).map_err(|_| ImageResourceError::Unavailable)?;
-        validate_tool_image_file(directory, reference)
+        read_tool_image_for_preview(directory, reference).map(|_| ())
+    })();
+    drop(file);
+    let _ = fs::remove_file(&temporary);
+    result
+}
+
+/// 批量复制已核实内容哈希的稳定图片；调用方在批次末尾统一 sync_directory。
+fn commit_copied_tool_image(
+    directory: &Path,
+    bytes: &[u8],
+    reference: &ToolImageReference,
+) -> Result<(), ImageResourceError> {
+    let metadata = fs::symlink_metadata(directory).map_err(|_| ImageResourceError::Unavailable)?;
+    if !metadata.file_type().is_dir() {
+        return Err(ImageResourceError::Boundary);
+    }
+    let target = directory.join(reference.relative_path());
+    if target.exists() {
+        return read_tool_image_for_preview(directory, reference).map(|_| ());
+    }
+
+    let mut random = [0_u8; 16];
+    getrandom::fill(&mut random).map_err(|_| ImageResourceError::Unavailable)?;
+    let suffix = random
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    let temporary = directory.join(format!(".{suffix}.part"));
+    let mut options = fs::OpenOptions::new();
+    options.create_new(true).write(true);
+    platform::apply_private_open_options(&mut options);
+    let mut file = options
+        .open(&temporary)
+        .map_err(|_| ImageResourceError::Unavailable)?;
+    let result = (|| {
+        file.write_all(bytes)
+            .map_err(|_| ImageResourceError::Unavailable)?;
+        match fs::hard_link(&temporary, &target) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                read_tool_image_for_preview(directory, reference)?;
+            }
+            Err(_) => return Err(ImageResourceError::Unavailable),
+        }
+        platform::set_private_readonly_at(&target).map_err(|_| ImageResourceError::Unavailable)?;
+        Ok(())
     })();
     drop(file);
     let _ = fs::remove_file(&temporary);

@@ -238,6 +238,7 @@ impl StorageEngine {
             let source_tool_images = self
                 .session_directory(&fork.source_session_id)?
                 .join("tool-images");
+            let mut copied_tool_images = false;
             for reference in &fork.tool_images {
                 crate::image::copy_tool_image(
                     &source_tool_images,
@@ -251,11 +252,13 @@ impl StorageEngine {
                         source,
                     )
                 })?;
+                copied_tool_images = true;
             }
             let mut forked_conversation = fork.conversation;
             rewrite_file_reference_paths(&mut forked_conversation, &rewrites)?;
             // child 的目录、正文和图片同属目标 Session；全部文件先准备，再由下方
             // 既有事务发布 Session。来源正文损坏仅保留明确不可用的可靠父描述。
+            let mut wrote_child_tasks = false;
             for child in &mut inherited.child_tasks {
                 if child.body_unavailable {
                     continue;
@@ -323,11 +326,7 @@ impl StorageEngine {
                 for image in images {
                     // 丢失图片由目标图片端点明确报告 unavailable；不能为了继续分支
                     // 链接来源目录，也不能忽略已核实图片的目标写入失败。
-                    if crate::image::validate_tool_image_file(&source_tool_images, &image).is_err()
-                    {
-                        continue;
-                    }
-                    crate::image::copy_tool_image(
+                    if crate::image::copy_tool_image_if_valid(
                         &source_tool_images,
                         &paths.tool_image_directory,
                         &image,
@@ -338,7 +337,9 @@ impl StorageEngine {
                             "fork child image could not be copied",
                             source,
                         )
-                    })?;
+                    })? {
+                        copied_tool_images = true;
+                    }
                 }
                 let child_directory =
                     super::child_task_directory(&paths.session_directory, &child.child_task_id);
@@ -361,7 +362,13 @@ impl StorageEngine {
                     &child_facts,
                 )?;
                 sync_directory(&child_directory)?;
-                sync_directory(&tasks_directory)?;
+                wrote_child_tasks = true;
+            }
+            if wrote_child_tasks {
+                sync_directory(&super::child_tasks_directory(&paths.session_directory))?;
+            }
+            if copied_tool_images {
+                sync_directory(&paths.tool_image_directory)?;
             }
             let body = body_path(&paths.session_directory, 1);
             let history = assistant_runtime::StoredHistoryFacts {

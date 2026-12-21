@@ -17,9 +17,10 @@ export const SessionList = observer(function SessionList(props: Readonly<{
   const target = props.target_device === undefined ? store.network.browsing_device : props.target_device;
   const execution = target ? store.network.contexts.get(target)?.live_execution : store.local_live_execution;
 
+  const visible_sessions = props.sessions.filter((session) => !store.isEphemeralSideChat(session.session_id));
   const sessions = props.scope
-    ? store.sidebar_order.rows(props.scope, props.sessions, (session) => session.session_id)
-    : props.sessions;
+    ? store.sidebar_order.rows(props.scope, visible_sessions, (session) => session.session_id)
+    : visible_sessions;
   const scope_attr = props.scope ? JSON.stringify(props.scope) : undefined;
   const aria_busy = props.scope ? store.sidebar_order.isPending(props.scope) : undefined;
   const can_pin_list = (store.local_files.desktop || (target === null && !store.remote_device))

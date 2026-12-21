@@ -1,5 +1,5 @@
 import { observer } from "mobx-react-lite";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useOptionalAppMessage } from "../../components/AppMessage";
 import {
   DropdownMenu,
@@ -15,15 +15,31 @@ import type { PrepareDeleteSessionResult, SessionSummary } from "@ez-assistant/p
 import { SessionActionDialog } from "../../features/sessions/SessionActionDialog";
 import { SessionNavigation } from "../../features/sessions/SessionNavigation";
 import { isDraftCustomized } from "../../stores/NewSessionDraftStore";
+import type { WorkspacePaneOrder } from "../../stores/NavigationStore";
 import { useRootStore } from "../../stores/RootStoreContext";
 import { PendingNotifications } from "../../features/notifications";
 import styles from "./index.module.scss";
 
-export const SessionHeader = observer(function SessionHeader({ session, sidebar_open, on_toggle_sidebar, on_search }: Readonly<{
+export const SessionHeader = observer(function SessionHeader({
+  session,
+  sidebar_open,
+  on_toggle_sidebar,
+  on_search,
+  show_sidebar_navigation,
+  can_swap_pane = false,
+  can_hide_main_pane = false,
+  pane_order = "chat-first",
+  on_start_pane_drag,
+}: Readonly<{
   session?: SessionSummary;
   sidebar_open: boolean;
   on_toggle_sidebar: () => void;
   on_search: () => void;
+  show_sidebar_navigation?: boolean;
+  can_swap_pane?: boolean;
+  can_hide_main_pane?: boolean;
+  pane_order?: WorkspacePaneOrder;
+  on_start_pane_drag?: (event: ReactPointerEvent<HTMLElement>) => void;
 }>) {
   const store = useRootStore();
   const show_message = useOptionalAppMessage();
@@ -104,10 +120,38 @@ export const SessionHeader = observer(function SessionHeader({ session, sidebar_
     }
   }
 
+  const has_leading_nav = show_sidebar_navigation ?? !sidebar_open;
+
   return (
-    <header aria-label="会话标题栏" className={styles.session_header} data-sidebar-open={sidebar_open} data-tauri-drag-region="deep">
-      {!sidebar_open && <SessionNavigation on_search={on_search} on_toggle={on_toggle_sidebar} sidebar_open={false} />}
+    <header
+      aria-label="会话标题栏"
+      className={styles.session_header}
+      data-has-leading-nav={has_leading_nav}
+      data-pane-order={pane_order}
+      data-sidebar-open={sidebar_open}
+      data-tauri-drag-region="deep"
+    >
+      {has_leading_nav && <SessionNavigation on_search={on_search} on_toggle={on_toggle_sidebar} sidebar_open={false} />}
       <div className={styles.session_title_slot}>
+        {can_swap_pane && on_start_pane_drag && (
+          <button
+            aria-label="拖动主对话区以互换左右位置"
+            className={styles.pane_drag_handle}
+            data-pane-drag-handle="chat"
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                store.swapPaneOrder();
+              }
+            }}
+            onMouseDown={(event) => event.stopPropagation()}
+            onPointerDown={on_start_pane_drag}
+            title="拖动可互换主对话与工作台左右位置（⌘⌥\）"
+            type="button"
+          >
+            <Icon name="grip-vertical" size={14} />
+          </button>
+        )}
         {new_session_draft ? null : editing && session ? (
           <input placeholder="请输入"
             aria-label="会话标题"
@@ -162,10 +206,20 @@ export const SessionHeader = observer(function SessionHeader({ session, sidebar_
         </span>}
       </div>
       <div className={styles.session_actions}>
-        {<PendingNotifications key={store.pending_notifications.scope} />}
+        {!store.navigation.effective_main_pane_hidden && <PendingNotifications key={store.pending_notifications.scope} />}
         {<DropdownMenu>
           <DropdownMenuTrigger aria-label="更多会话操作" className={styles.header_icon_button} inlineIcon="more" />
           <DropdownMenuContent aria-label="会话操作" className={styles.session_menu}>
+            {can_swap_pane && (
+              <DropdownMenuItem onSelect={() => store.swapPaneOrder()}>
+                <span>互换左右分栏</span>
+              </DropdownMenuItem>
+            )}
+            {can_hide_main_pane && (
+              <DropdownMenuItem onSelect={() => store.setMainPaneHidden(true)}>
+                <span>暂时隐藏主对话</span>
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem onSelect={() => store.resetSidebarLayout()}>
               <span>恢复默认布局</span>
             </DropdownMenuItem>

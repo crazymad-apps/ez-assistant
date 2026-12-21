@@ -11,6 +11,15 @@
   border-left: 1px solid var(--ez-border);
   background: var(--ez-sidebar);
 
+  &[data-pane-side="left"] {
+    border-left: 0;
+    border-right: 1px solid var(--ez-border);
+  }
+
+  &[data-pane-side="full"] {
+    border-left: 0;
+    border-right: 0;
+  }
 }
 
 .overlay_scrim {
@@ -133,6 +142,57 @@
 
 .add_menu {
   flex: 0 0 auto;
+}
+
+.pane_drag_handle {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: var(--ez-control-height-small);
+  padding: 0;
+  border: 0;
+  border-radius: var(--ez-radius-small);
+  color: var(--ez-text-muted);
+  background: transparent;
+  cursor: grab;
+  touch-action: none;
+
+  &:hover {
+    color: var(--ez-text);
+    background: var(--ez-surface-subtle);
+  }
+
+  &:active {
+    cursor: grabbing;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--ez-primary);
+    outline-offset: -2px;
+  }
+}
+
+.layout_action {
+  flex: 0 0 auto;
+  color: var(--ez-text-secondary);
+}
+
+.restore_main_pane {
+  flex: 0 0 auto;
+  gap: 5px;
+  padding-inline: 8px;
+  border: 1px solid var(--ez-primary-border);
+  color: var(--ez-primary-text);
+  background: var(--ez-primary-soft);
+  font-size: var(--ez-font-small);
+  font-weight: 600;
+  white-space: nowrap;
+
+  &:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--ez-primary) 16%, transparent);
+  }
 }
 
 .menu_item {

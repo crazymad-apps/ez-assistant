@@ -6,6 +6,7 @@ import { AssistantStore, chatExcerpt } from "../features/assistants/AssistantSto
 import { parseDesktopWorkspace, type DesktopWorkspaceSnapshot } from "../features/resource-workspace/desktopWorkspaceSnapshot";
 import { ClientResources } from "../runtime-client/ClientResources";
 import type { ResourceWorkspaceSnapshot } from "../features/resource-workspace/resourceWorkspaceSnapshot";
+import type { SideChatController } from "../features/resource-workspace/SideChatController";
 import { action, makeObservable, observable, reaction, runInAction, type IReactionDisposer } from "mobx";
 import type {
   AgentShellSettings,
@@ -111,7 +112,18 @@ export class RootStore {
   readonly local_live_execution = new LiveExecutionStore();
   readonly navigation = new NavigationStore();
   readonly assistants = new AssistantStore(this.navigation, () => this.#schedulePreferencesSave());
-  readonly local_resource_workspace = new ResourceWorkspaceStore(() => this.#local_runtime.client, (id) => this.network.devices.some((device) => device.id === id && device.desktop_control));
+  readonly local_resource_workspace = new ResourceWorkspaceStore(
+    () => this.#local_runtime.client,
+    (id) => this.network.devices.some((device) => device.id === id && device.desktop_control),
+    (side_chat) => {
+      if (side_chat.ephemeral && side_chat.session_id) {
+        void this.releaseEphemeralSideChat(side_chat.session_id);
+      }
+    },
+  );
+  readonly ephemeral_side_chat_ids = observable.set<SessionId>(readStoredEphemeralSideChats());
+  readonly #releasing_side_chats = new Set<SessionId>();
+  readonly #side_chat_init_promises = new Map<string, Promise<SessionId | null>>();
   readonly local_files: ClientResources;
   readonly network: NetworkDevicesStore;
   directory_picker: Readonly<{ files: ClientResources; initial_path: string | null; resolve: (path: string | null) => void }> | null = null;
@@ -377,7 +389,10 @@ export class RootStore {
       () => this.local_connection.state,
       (state) => {
         this.desktop_lifecycle.syncRuntimeState(state);
-        if (state === "connected") void this.#restoreResourceSnapshot();
+        if (state === "connected") {
+          void this.#restoreResourceSnapshot();
+          void this.#cleanupOrphanEphemeralSideChats();
+        }
       },
       { fireImmediately: true },
     );
@@ -515,6 +530,10 @@ export class RootStore {
       toggleRightSidebar: action,
       openRightSidebar: action,
       closeRightSidebarOverlay: action,
+      setPaneOrder: action,
+      swapPaneOrder: action,
+      setMainPaneHidden: action,
+      toggleMainPaneHidden: action,
       setSidebarWidth: action,
       resetSidebarWidth: action,
       resetSidebarLayout: action,
@@ -764,6 +783,27 @@ export class RootStore {
 
   closeRightSidebarOverlay(): void {
     this.navigation.closeRightSidebarOverlay();
+  }
+
+  setPaneOrder(order: import("./NavigationStore").WorkspacePaneOrder): void {
+    if (this.navigation.pane_order === order) return;
+    this.navigation.setPaneOrder(order);
+  }
+
+  swapPaneOrder(): void {
+    this.navigation.swapPaneOrder();
+  }
+
+  setMainPaneHidden(hidden: boolean): void {
+    const previous_right_open = this.navigation.right_sidebar_open;
+    this.navigation.setMainPaneHidden(hidden);
+    if (this.navigation.right_sidebar_open !== previous_right_open) {
+      this.#schedulePreferencesSave();
+    }
+  }
+
+  toggleMainPaneHidden(): void {
+    this.setMainPaneHidden(!this.navigation.main_pane_hidden);
   }
 
   setSidebarWidth(side: "left" | "right", width: number, persist = false): void {
@@ -1267,6 +1307,9 @@ export class RootStore {
     device: string | null = this.navigation.target_device,
   ): Promise<boolean> {
     const deleted = await this.#sessionManagementFor(device).deleteSession(prepared);
+    if (deleted) {
+      this.navigation.clearPaneLayoutForSession(prepared.session.session_id, device);
+    }
     if (deleted && this.local_files.desktop && this.pins.has(prepared.session.session_id, device)) {
       const existing = this.pins.value.items.find(
         (item) => item.device === device && item.session_id === prepared.session.session_id,
@@ -1469,6 +1512,283 @@ export class RootStore {
       delivery,
       on_accepted,
     );
+  }
+
+  isEphemeralSideChat(session_id: SessionId): boolean {
+    return this.ephemeral_side_chat_ids.has(session_id);
+  }
+
+  watchSideChatSession(session_id: SessionId): () => void {
+    return this.#runtime.watchSession(session_id);
+  }
+
+  openSubordinateSideChat(replace_new_tab_key?: string): SideChatController | null {
+    const parent_session_id = this.navigation.selected_session_id;
+    const parent_summary = parent_session_id ? this.projection.sessionSummary(parent_session_id) : undefined;
+    const history = parent_session_id ? this.projection.conversation_histories.get(parent_session_id) : undefined;
+    const last_forkable = history
+      ? [...history.items].reverse().find((item) => item.type === "assistant" && item.can_fork)
+      : undefined;
+    const draft_workspace_id = !parent_session_id && this.navigation.selected_draft_key
+      ? this.new_session_drafts.get(this.navigation.selected_draft_key)?.workspace_id ?? null
+      : null;
+    const controller = this.reading_resources.openSideChat(
+      {
+        parent_session_id,
+        parent_title: parent_summary?.title ?? null,
+        fork_point_message_id: last_forkable?.message_id ?? null,
+        fork_generation: last_forkable && history ? history.generation : null,
+        inherited_count: history?.items.length ?? 0,
+        workspace_id: parent_summary?.workspace_id ?? draft_workspace_id,
+        title: "Side chat",
+        ephemeral: true,
+      },
+      undefined,
+      replace_new_tab_key,
+    );
+    const has_parent_template = Boolean(parent_session_id && this.projection.session_views.has(parent_session_id));
+    this.openRightSidebar();
+    // 已有父会话（尤其是长会话）时采用延迟 Fork：点击打开 0ms 即显输入框，
+    // 等首次发送消息或显式修改配置时再在后端执行 fork_session，彻底消除长会话打开卡顿与无效磁盘复制。
+    if (controller && !controller.session_id && !has_parent_template) {
+      void this.materializeSubordinateSideChat(controller);
+    }
+    return controller;
+  }
+
+  openSessionInSideChat(session_id: SessionId, replace_new_tab_key?: string): SideChatController | null {
+    const summary = this.projection.sessionSummary(session_id);
+    const controller = this.reading_resources.openSideChat(
+      {
+        session_id,
+        workspace_id: summary?.workspace_id ?? null,
+        title: summary?.title ?? "侧边对话",
+        ephemeral: false,
+      },
+      undefined,
+      replace_new_tab_key,
+    );
+    this.openRightSidebar();
+    return controller;
+  }
+
+  materializeSubordinateSideChat(controller: SideChatController): Promise<SessionId | null> {
+    if (controller.session_id) return Promise.resolve(controller.session_id);
+    const inflight = this.#side_chat_init_promises.get(controller.id);
+    if (inflight) return inflight;
+    const task = this.#materializeSubordinateSideChatInternal(controller).finally(() => {
+      if (this.#side_chat_init_promises.get(controller.id) === task) {
+        this.#side_chat_init_promises.delete(controller.id);
+      }
+    });
+    this.#side_chat_init_promises.set(controller.id, task);
+    return task;
+  }
+
+  async #materializeSubordinateSideChatInternal(controller: SideChatController): Promise<SessionId | null> {
+    if (controller.session_id) return controller.session_id;
+    const client = this.#runtime.client;
+    if (!client || this.connection.state !== "connected" || controller.initializing || controller.disposed) {
+      return null;
+    }
+    controller.setInitializing(true);
+    controller.setError(null);
+    try {
+      let target_session_id: SessionId | null = null;
+      if (controller.parent_session_id) {
+        const tryFork = async (fork_point: MessageId, expected_generation: number) => {
+          const forked = await client.command({
+            type: "fork_session",
+            payload: {
+              session_id: controller.parent_session_id!,
+              fork_point,
+              expected_generation,
+            },
+          });
+          return forked.payload.session.session_id;
+        };
+        if (controller.fork_point_message_id && controller.fork_generation !== null) {
+          try {
+            target_session_id = await tryFork(controller.fork_point_message_id, controller.fork_generation);
+          } catch (fork_error: unknown) {
+            const latest_history = this.projection.conversation_histories.get(controller.parent_session_id);
+            // 优先使用最初记录的开启前 fork_point 配合最新 generation 重试，严格保持「开启前上下文」语义；
+            // 若原锚点已被清空/编辑才退回最新可分支消息。
+            if (latest_history && latest_history.generation !== controller.fork_generation) {
+              try {
+                target_session_id = await tryFork(controller.fork_point_message_id, latest_history.generation);
+              } catch {
+                const latest_forkable = [...latest_history.items].reverse().find((item) => item.type === "assistant" && item.can_fork);
+                if (latest_forkable && latest_forkable.message_id !== controller.fork_point_message_id) {
+                  target_session_id = await tryFork(latest_forkable.message_id, latest_history.generation);
+                } else {
+                  throw fork_error;
+                }
+              }
+            } else {
+              const latest_forkable = latest_history
+                ? [...latest_history.items].reverse().find((item) => item.type === "assistant" && item.can_fork)
+                : undefined;
+              if (latest_forkable && latest_history && latest_forkable.message_id !== controller.fork_point_message_id) {
+                target_session_id = await tryFork(latest_forkable.message_id, latest_history.generation);
+              } else {
+                throw fork_error;
+              }
+            }
+          }
+        }
+      }
+      if (!target_session_id) {
+        const parent_summary = controller.parent_session_id
+          ? this.projection.sessionSummary(controller.parent_session_id)
+          : undefined;
+        const created = await client.command({
+          type: "create_session",
+          payload: {
+            title: "Side chat",
+            model_selection: parent_summary?.model_selection ?? null,
+            workspace_id: controller.workspace_id,
+          },
+        });
+        target_session_id = created.payload.session.session_id;
+      }
+      if (controller.disposed) {
+        if (controller.ephemeral) {
+          runInAction(() => {
+            this.ephemeral_side_chat_ids.add(target_session_id!);
+          });
+          this.#persistEphemeralSideChats();
+          void this.releaseEphemeralSideChat(target_session_id);
+        }
+        return null;
+      }
+      if (controller.ephemeral) {
+        runInAction(() => {
+          this.ephemeral_side_chat_ids.add(target_session_id!);
+        });
+        this.#persistEphemeralSideChats();
+      }
+      controller.bindSession(target_session_id);
+      // 同步占住一次会话订阅并在后台拉取快照，不阻塞首次消息发送。
+      const release_init_watch = this.#runtime.watchSession(target_session_id);
+      window.setTimeout(release_init_watch, 0);
+      return target_session_id;
+    } catch (error: unknown) {
+      if (!controller.disposed) {
+        controller.setError(displayError(error));
+      }
+      return null;
+    } finally {
+      controller.setInitializing(false);
+    }
+  }
+
+  promoteSideChat(controller: SideChatController): void {
+    const session_id = controller.session_id;
+    controller.promote();
+    if (session_id && this.ephemeral_side_chat_ids.has(session_id)) {
+      runInAction(() => {
+        this.ephemeral_side_chat_ids.delete(session_id);
+      });
+      this.#persistEphemeralSideChats();
+      void this.#runtime.loadApplication();
+    }
+  }
+
+  async swapSideChatWithMain(controller: SideChatController): Promise<void> {
+    const target_session_id = controller.session_id ?? await this.materializeSubordinateSideChat(controller);
+    if (!target_session_id) return;
+    const previous_main_id = this.navigation.selected_session_id;
+    const previous_main = previous_main_id ? this.projection.sessionSummary(previous_main_id) : undefined;
+    // 升格为常驻会话后再切入主窗口，确保不会在关闭右侧标签时被误删。
+    this.promoteSideChat(controller);
+    await this.selectSession(target_session_id);
+    if (previous_main_id && previous_main_id !== target_session_id) {
+      this.reading_resources.openSideChat({
+        session_id: previous_main_id,
+        workspace_id: previous_main?.workspace_id ?? null,
+        title: previous_main?.title ?? "侧边对话",
+        ephemeral: false,
+      });
+      this.openRightSidebar();
+    }
+  }
+
+  async releaseEphemeralSideChat(session_id: SessionId): Promise<void> {
+    if (this.#releasing_side_chats.has(session_id)) return;
+    const client = this.#local_runtime.client;
+    if (!client || this.local_connection.state !== "connected") {
+      // Runtime 暂不可达时保留在持久化集合中，下次连接后自动清理，避免残留孤儿会话。
+      runInAction(() => {
+        this.ephemeral_side_chat_ids.add(session_id);
+      });
+      this.#persistEphemeralSideChats();
+      return;
+    }
+    this.#releasing_side_chats.add(session_id);
+    try {
+      const view = this.local_projection.session_views.get(session_id);
+      const summary = this.local_projection.sessionSummary(session_id);
+      const active_run_id = this.local_live_execution.activeRunId(
+        session_id,
+        view?.session.active_run_id ?? summary?.active_run_id ?? null,
+      );
+      if (active_run_id) {
+        await client.command({
+          type: "interrupt_run",
+          payload: { session_id, run_id: active_run_id },
+        }).catch(() => undefined);
+      }
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        try {
+          const prepared = await client.command({
+            type: "prepare_delete_session",
+            payload: { session_id },
+          });
+          await client.command({
+            type: "delete_session",
+            payload: {
+              session_id,
+              confirmation_token: prepared.payload.confirmation_token,
+            },
+          });
+          break;
+        } catch (error: unknown) {
+          const code = error instanceof RuntimeClientError ? error.code : null;
+          if (code === "session_not_found" || code === "not_found") {
+            break;
+          }
+          if (code === "session_not_idle" && attempt < 7) {
+            await new Promise((resolve) => window.setTimeout(resolve, 350));
+            continue;
+          }
+          return;
+        }
+      }
+      runInAction(() => {
+        this.ephemeral_side_chat_ids.delete(session_id);
+      });
+      this.#persistEphemeralSideChats();
+      void this.#local_runtime.loadApplication();
+    } finally {
+      this.#releasing_side_chats.delete(session_id);
+    }
+  }
+
+  async #cleanupOrphanEphemeralSideChats(): Promise<void> {
+    if (this.ephemeral_side_chat_ids.size === 0) return;
+    const active_side_chat_ids = new Set<SessionId>();
+    for (const side_chat of this.local_resource_workspace.side_chats.values()) {
+      if (side_chat.session_id) active_side_chat_ids.add(side_chat.session_id);
+    }
+    const orphans = [...this.ephemeral_side_chat_ids].filter((id) => !active_side_chat_ids.has(id));
+    for (const orphan_id of orphans) {
+      await this.releaseEphemeralSideChat(orphan_id);
+    }
+  }
+
+  #persistEphemeralSideChats(): void {
+    writeStoredEphemeralSideChats([...this.ephemeral_side_chat_ids]);
   }
 
   async exportSession(
@@ -2140,6 +2460,7 @@ export class RootStore {
         right_sidebar_open: this.navigation.right_sidebar_open,
         left_sidebar_width: this.navigation.left_sidebar_width,
         right_sidebar_width: this.navigation.right_sidebar_width,
+        pane_order: "chat-first" as const,
         expanded_workspace_ids: [...this.navigation.expanded_workspaces],
         close_behavior: this.desktop_lifecycle.close_behavior,
         default_approval_mode: this.local_files.desktop
@@ -2296,4 +2617,30 @@ function conversationSourceError(error: unknown): string {
     }
   }
   return displayError(error);
+}
+
+const EPHEMERAL_SIDE_CHATS_STORAGE_KEY = "moki:ephemeral-side-chats:v1";
+
+function readStoredEphemeralSideChats(): SessionId[] {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return [];
+    const raw = window.localStorage.getItem(EPHEMERAL_SIDE_CHATS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((value): value is SessionId => typeof value === "string" && value.length > 0)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeStoredEphemeralSideChats(ids: readonly SessionId[]): void {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return;
+    if (ids.length === 0) window.localStorage.removeItem(EPHEMERAL_SIDE_CHATS_STORAGE_KEY);
+    else window.localStorage.setItem(EPHEMERAL_SIDE_CHATS_STORAGE_KEY, JSON.stringify(ids));
+  } catch {
+    // 隐私模式或测试环境无持久化存储时静默忽略。
+  }
 }

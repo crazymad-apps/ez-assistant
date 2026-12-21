@@ -114,8 +114,8 @@ impl AssistantRuntime {
         }
         let mut conversation = ConversationSnapshot::new(current.messages[..end].to_vec());
         crate::normalize_context_usage_adjustments(&mut conversation);
-        // Fork 不复制 Run；把切换结果保存为不可变展示上下文，仍由独立 Session 绑定控制执行。
-        let projection = self.projection_context(&source, &[]).await?;
+        // Fork 不复制 Run；仅当历史包含 Shell 切换记录时才投影并固化切换结果，
+        // 避免普通长会话在 Fork 期间把全部消息与工具块重跑一遍展示投影。
         let history = self
             .store
             .load_conversation_history(assistant_protocol::ConversationOwner::MainSession {
@@ -126,30 +126,57 @@ impl AssistantRuntime {
         if history.generation != source_generation {
             return Err(RuntimeError::SnapshotStale);
         }
-        let results = super::product::project_conversation_with_history(
-            &conversation,
-            Some(&history.facts),
-            &projection,
-        )?;
-        for item in results {
-            if let assistant_protocol::ConversationItem::ShellSwitchResult {
-                message_id,
-                shell,
-                success,
-                error,
-                ..
-            } = item
-            {
-                for message in &mut conversation.messages {
-                    if let ConversationMessage::User(user) = message
-                        && user.id.as_str() == message_id.as_str()
-                    {
-                        crate::shell::InheritedShellSwitchResult {
-                            shell,
-                            success,
-                            error: error.clone(),
+        let needs_shell_switch_projection = history.facts.commands.iter().any(|command| {
+            matches!(
+                command.result,
+                Some(crate::StoredSessionCommandResult::ShellSwitch { .. })
+            )
+        }) || source_commands.iter().any(|command| {
+            matches!(
+                command.result,
+                Some(crate::StoredSessionCommandResult::ShellSwitch { .. })
+            )
+        }) || conversation.messages.iter().any(|message| {
+            matches!(
+                message,
+                ConversationMessage::User(user)
+                    if user.parts.iter().any(|part| matches!(
+                        part,
+                        UserPart::InternalContext(context)
+                            if matches!(
+                                context.kind.as_str(),
+                                "shell_switch_result" | "shell_switch_previous"
+                            )
+                    ))
+            )
+        });
+        if needs_shell_switch_projection {
+            let projection = self.projection_context(&source, &[]).await?;
+            let results = super::product::project_conversation_with_history(
+                &conversation,
+                Some(&history.facts),
+                &projection,
+            )?;
+            for item in results {
+                if let assistant_protocol::ConversationItem::ShellSwitchResult {
+                    message_id,
+                    shell,
+                    success,
+                    error,
+                    ..
+                } = item
+                {
+                    for message in &mut conversation.messages {
+                        if let ConversationMessage::User(user) = message
+                            && user.id.as_str() == message_id.as_str()
+                        {
+                            crate::shell::InheritedShellSwitchResult {
+                                shell,
+                                success,
+                                error: error.clone(),
+                            }
+                            .append_to(user)?;
                         }
-                        .append_to(user)?;
                     }
                 }
             }

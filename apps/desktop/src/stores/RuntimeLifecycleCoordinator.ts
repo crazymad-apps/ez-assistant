@@ -84,7 +84,8 @@ export class RuntimeLifecycleCoordinator {
   #connect_promise: Promise<void> | null = null;
   #refresh_timer: number | null = null;
   #refresh_application_pending = false;
-  #refresh_session_pending = false;
+  #refresh_session_ids = new Set<SessionId>();
+  #watched_sessions = new Map<SessionId, number>();
   #reconnect_timer: number | null = null;
   #reconnect_attempt = 0;
   #disposed = false;
@@ -157,6 +158,32 @@ export class RuntimeLifecycleCoordinator {
     return this.connect(this.#selected_bootstrap?.binding_id ? undefined : bootstrap);
   }
 
+  /** 订阅额外并行展示的会话（如右侧栏 Side Chat），使其与主会话独立接收快照和实时更新。 */
+  watchSession(session_id: SessionId): () => void {
+    const count = this.#watched_sessions.get(session_id) ?? 0;
+    this.#watched_sessions.set(session_id, count + 1);
+    if (count === 0 && this.#client && this.dependencies.connection.state === "connected") {
+      void this.loadSession(session_id);
+    }
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const current = this.#watched_sessions.get(session_id) ?? 0;
+      if (current <= 1) {
+        this.#watched_sessions.delete(session_id);
+        this.#refresh_session_ids.delete(session_id);
+        const key = this.#snapshotKey({ session_id, child_task_id: null });
+        const read = this.#snapshot_reads.get(key);
+        if (read?.owner && !this.#ownsSnapshot(read.owner)) {
+          this.#cancelSnapshotRead(key, read);
+        }
+      } else {
+        this.#watched_sessions.set(session_id, current - 1);
+      }
+    };
+  }
+
   #ownsSelection(): boolean {
     return this.dependencies.navigation.target_device === (this.dependencies.target_device ?? null);
   }
@@ -176,9 +203,11 @@ export class RuntimeLifecycleCoordinator {
   }
 
   #ownsSnapshot(owner: SnapshotOwner): boolean {
-    return this.#ownsSelection()
+    const selected_owned = this.#ownsSelection()
       && this.dependencies.navigation.selected_session_id === owner.session_id
       && (owner.child_task_id === null || this.dependencies.navigation.selected_child_task_id === owner.child_task_id);
+    if (selected_owned) return true;
+    return owner.child_task_id === null && this.#watched_sessions.has(owner.session_id);
   }
 
   #cancelSnapshotRead(key: string, read: SnapshotRead): void {
@@ -257,7 +286,9 @@ export class RuntimeLifecycleCoordinator {
         read.events = [];
         if (this.#snapshot_reads.get(key) === read) {
           this.#snapshot_reads.delete(key);
-          if (succeeded && read.refresh_pending) this.#scheduleRefresh(owner === null, owner !== null);
+          if (succeeded && read.refresh_pending) {
+            this.#scheduleRefresh(owner === null, owner ? [owner.session_id] : []);
+          }
         }
       }
     })();
@@ -338,6 +369,11 @@ export class RuntimeLifecycleCoordinator {
     if (session_id) {
       await this.loadSession(session_id);
     }
+    for (const watched_id of this.#watched_sessions.keys()) {
+      if (watched_id !== session_id) {
+        void this.loadSession(watched_id);
+      }
+    }
   }
 
   async loadApplication(rebase_event_sequence = false): Promise<void> {
@@ -394,7 +430,9 @@ export class RuntimeLifecycleCoordinator {
           this.#applySessionResult(result.payload, events);
         },
       );
-      const child_task_id = this.dependencies.navigation.selected_child_task_id;
+      const child_task_id = this.dependencies.navigation.selected_session_id === session_id
+        ? this.dependencies.navigation.selected_child_task_id
+        : null;
       if (child_task_id && this.#ownsSnapshot(owner)) await this.loadChildTask(session_id, child_task_id);
     } catch {
       // 所属读取流程已发布可重试错误；选择取消只结束等待。
@@ -403,12 +441,14 @@ export class RuntimeLifecycleCoordinator {
 
   /** 回执仅为当前正文所有者提供已保存消息，不推进 SSE 水位或替换会话快照。 */
   applyInputReceipt(session_id: SessionId, result: SubmitInputResult): void {
-    if (!this.#ownsSnapshot({ session_id, child_task_id: null }) || this.dependencies.navigation.selected_child_task_id) return;
+    const is_selected = this.#ownsSelection() && this.dependencies.navigation.selected_session_id === session_id;
+    const is_watched = this.#watched_sessions.has(session_id);
+    if ((!is_selected || this.dependencies.navigation.selected_child_task_id) && !is_watched) return;
     if (!this.dependencies.projection.applyInputReceipt(session_id, result)) return;
     if (result.run && this.dependencies.projection.input_receipts.get(session_id)?.some(receipt => receipt.run.run_id === result.run?.run_id)) {
       this.dependencies.live_execution.seedInputRun(result.run);
     }
-    if (result.user_message) this.dependencies.navigation.requestConversationAnchor(result.user_message.message_id, true);
+    if (is_selected && result.user_message) this.dependencies.navigation.requestConversationAnchor(result.user_message.message_id, true);
   }
 
   async loadChildTask(session_id: SessionId, child_task_id: ChildTaskId): Promise<void> {
@@ -460,7 +500,8 @@ export class RuntimeLifecycleCoordinator {
       this.#refresh_timer = null;
     }
     this.#refresh_application_pending = false;
-    this.#refresh_session_pending = false;
+    this.#refresh_session_ids.clear();
+    this.#watched_sessions.clear();
     this.dependencies.live_execution.dispose();
   }
 
@@ -732,6 +773,8 @@ export class RuntimeLifecycleCoordinator {
       );
     }
     if (event.type === "session_deleted") {
+      this.#watched_sessions.delete(event.session_id);
+      this.#refresh_session_ids.delete(event.session_id);
       const deleted_selection = this.#ownsSelection() && this.dependencies.navigation.selected_session_id === event.session_id;
       this.dependencies.navigation.clearConversationLocations(event.session_id, this.dependencies.target_device ?? null);
       if (deleted_selection) {
@@ -758,46 +801,67 @@ export class RuntimeLifecycleCoordinator {
       || (event.type === "child_task_event" && ["created", "started", "finished"].includes(event.event.type))
     ) {
       const session_id = sessionIdForRefresh(event);
-      const selected = this.dependencies.navigation.selected_session_id;
-      const workspace_id = selected ? this.dependencies.projection.sessionSummary(selected)?.workspace_id : null;
-      const shared = event.type === "config_changed" || event.type === "mcp_registry_changed"
-        || event.type === "skill_settings_changed" || (event.type === "workspace_changed" && event.workspace_id === workspace_id);
-      this.#scheduleRefresh(true, shared || session_id === this.dependencies.navigation.selected_session_id);
+      const selected = this.#ownsSelection() ? this.dependencies.navigation.selected_session_id : null;
+      const targets = new Set<SessionId>();
+      const global_shared = event.type === "config_changed" || event.type === "mcp_registry_changed"
+        || event.type === "skill_settings_changed";
+      const active_ids = [
+        ...(selected ? [selected] : []),
+        ...this.#watched_sessions.keys(),
+      ];
+      for (const candidate of active_ids) {
+        if (
+          global_shared
+          || session_id === candidate
+          || (event.type === "workspace_changed" && this.dependencies.projection.sessionSummary(candidate)?.workspace_id === event.workspace_id)
+        ) {
+          targets.add(candidate);
+        }
+      }
+      this.#scheduleRefresh(true, [...targets]);
     } else {
       const refresh_session_id = sessionIdForRefresh(event);
-      if (refresh_session_id && refresh_session_id === this.dependencies.navigation.selected_session_id) {
-        this.#scheduleRefresh(false, true);
+      const selected = this.#ownsSelection() ? this.dependencies.navigation.selected_session_id : null;
+      if (refresh_session_id && (refresh_session_id === selected || this.#watched_sessions.has(refresh_session_id))) {
+        this.#scheduleRefresh(false, [refresh_session_id]);
       }
     }
   }
 
-  #scheduleRefresh(include_application: boolean, include_session: boolean): void {
+  #scheduleRefresh(include_application: boolean, session_ids: readonly SessionId[] = []): void {
     const application_read = this.#snapshot_reads.get("application");
     if (include_application && application_read) {
       application_read.refresh_pending = true;
       include_application = false;
     }
-    const session_id = this.#ownsSelection() ? this.dependencies.navigation.selected_session_id : null;
-    const session_read = session_id ? this.#snapshot_reads.get(this.#snapshotKey({ session_id, child_task_id: null })) : null;
-    if (include_session && session_read) {
-      session_read.refresh_pending = true;
-      include_session = false;
+    const pending_sessions: SessionId[] = [];
+    for (const session_id of session_ids) {
+      const session_read = this.#snapshot_reads.get(this.#snapshotKey({ session_id, child_task_id: null }));
+      if (session_read) {
+        session_read.refresh_pending = true;
+      } else {
+        pending_sessions.push(session_id);
+      }
     }
     this.#refresh_application_pending ||= include_application;
-    this.#refresh_session_pending ||= include_session;
-    if (this.#refresh_timer !== null || (!this.#refresh_application_pending && !this.#refresh_session_pending)) return;
+    for (const session_id of pending_sessions) {
+      this.#refresh_session_ids.add(session_id);
+    }
+    if (this.#refresh_timer !== null || (!this.#refresh_application_pending && this.#refresh_session_ids.size === 0)) return;
     this.#refresh_timer = window.setTimeout(() => {
       this.#refresh_timer = null;
       const refresh_application = this.#refresh_application_pending;
-      const refresh_session = this.#refresh_session_pending;
+      const refresh_sessions = [...this.#refresh_session_ids];
       this.#refresh_application_pending = false;
-      this.#refresh_session_pending = false;
+      this.#refresh_session_ids.clear();
       if (refresh_application) {
         void this.loadApplication();
       }
-      const session_id = this.#ownsSelection() ? this.dependencies.navigation.selected_session_id : null;
-      if (refresh_session && session_id) {
-        void this.loadSession(session_id);
+      const selected = this.#ownsSelection() ? this.dependencies.navigation.selected_session_id : null;
+      for (const session_id of refresh_sessions) {
+        if (session_id === selected || this.#watched_sessions.has(session_id)) {
+          void this.loadSession(session_id);
+        }
       }
     }, 80);
   }
@@ -815,6 +879,11 @@ export class RuntimeLifecycleCoordinator {
     const session_id = this.#ownsSelection() ? this.dependencies.navigation.selected_session_id : null;
     if (session_id) {
       void this.loadSession(session_id);
+    }
+    for (const watched_id of this.#watched_sessions.keys()) {
+      if (watched_id !== session_id) {
+        void this.loadSession(watched_id);
+      }
     }
   }
 

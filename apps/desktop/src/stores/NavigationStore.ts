@@ -19,6 +19,16 @@ export type ConversationLocation = Readonly<{
   reasoning?: Readonly<Record<string, ConversationReadingPosition>>;
 }>;
 
+export type WorkspacePaneOrder = "chat-first" | "workbench-first";
+
+export type WorkspacePaneLayout = Readonly<{
+  pane_order: WorkspacePaneOrder;
+  main_pane_hidden: boolean;
+}>;
+
+const PANE_ORDER_STORAGE_KEY = "moki:pane-order-by-scope:v1";
+const MAX_PERSISTED_PANE_SCOPES = 64;
+
 export const LEFT_SIDEBAR_DEFAULT_WIDTH = 286;
 export const LEFT_SIDEBAR_MIN_WIDTH = 220;
 export const LEFT_SIDEBAR_MAX_WIDTH = 420;
@@ -43,6 +53,8 @@ export class NavigationStore {
   right_sidebar_overlay_open = false;
   /** 助理右侧栏的展开状态，与协作模式资源栏分开记忆；宽度与拖拽规则共用。 */
   assistant_panel_open = false;
+  /** 按会话/草稿隔离的主对话与工作台分栏状态；避免在一个会话互换或隐藏主对话影响其他会话。 */
+  readonly pane_layouts = observable.map<string, WorkspacePaneLayout>();
   left_sidebar_width = LEFT_SIDEBAR_DEFAULT_WIDTH;
   right_sidebar_width = RIGHT_SIDEBAR_DEFAULT_WIDTH;
   viewport_width = 1280;
@@ -69,6 +81,10 @@ export class NavigationStore {
       right_sidebar_open: observable,
       right_sidebar_overlay_open: observable,
       assistant_panel_open: observable,
+      pane_layouts: observable,
+      current_pane_scope: computed,
+      pane_order: computed,
+      main_pane_hidden: computed,
       left_sidebar_width: observable,
       right_sidebar_width: observable,
       viewport_width: observable,
@@ -76,6 +92,7 @@ export class NavigationStore {
       right_sidebar_visible: computed,
       effective_left_sidebar_open: computed,
       effective_right_sidebar_open: computed,
+      effective_main_pane_hidden: computed,
       effective_left_sidebar_width: computed,
       effective_right_sidebar_width: computed,
       left_sidebar_current_max_width: computed,
@@ -101,6 +118,11 @@ export class NavigationStore {
       toggleRightSidebar: action,
       openRightSidebar: action,
       closeRightSidebarOverlay: action,
+      setPaneOrder: action,
+      swapPaneOrder: action,
+      setMainPaneHidden: action,
+      toggleMainPaneHidden: action,
+      clearPaneLayoutForSession: action,
       setSidebarWidth: action,
       resetSidebarWidth: action,
       resetSidebarLayout: action,
@@ -116,6 +138,22 @@ export class NavigationStore {
       ensureWorkspaceExpanded: action,
       applyPreferences: action,
     });
+    this.#loadPersistedPaneOrders();
+  }
+
+  get current_pane_scope(): string {
+    const device = this.target_device ?? "local";
+    return this.selected_session_id
+      ? `${device}:session:${this.selected_session_id}`
+      : `${device}:draft:${this.selected_draft_key ?? "unbound"}`;
+  }
+
+  get pane_order(): WorkspacePaneOrder {
+    return this.pane_layouts.get(this.current_pane_scope)?.pane_order ?? "chat-first";
+  }
+
+  get main_pane_hidden(): boolean {
+    return this.pane_layouts.get(this.current_pane_scope)?.main_pane_hidden ?? false;
   }
 
   get can_go_back(): boolean {
@@ -147,6 +185,10 @@ export class NavigationStore {
 
   get effective_right_sidebar_open(): boolean {
     return this.#effectiveSidebarLayout().right_open;
+  }
+
+  get effective_main_pane_hidden(): boolean {
+    return this.#effectiveSidebarLayout().main_hidden;
   }
 
   get effective_left_sidebar_width(): number {
@@ -199,6 +241,7 @@ export class NavigationStore {
     this.selected_draft_key = null;
     this.selected_child_task_id = null;
     this.conversation_anchor_message_id = null;
+    this.#updatePaneLayout(this.current_pane_scope, { main_pane_hidden: false });
   }
 
   /** 选择一个纯客户端草稿；它不进入 Session 导航历史，也不伪造 Conversation location。 */
@@ -215,6 +258,7 @@ export class NavigationStore {
     }
     this.selected_child_task_id = null;
     this.conversation_anchor_message_id = null;
+    this.#updatePaneLayout(this.current_pane_scope, { main_pane_hidden: false });
   }
 
   openChildTask(child_task_id: ChildTaskId, record_history = true): void {
@@ -243,6 +287,7 @@ export class NavigationStore {
     }
     this.selected_child_task_id = null;
     this.conversation_anchor_message_id = null;
+    this.#updatePaneLayout(this.current_pane_scope, { main_pane_hidden: false });
   }
 
   /**
@@ -376,12 +421,21 @@ export class NavigationStore {
   }
 
   toggleRightSidebar(): void {
+    if (this.main_pane_hidden && this.right_sidebar_open) {
+      this.#updatePaneLayout(this.current_pane_scope, { main_pane_hidden: false });
+      this.right_sidebar_overlay_open = false;
+      this.right_sidebar_open = false;
+      return;
+    }
     if (!this.can_show_right_sidebar_inline) {
       this.right_sidebar_overlay_open = !this.right_sidebar_overlay_open;
       return;
     }
     this.right_sidebar_overlay_open = false;
     this.right_sidebar_open = !this.right_sidebar_open;
+    if (!this.right_sidebar_open) {
+      this.#updatePaneLayout(this.current_pane_scope, { main_pane_hidden: false });
+    }
   }
 
   openRightSidebar(): void {
@@ -395,6 +449,37 @@ export class NavigationStore {
 
   closeRightSidebarOverlay(): void {
     this.right_sidebar_overlay_open = false;
+  }
+
+  setPaneOrder(order: WorkspacePaneOrder): void {
+    this.#updatePaneLayout(this.current_pane_scope, { pane_order: order });
+    this.#persistPaneOrders();
+  }
+
+  swapPaneOrder(): void {
+    this.setPaneOrder(this.pane_order === "chat-first" ? "workbench-first" : "chat-first");
+  }
+
+  setMainPaneHidden(hidden: boolean): void {
+    if (!hidden) {
+      this.#updatePaneLayout(this.current_pane_scope, { main_pane_hidden: false });
+      return;
+    }
+    if (this.mode !== "collaboration") return;
+    this.right_sidebar_open = true;
+    this.right_sidebar_overlay_open = false;
+    this.#updatePaneLayout(this.current_pane_scope, { main_pane_hidden: true });
+  }
+
+  toggleMainPaneHidden(): void {
+    this.setMainPaneHidden(!this.main_pane_hidden);
+  }
+
+  clearPaneLayoutForSession(session_id: SessionId, target_device: string | null = this.target_device): void {
+    const scope = `${target_device ?? "local"}:session:${session_id}`;
+    if (this.pane_layouts.delete(scope)) {
+      this.#persistPaneOrders();
+    }
   }
 
   setSidebarWidth(side: "left" | "right", width: number): void {
@@ -420,6 +505,9 @@ export class NavigationStore {
     this.left_sidebar_open = true;
     this.right_sidebar_open = true;
     this.right_sidebar_overlay_open = false;
+    if (this.pane_layouts.delete(this.current_pane_scope)) {
+      this.#persistPaneOrders();
+    }
     this.left_sidebar_width = LEFT_SIDEBAR_DEFAULT_WIDTH;
     this.right_sidebar_width = RIGHT_SIDEBAR_DEFAULT_WIDTH;
   }
@@ -445,6 +533,7 @@ export class NavigationStore {
     readonly right_sidebar_open: boolean;
     readonly left_sidebar_width: number;
     readonly right_sidebar_width: number;
+    readonly pane_order?: WorkspacePaneOrder;
     readonly expanded_workspace_ids: readonly WorkspaceId[] | null;
   }): void {
     this.left_sidebar_open = preferences.left_sidebar_open;
@@ -468,6 +557,58 @@ export class NavigationStore {
     }
   }
 
+  #updatePaneLayout(scope: string, patch: Partial<WorkspacePaneLayout>): void {
+    const current = this.pane_layouts.get(scope) ?? { pane_order: "chat-first" as const, main_pane_hidden: false };
+    const next: WorkspacePaneLayout = {
+      pane_order: patch.pane_order ?? current.pane_order,
+      main_pane_hidden: patch.main_pane_hidden ?? current.main_pane_hidden,
+    };
+    if (next.pane_order === "chat-first" && !next.main_pane_hidden) {
+      this.pane_layouts.delete(scope);
+    } else {
+      // 仅更新目标会话，顺便刷新插入顺序供上限淘汰。
+      this.pane_layouts.delete(scope);
+      this.pane_layouts.set(scope, next);
+    }
+  }
+
+  #loadPersistedPaneOrders(): void {
+    try {
+      if (typeof window === "undefined" || !window.localStorage) return;
+      const raw = window.localStorage.getItem(PANE_ORDER_STORAGE_KEY);
+      if (!raw) return;
+      const parsed: unknown = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+      for (const [scope, order] of Object.entries(parsed as Record<string, unknown>)) {
+        if (order === "workbench-first" && typeof scope === "string" && scope.length <= 256) {
+          this.pane_layouts.set(scope, { pane_order: "workbench-first", main_pane_hidden: false });
+        }
+      }
+    } catch {
+      // 存储不可用或损坏时按默认布局启动。
+    }
+  }
+
+  #persistPaneOrders(): void {
+    try {
+      if (typeof window === "undefined" || !window.localStorage) return;
+      const entries = [...this.pane_layouts.entries()]
+        .filter(([, layout]) => layout.pane_order === "workbench-first")
+        .slice(-MAX_PERSISTED_PANE_SCOPES);
+      if (entries.length === 0) {
+        window.localStorage.removeItem(PANE_ORDER_STORAGE_KEY);
+        return;
+      }
+      const record: Record<string, WorkspacePaneOrder> = {};
+      for (const [scope, layout] of entries) {
+        record[scope] = layout.pane_order;
+      }
+      window.localStorage.setItem(PANE_ORDER_STORAGE_KEY, JSON.stringify(record));
+    } catch {
+      // 静默忽略存储配额限制。
+    }
+  }
+
   #applyLocation(location: ConversationLocation): void {
     this.target_device = location.target_device ?? null;
     this.selected_session_id = location.session_id;
@@ -482,23 +623,31 @@ export class NavigationStore {
     left_width: number;
     right_open: boolean;
     right_width: number;
+    main_hidden: boolean;
   }> {
     const left_width = this.left_sidebar_open ? this.left_sidebar_width : 0;
     const available = this.viewport_width - left_width;
     // 右侧栏位在协作模式放资源栏，在助理模式放助理右侧栏，展开状态按模式取用。
     const requested = this.mode === "assistant" ? this.assistant_panel_open : this.right_sidebar_open;
-    const right_open = requested
-      && available >= CONVERSATION_MIN_WIDTH + RIGHT_SIDEBAR_MIN_WIDTH;
+    const main_hidden = this.mode === "collaboration"
+      && this.main_pane_hidden
+      && this.right_sidebar_open
+      && available >= RIGHT_SIDEBAR_MIN_WIDTH;
+    const right_open = main_hidden
+      || (requested && available >= CONVERSATION_MIN_WIDTH + RIGHT_SIDEBAR_MIN_WIDTH);
     return {
       left_open: this.left_sidebar_open,
       left_width,
       right_open,
+      main_hidden,
       right_width: right_open
-        ? clamp(
-          Math.round(available * this.right_sidebar_width / RIGHT_SIDEBAR_REFERENCE_SPACE),
-          RIGHT_SIDEBAR_MIN_WIDTH,
-          available - CONVERSATION_MIN_WIDTH,
-        )
+        ? (main_hidden
+          ? available
+          : clamp(
+            Math.round(available * this.right_sidebar_width / RIGHT_SIDEBAR_REFERENCE_SPACE),
+            RIGHT_SIDEBAR_MIN_WIDTH,
+            available - CONVERSATION_MIN_WIDTH,
+          ))
         : 0,
     };
   }

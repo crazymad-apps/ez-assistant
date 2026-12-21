@@ -119,6 +119,13 @@ export const SessionSidebarRow = observer(function SessionSidebarRow(props: Read
   }
 
   const context_items: ContextMenuItem[] = [];
+  if (!props.device && props.session?.role !== "controller") {
+    context_items.push({
+      label: "在右侧栏打开（Side chat）",
+      disabled: store.sidebar_connection.state !== "connected",
+      on_select: () => { store.openSessionInSideChat(props.session_id); },
+    });
+  }
   if (can_rename) {
     context_items.push({
       label: "重命名",

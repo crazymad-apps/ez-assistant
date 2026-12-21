@@ -106,7 +106,9 @@ export class HistoryEditStore {
 
   updateOrdinary(key: string, change: Partial<OrdinaryDraft>): void {
     if (key === "no-session") return;
-    if (change.attachments?.length && key === this.ordinaryKey) this.#ordinary_files.set(key, this.root.files);
+    if (change.attachments?.length && (key === this.ordinaryKey || key.startsWith("side:"))) {
+      this.#ordinary_files.set(key, this.root.files);
+    }
     this.#ordinary.set(key, { ...this.ordinary(key), ...change });
   }
 

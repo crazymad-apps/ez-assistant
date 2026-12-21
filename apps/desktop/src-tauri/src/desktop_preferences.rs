@@ -35,6 +35,9 @@ pub(crate) struct DesktopPreferences {
     /// 基准窗口剩余空间中的宽度；WebView 按当前窗口空间换算实际右栏宽度。
     #[serde(default = "default_right_sidebar_width")]
     right_sidebar_width: i32,
+    /// 协作模式主对话区与资源工作台的左右排列顺序。
+    #[serde(default)]
+    pane_order: DesktopPaneOrder,
     #[serde(default)]
     expanded_workspace_ids: Option<Vec<String>>,
     #[serde(default)]
@@ -86,6 +89,15 @@ where
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub(crate) enum DesktopPaneOrder {
+    #[default]
+    #[serde(rename = "chat-first")]
+    ChatFirst,
+    #[serde(rename = "workbench-first")]
+    WorkbenchFirst,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum DesktopCloseBehavior {
     HideToTray,
@@ -100,6 +112,7 @@ impl Default for DesktopPreferences {
             right_sidebar_open: true,
             left_sidebar_width: LEFT_SIDEBAR_DEFAULT_WIDTH,
             right_sidebar_width: RIGHT_SIDEBAR_DEFAULT_WIDTH,
+            pane_order: DesktopPaneOrder::default(),
             expanded_workspace_ids: None,
             close_behavior: DesktopCloseBehavior::default(),
             default_approval_mode: default_approval_mode(),

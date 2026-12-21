@@ -107,6 +107,15 @@
   grid-column: 1 / -1;
 }
 
+.inherited_context_body {
+  min-width: 0;
+  padding: 12px 14px 2px;
+  border: 1px solid var(--ez-border);
+  border-radius: var(--ez-radius-medium);
+  background: var(--ez-surface-subtle);
+  opacity: 0.88;
+}
+
 // 历史消息已按页加载，内嵌卡片另有离屏卸载机制；不在消息行启用 content-visibility: auto，
 // 避免 WKWebView 在默认 140px 估算高度与真实高度之间突变造成滚动跳跃，或导致离屏卡片测高归零。
 
