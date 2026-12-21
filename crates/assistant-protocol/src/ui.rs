@@ -208,6 +208,151 @@ macro_rules! private_payload_debug {
 }
 private_payload_debug!(UiToolRequest, UiToolState);
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[ts(export_to = "assistant-protocol.ts")]
+#[serde(rename_all = "snake_case")]
+pub enum SessionUiAppConnectionState {
+    #[default]
+    Connecting,
+    Connected,
+    Error,
+    Disconnected,
+}
+
+/// 客户端在指定会话工作台中打开的单个应用标签页轻目录项。
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[ts(export_to = "assistant-protocol.ts")]
+#[serde(deny_unknown_fields)]
+pub struct SessionUiAppEntry {
+    /// 跨刷新稳定的逻辑标签标识（例如 `app:<appId>`）。
+    pub tab_id: String,
+    pub title: String,
+    pub origin: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub plugin_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub entry_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub server_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub tool_instance_id: Option<String>,
+    pub active: bool,
+    pub readable: bool,
+    pub is_external: bool,
+    pub generation: u32,
+    pub connection_state: SessionUiAppConnectionState,
+}
+
+/// 客户端同步某会话当前已打开的应用工作台目录（仅内存运行态，不落盘）。
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[ts(export_to = "assistant-protocol.ts")]
+#[serde(deny_unknown_fields)]
+pub struct SyncSessionUiAppsRequest {
+    pub session_id: crate::SessionId,
+    pub apps: Vec<SessionUiAppEntry>,
+}
+
+/// 应用通过标准 MCP Apps `ui/update-model-context` 推送的结构化状态。
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[ts(export_to = "assistant-protocol.ts")]
+#[serde(deny_unknown_fields)]
+pub struct UpdateUiAppModelContextRequest {
+    pub session_id: crate::SessionId,
+    pub tab_id: String,
+    pub generation: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    #[ts(type = "Array<Record<string, unknown>>")]
+    pub content: Option<Vec<Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    #[ts(type = "Record<string, unknown>")]
+    pub structured_content: Option<std::collections::BTreeMap<String, Value>>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[ts(export_to = "assistant-protocol.ts")]
+#[serde(rename_all = "snake_case")]
+pub enum UiAppInspectStatus {
+    Ok,
+    Reloading,
+    Unreadable,
+    Unavailable,
+    Error,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[ts(export_to = "assistant-protocol.ts")]
+pub struct UiAppDomFormField {
+    pub label: String,
+    pub field_type: String,
+    pub value: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub placeholder: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[ts(export_to = "assistant-protocol.ts")]
+pub struct UiAppDomItem {
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub image_alt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub image_src: Option<String>,
+    pub in_viewport: bool,
+}
+
+/// 沙箱受信任脚本按需采集的只读、脱敏 DOM 语义快照。
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[ts(export_to = "assistant-protocol.ts")]
+pub struct UiAppDomSnapshot {
+    pub captured_at_ms: i64,
+    pub loading: bool,
+    #[serde(default)]
+    pub active_tabs: Vec<String>,
+    #[serde(default)]
+    pub headings: Vec<String>,
+    #[serde(default)]
+    pub forms: Vec<UiAppDomFormField>,
+    #[serde(default)]
+    pub visible_items: Vec<UiAppDomItem>,
+    pub summary_text: String,
+    pub truncated: bool,
+}
+
+/// 客户端对 `UiAppInspectRequested` 事件的一次性回包。
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[ts(export_to = "assistant-protocol.ts")]
+#[serde(deny_unknown_fields)]
+pub struct RespondUiAppInspectRequest {
+    pub request_id: String,
+    pub status: UiAppInspectStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub snapshot: Option<UiAppDomSnapshot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub screenshot_media_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub screenshot_base64: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error: Option<String>,
+}
+
+private_payload_debug!(UpdateUiAppModelContextRequest, RespondUiAppInspectRequest);
+
 impl std::fmt::Debug for ReadUiAppRequest {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ReadUiAppRequest")

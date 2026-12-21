@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { McpUiHostContext, McpUiToolResultNotification } from '@modelcontextprotocol/ext-apps/app-bridge';
+import type { UiAppDomSnapshot } from '@ez-assistant/protocol';
 import {
   AppPageConnection,
+  type AppModelContextUpdate,
   type AppPageSource,
   type AppPageState,
   type CardInteractionBridge,
@@ -26,6 +28,8 @@ export type McpAppViewProps = Readonly<{
   tool_page_current?: () => boolean;
   on_state_change?: (state: AppPageState) => void;
   on_height_change?: (height: number) => void;
+  on_model_context?: (update: AppModelContextUpdate) => void;
+  inspect_ref?: (inspect: (() => Promise<UiAppDomSnapshot>) | null) => void;
 }>;
 
 function withPageTheme(context: McpUiHostContext): McpUiHostContext {
@@ -81,8 +85,10 @@ export function McpAppView(props: McpAppViewProps) {
           current.initial_height,
           current.interaction,
           (height) => latest.current.on_height_change?.(height),
+          current.on_model_context ? (update) => latest.current.on_model_context?.(update) : undefined,
         );
         connection.current = mounted;
+        latest.current.inspect_ref?.(() => mounted!.inspectPage());
       } catch (error) {
         tools?.retire();
         setState({ status: 'error', message: error instanceof Error ? error.message : '应用加载失败' });
@@ -91,6 +97,7 @@ export function McpAppView(props: McpAppViewProps) {
     return () => {
       mounted_page = false;
       connection.current = null;
+      latest.current.inspect_ref?.(null);
       mounted?.dispose();
     };
   }, [props.source, props.tool_page]);

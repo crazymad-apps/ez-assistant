@@ -83,6 +83,138 @@ pub(super) async fn preview(
     None
 }
 
+#[derive(Clone, serde::Serialize)]
+pub struct CapturedRectImage {
+    pub media_type: String,
+    pub base64: String,
+}
+
+#[cfg(target_os = "macos")]
+pub(super) async fn preview_rect(
+    view: &tauri::Webview,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    permit: tokio::sync::OwnedSemaphorePermit,
+) -> Option<CapturedRectImage> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let (send, mut receive) = tokio::sync::mpsc::channel::<(&'static str, Vec<u8>)>(1);
+    view.with_webview(move |platform| start_snapshot_rect(platform, x, y, width, height, send, permit))
+        .ok()?;
+    let (media_type, bytes) =
+        tokio::time::timeout(std::time::Duration::from_secs(2), receive.recv())
+            .await
+            .ok()??;
+    Some(CapturedRectImage {
+        media_type: media_type.to_owned(),
+        base64: STANDARD.encode(bytes),
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(super) async fn preview_rect(
+    _view: &tauri::Webview,
+    _x: f64,
+    _y: f64,
+    _width: f64,
+    _height: f64,
+    _permit: tokio::sync::OwnedSemaphorePermit,
+) -> Option<CapturedRectImage> {
+    None
+}
+
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn start_snapshot_rect(
+    platform: tauri::webview::PlatformWebview,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    send: tokio::sync::mpsc::Sender<(&'static str, Vec<u8>)>,
+    permit: tokio::sync::OwnedSemaphorePermit,
+) {
+    use block2::RcBlock;
+    use objc2::{AnyThread, MainThreadMarker};
+    use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage};
+    use objc2_foundation::{NSDictionary, NSError, NSNumber};
+    use objc2_web_kit::WKSnapshotConfiguration;
+
+    const MAX_PNG_BYTES: usize = 420 * 1024;
+    const MAX_IMAGE_BYTES: usize = 560 * 1024;
+
+    let Some(main_thread) = MainThreadMarker::new() else {
+        return;
+    };
+    let Some(native) = NativeView::take(platform) else {
+        return;
+    };
+    let webview = &native.view;
+    // SAFETY: NativeView 使对象在本次主线程调用期间有效；截图区域严格裁剪到当前 WKWebView bounds 内，
+    // 图像字节转为 owned Vec 后再跨线程发送。
+    unsafe {
+        let bounds = webview.bounds();
+        if !bounds.size.width.is_finite()
+            || !bounds.size.height.is_finite()
+            || bounds.size.width < 16.
+            || bounds.size.height < 16.
+        {
+            return;
+        }
+        let bx = x.clamp(0.0, bounds.size.width);
+        let by = y.clamp(0.0, bounds.size.height);
+        let bw = width.clamp(0.0, (bounds.size.width - bx).max(0.0));
+        let bh = height.clamp(0.0, (bounds.size.height - by).max(0.0));
+        if !bw.is_finite() || !bh.is_finite() || bw < 16.0 || bh < 16.0 {
+            return;
+        }
+        let mut capture_rect = bounds;
+        capture_rect.origin.x = bx;
+        capture_rect.origin.y = by;
+        capture_rect.size.width = bw;
+        capture_rect.size.height = bh;
+
+        let configuration = WKSnapshotConfiguration::new(main_thread);
+        configuration.setRect(capture_rect);
+        // 限制长边 <= 768 逻辑像素（Retina 1536px），清晰度足够且体积远低于命令体上限。
+        let target_width = bw * (768.0 / bw.max(bh)).min(1.0);
+        configuration.setSnapshotWidth(Some(&NSNumber::new_f64(target_width)));
+        configuration.setAfterScreenUpdates(false);
+        let completion = RcBlock::new(move |image: *mut NSImage, _error: *mut NSError| {
+            let _keep_permit = &permit;
+            if send.is_closed() {
+                return;
+            }
+            let Some(image) = image.as_ref() else {
+                return;
+            };
+            let Some(tiff) = image.TIFFRepresentation() else {
+                return;
+            };
+            let Some(bitmap) = NSBitmapImageRep::initWithData(NSBitmapImageRep::alloc(), &tiff)
+            else {
+                return;
+            };
+            let empty_props = NSDictionary::new();
+            if let Some(png) =
+                bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &empty_props)
+                && png.len() <= MAX_PNG_BYTES
+            {
+                let _ = send.try_send(("image/png", png.to_vec()));
+                return;
+            }
+            if let Some(jpeg) =
+                bitmap.representationUsingType_properties(NSBitmapImageFileType::JPEG, &empty_props)
+                && jpeg.len() <= MAX_IMAGE_BYTES
+            {
+                let _ = send.try_send(("image/jpeg", jpeg.to_vec()));
+            }
+        });
+        webview.takeSnapshotWithConfiguration_completionHandler(Some(&configuration), &completion);
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
 fn start_snapshot(

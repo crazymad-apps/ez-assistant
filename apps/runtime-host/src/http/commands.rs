@@ -1044,6 +1044,24 @@ async fn dispatch_runtime(
             RuntimeCommandResult::UiTool(Box::new(services.runtime.ui_tool(request).await?)),
             false,
         ),
+        RuntimeCommand::SyncSessionUiApps(request) => (
+            RuntimeCommandResult::SyncSessionUiApps(
+                services.runtime.sync_session_ui_apps(request).await?,
+            ),
+            false,
+        ),
+        RuntimeCommand::UpdateUiAppModelContext(request) => (
+            RuntimeCommandResult::UpdateUiAppModelContext(
+                services.runtime.update_ui_app_model_context(request).await?,
+            ),
+            false,
+        ),
+        RuntimeCommand::RespondUiAppInspect(request) => (
+            RuntimeCommandResult::RespondUiAppInspect(
+                services.runtime.respond_ui_app_inspect(request).await?,
+            ),
+            false,
+        ),
         RuntimeCommand::ListMessageCards(request) => (
             RuntimeCommandResult::ListMessageCards(runtime.list_message_cards(request).await?),
             false,

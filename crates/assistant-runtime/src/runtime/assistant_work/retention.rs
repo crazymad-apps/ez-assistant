@@ -131,6 +131,7 @@ impl AssistantRuntime {
     ) -> RuntimeResult<()> {
         self.set_work_session_archive(target, true, now).await?;
         self.ui_tools.retire_session(target.id());
+        self.ui_app_context.retire_session(target.id());
         Ok(())
     }
 

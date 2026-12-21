@@ -1469,6 +1469,268 @@ async fn allow_always_persists_across_pages_covers_agent_calls_and_respects_revo
 }
 
 #[tokio::test]
+async fn workbench_apps_context_and_read_ui_app_context_tool_support_model_context_live_inspect_refresh_and_guardrails() {
+    let mut read_call_1 = assistant_tool_call("read-wb-1", "read_ui_app_context");
+    if let AssistantPart::ToolCall(call) = &mut read_call_1.parts[0] {
+        call.id = agent_types::ToolCallId::new("call-wb-1").unwrap();
+        call.arguments = json!({ "include_screenshot": true });
+    }
+    let mut read_call_2 = assistant_tool_call("read-wb-2", "read_ui_app_context");
+    if let AssistantPart::ToolCall(call) = &mut read_call_2.parts[0] {
+        call.id = agent_types::ToolCallId::new("call-wb-2").unwrap();
+        call.arguments = json!({ "tab_id": "app:app-1" });
+    }
+    let mut caps = model_capabilities(true);
+    caps.image_input = true;
+    caps.multimodal_tool_result = true;
+    let model = Arc::new(ScriptedModelService::new(
+        caps,
+        8_192,
+        [
+            ModelScript::Events(message_events(&read_call_1)),
+            ModelScript::Events(message_events(&assistant_text("wb-done-1", "saw-hibrush"))),
+            ModelScript::Events(message_events(&read_call_2)),
+            ModelScript::Events(message_events(&assistant_text("wb-done-2", "paused"))),
+        ],
+    ));
+    struct StubWorkbenchImageMaterializer;
+    impl crate::McpImageMaterializer for StubWorkbenchImageMaterializer {
+        fn materialize<'a>(
+            &'a self,
+            _dir: &'a str,
+            media_type: &'a str,
+            bytes: &'a [u8],
+            _cancellation: &'a tokio_util::sync::CancellationToken,
+        ) -> crate::McpImageMaterializationFuture<'a> {
+            assert_eq!(media_type, "image/png");
+            assert_eq!(bytes, b"fake-png-bytes");
+            Box::pin(async {
+                Ok(agent_types::ToolImageReference::new(
+                    format!("{}.png", "a".repeat(64)),
+                    "image/png",
+                )
+                .unwrap())
+            })
+        }
+    }
+    let runtime = Arc::new(runtime(model.clone()).with_mcp_services(
+        Arc::new(super::product::StaticMcpTestSource),
+        Arc::new(crate::mcp::UnavailableMcpConnectionFactory),
+        Arc::new(StubWorkbenchImageMaterializer),
+    ));
+    let mut vision_params = super::model_fixture::parameters();
+    vision_params.image_input = ModelFeatureSupport::Supported;
+    vision_params.tool_image_projection = ModelToolImageProjection::FollowUpUserMessage;
+    super::model_fixture::save_fixed(&runtime, "fixture", vision_params).await;
+    let session = runtime
+        .create_session(CreateSessionRequest::default())
+        .await
+        .unwrap()
+        .session
+        .session_id;
+
+    // 1. Sync open workbench app + push standard model_context (and verify stale generation is ignored).
+    runtime
+        .sync_session_ui_apps(SyncSessionUiAppsRequest {
+            session_id: session.clone(),
+            apps: vec![SessionUiAppEntry {
+                tab_id: "app:app-1".into(),
+                title: "Hibrush 工作台".into(),
+                origin: "hibrush".into(),
+                plugin_name: Some("hibrush".into()),
+                entry_id: Some("hibrush-studio".into()),
+                server_key: Some("hibrush-studio".into()),
+                tool_instance_id: Some("inst-1".into()),
+                active: true,
+                readable: true,
+                is_external: false,
+                generation: 2,
+                connection_state: SessionUiAppConnectionState::Connected,
+            }],
+        })
+        .await
+        .unwrap();
+
+    // Stale generation=1 must be ignored.
+    runtime
+        .update_ui_app_model_context(UpdateUiAppModelContextRequest {
+            session_id: session.clone(),
+            tab_id: "app:app-1".into(),
+            generation: 1,
+            content: None,
+            structured_content: Some([("stale".into(), json!(true))].into_iter().collect()),
+        })
+        .await
+        .unwrap();
+    // Fresh generation=2 must be stored.
+    runtime
+        .update_ui_app_model_context(UpdateUiAppModelContextRequest {
+            session_id: session.clone(),
+            tab_id: "app:app-1".into(),
+            generation: 2,
+            content: None,
+            structured_content: Some(
+                [("selected_tab".into(), json!("灵感瀑布流")), ("count".into(), json!(24))]
+                    .into_iter()
+                    .collect(),
+            ),
+        })
+        .await
+        .unwrap();
+
+    // Spawn mock desktop responder for UiAppInspectRequested (hold Weak so dropping runtime closes broadcast channel).
+    let mut events = runtime.subscribe_event_envelopes();
+    let rt_weak = Arc::downgrade(&runtime);
+    let responder = tokio::spawn(async move {
+        let mut inspect_count = 0usize;
+        while let Ok(envelope) = events.recv().await {
+            if let RuntimeEvent::UiAppInspectRequested {
+                request_id,
+                tab_id,
+                include_screenshot,
+                ..
+            } = envelope.event
+            {
+                inspect_count += 1;
+                assert_eq!(tab_id, "app:app-1");
+                assert_eq!(include_screenshot, Some(true));
+                if let Some(rt) = rt_weak.upgrade() {
+                    rt.respond_ui_app_inspect(RespondUiAppInspectRequest {
+                        request_id,
+                        status: UiAppInspectStatus::Ok,
+                        snapshot: Some(UiAppDomSnapshot {
+                            captured_at_ms: 1_700_000_000_000,
+                            loading: false,
+                            active_tabs: vec!["灵感瀑布流".into()],
+                            headings: vec!["Hibrush 灵感瀑布流".into()],
+                            forms: vec![UiAppDomFormField {
+                                label: "搜索".into(),
+                                field_type: "text".into(),
+                                value: "盲盒".into(),
+                                placeholder: None,
+                            }],
+                            visible_items: vec![UiAppDomItem {
+                                title: "1. 黑白事业愿景板".into(),
+                                detail: None,
+                                image_alt: Some("黑白事业愿景板".into()),
+                                image_src: Some("https://hibrush.logicstorm.cn/1.jpg".into()),
+                                in_viewport: true,
+                            }],
+                            summary_text: "Hibrush 灵感瀑布流 | 1. 黑白事业愿景板".into(),
+                            truncated: false,
+                        }),
+                        screenshot_media_type: Some("image/png".into()),
+                        screenshot_base64: Some("ZmFrZS1wbmctYnl0ZXM=".into()),
+                        error: None,
+                    })
+                    .await
+                    .unwrap();
+                }
+            }
+        }
+        inspect_count
+    });
+
+    // 2. Run 1: WORKBENCH_APPS_V1 injected into user turn (NOT system prompt) and tool reads both model_context + DOM snapshot.
+    let run_1 = runtime
+        .submit_started_input(SubmitInputRequest {
+            delivery: Default::default(),
+            session_id: session.clone(),
+            message: "看看右侧工作台".into(),
+            variant: AgentVariant::Build,
+            mode: SubmitInputMode::Normal,
+            attachment_ids: vec![],
+            quotes: vec![],
+            skill_name: None,
+            mcp_server_key: None,
+            idempotency_key: None,
+        })
+        .await
+        .unwrap()
+        .run;
+    assert_eq!(
+        wait_for_terminal(&runtime, &session, &run_1.run_id)
+            .await
+            .status,
+        RunStatus::Completed
+    );
+
+    let reqs_1 = model.take_requests();
+    assert_eq!(reqs_1.len(), 2);
+    // System prompt must stay cache-stable (no WORKBENCH_APPS_V1).
+    let sys_text = serde_json::to_string(&reqs_1[0].system).unwrap();
+    assert!(!sys_text.contains("WORKBENCH_APPS_V1"));
+    // User turn hidden InternalContext must contain WORKBENCH_APPS_V1 directory.
+    let conv_0 = serde_json::to_string(&reqs_1[0].conversation).unwrap();
+    assert!(conv_0.contains("WORKBENCH_APPS_V1"));
+    assert!(conv_0.contains("Hibrush 工作台"));
+    assert!(conv_0.contains("has_model_context=true"));
+    // Tool result on second model call must contain model_context, live DOM snapshot, and materialized screenshot image ref.
+    let conv_1 = serde_json::to_string(&reqs_1[1].conversation).unwrap();
+    assert!(conv_1.contains("灵感瀑布流"));
+    assert!(conv_1.contains("黑白事业愿景板"));
+    assert!(conv_1.contains(&format!("{}.png", "a".repeat(64))));
+    assert!(conv_1.contains("\\\"screenshot_status\\\":\\\"attached\\\"") || conv_1.contains("\"screenshot_status\":\"attached\""));
+    assert!(!conv_1.contains("\"stale\":true"));
+
+    // 3. Refresh to generation=3 + pause sharing (readable=false): must clear old model_context & block DOM inspect.
+    runtime
+        .sync_session_ui_apps(SyncSessionUiAppsRequest {
+            session_id: session.clone(),
+            apps: vec![SessionUiAppEntry {
+                tab_id: "app:app-1".into(),
+                title: "Hibrush 工作台".into(),
+                origin: "hibrush".into(),
+                plugin_name: Some("hibrush".into()),
+                entry_id: Some("hibrush-studio".into()),
+                server_key: Some("hibrush-studio".into()),
+                tool_instance_id: Some("inst-2".into()),
+                active: true,
+                readable: false,
+                is_external: false,
+                generation: 3,
+                connection_state: SessionUiAppConnectionState::Connected,
+            }],
+        })
+        .await
+        .unwrap();
+
+    let run_2 = runtime
+        .submit_started_input(SubmitInputRequest {
+            delivery: Default::default(),
+            session_id: session.clone(),
+            message: "再看一眼工作台".into(),
+            variant: AgentVariant::Build,
+            mode: SubmitInputMode::Normal,
+            attachment_ids: vec![],
+            quotes: vec![],
+            skill_name: None,
+            mcp_server_key: None,
+            idempotency_key: None,
+        })
+        .await
+        .unwrap()
+        .run;
+    assert_eq!(
+        wait_for_terminal(&runtime, &session, &run_2.run_id)
+            .await
+            .status,
+        RunStatus::Completed
+    );
+
+    let reqs_2 = model.take_requests();
+    let conv_2_after = serde_json::to_string(&reqs_2[1].conversation).unwrap();
+    assert!(
+        conv_2_after.contains("\\\"status\\\":\\\"unreadable\\\"")
+            || conv_2_after.contains("\"status\":\"unreadable\"")
+    );
+
+    drop(runtime);
+    // Inspect event must have fired ONLY once (blocked when readable=false).
+    assert_eq!(responder.await.unwrap(), 1);
+}
+
+#[tokio::test]
 async fn open_ui_app_emits_event_and_validates_target_and_arguments() {
     let mut auto_select_call = assistant_tool_call("open-app-auto", "open_ui_app");
     if let AssistantPart::ToolCall(call) = &mut auto_select_call.parts[0] {
@@ -1650,6 +1912,7 @@ async fn execute_plugin_reception_runs_multiple_turns_in_hidden_sandbox_and_clea
     let exposed_tools: Vec<&str> = requests[0].tools.iter().map(|d| d.name.as_str()).collect();
     assert!(!exposed_tools.contains(&"publish_card"));
     assert!(!exposed_tools.contains(&"open_ui_app"));
+    assert!(!exposed_tools.contains(&"read_ui_app_context"));
     assert!(!exposed_tools.contains(&"bash"));
     assert!(!exposed_tools.contains(&"read_file"));
 

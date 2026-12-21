@@ -26,6 +26,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.readable_on {
+  color: var(--ez-accent);
+}
+.readable_off {
+  color: var(--ez-text-muted);
+  opacity: 0.72;
+}
 .approval {
   padding: 16px;
   overflow-wrap: anywhere;

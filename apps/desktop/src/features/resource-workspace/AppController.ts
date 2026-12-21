@@ -1,9 +1,26 @@
 import { action, makeObservable, observable, observableRef, runInAction } from 'mobx';
 import type { RuntimeClient } from '../../runtime-client/RuntimeClient';
-import type { PluginUiCapability, ReadUiAppResult, UiAppScope } from '@ez-assistant/protocol';
+import type {
+  PluginUiCapability,
+  ReadUiAppResult,
+  SessionUiAppConnectionState,
+  UiAppDomSnapshot,
+  UiAppInspectStatus,
+  UiAppScope,
+} from '@ez-assistant/protocol';
 import type { AppPageSource } from '../mcp-apps';
+import type { AppModelContextUpdate } from '../mcp-apps/appConnection';
 import { type AppTarget, AppLinkEndpoint } from '../mcp-apps/appLinks';
 import { releaseAppToolPage, type AppToolPage } from '../mcp-apps/appTools';
+import type { CapturedRectImage } from '../../native-bridge/resourceBrowser';
+
+export type AppInspectOutcome = Readonly<{
+  status: UiAppInspectStatus;
+  snapshot?: UiAppDomSnapshot;
+  screenshot_media_type?: string;
+  screenshot_base64?: string;
+  error?: string;
+}>;
 
 /** 单标签的短期页面投影；恢复只保存入口，不保存参数、代码、关联或外部来源许可。 */
 export class AppController {
@@ -14,17 +31,24 @@ export class AppController {
   pending = false;
   capabilities: PluginUiCapability[] = [];
   tool_page: AppToolPage | undefined;
+  readable = true;
+  connection_state: SessionUiAppConnectionState = 'disconnected';
   #scope: UiAppScope = { type: 'draft' };
   #generation = 0;
   #identity = '';
   #request: AbortController | null = null;
   #endpoint: AppLinkEndpoint | null = null;
+  #inspector: (() => Promise<UiAppDomSnapshot>) | null = null;
+  #screenshot_capturer: (() => Promise<CapturedRectImage | null>) | null = null;
   readonly #waiters = new Set<(endpoint: AppLinkEndpoint | null) => void>();
+  readonly #ready_waiters = new Set<() => void>();
   constructor(
     readonly target: AppTarget,
     readonly instance_key: string | undefined,
     public arguments_value: Record<string, unknown>,
     private readonly getClient: () => RuntimeClient | null,
+    readonly tab_id = '',
+    private readonly onDirectoryChange?: () => void,
   ) {
     this.title = target.type === 'external' ? new URL(target.url).hostname : target.entry_id;
     makeObservable(this, {
@@ -35,9 +59,131 @@ export class AppController {
       pending: observable,
       capabilities: observableRef,
       tool_page: observableRef,
+      readable: observable,
+      connection_state: observable,
       load: action,
       disconnect: action,
+      setReadable: action,
+      toggleReadable: action,
+      setConnectionState: action,
     });
+  }
+  get generation(): number {
+    return this.#generation;
+  }
+  get scope(): UiAppScope {
+    return this.#scope;
+  }
+  setReadable(readable: boolean): void {
+    if (this.readable === readable) return;
+    this.readable = readable;
+    this.onDirectoryChange?.();
+  }
+  toggleReadable(): void {
+    this.setReadable(!this.readable);
+  }
+  setConnectionState(state: SessionUiAppConnectionState): void {
+    if (this.connection_state === state) return;
+    this.connection_state = state;
+    if (state !== 'connecting') {
+      for (const done of this.#ready_waiters) done();
+      this.#ready_waiters.clear();
+    }
+    this.onDirectoryChange?.();
+  }
+  setInspector(inspector: (() => Promise<UiAppDomSnapshot>) | null): void {
+    this.#inspector = inspector;
+  }
+  setScreenshotCapturer(capturer: (() => Promise<CapturedRectImage | null>) | null): void {
+    this.#screenshot_capturer = capturer;
+  }
+  reportModelContext(update: AppModelContextUpdate): void {
+    if (!this.readable || !this.tab_id || this.#scope.type !== 'session') return;
+    const client = this.getClient();
+    if (!client) return;
+    const generation = this.#generation;
+    void client
+      .command({
+        type: 'update_ui_app_model_context',
+        payload: {
+          session_id: this.#scope.session_id,
+          tab_id: this.tab_id,
+          generation,
+          content: update.content,
+          structured_content: update.structured_content,
+        },
+      })
+      .catch(() => undefined);
+  }
+  async inspectDom(options: Readonly<{ ready_wait_ms?: number; include_screenshot?: boolean }> | number = {}): Promise<AppInspectOutcome> {
+    const ready_wait_ms = typeof options === 'number' ? options : (options.ready_wait_ms ?? 2000);
+    const include_screenshot = typeof options === 'number' ? false : Boolean(options.include_screenshot);
+    if (!this.readable) return { status: 'unreadable' };
+    if (this.pending || this.connection_state === 'connecting') {
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          clearTimeout(timer);
+          this.#ready_waiters.delete(done);
+          resolve();
+        };
+        const timer = setTimeout(done, ready_wait_ms);
+        this.#ready_waiters.add(done);
+      });
+    }
+    if (!this.readable) return { status: 'unreadable' };
+    if (this.pending || this.connection_state === 'connecting') {
+      return { status: 'reloading', error: '工作台正在刷新加载中，请稍后重试。' };
+    }
+    const expected_generation = this.#generation;
+    const captureScreenshot = async (): Promise<CapturedRectImage | null> => {
+      if (!include_screenshot || !this.#screenshot_capturer) return null;
+      try {
+        return await this.#screenshot_capturer();
+      } catch {
+        return null;
+      }
+    };
+    if (this.target.type === 'external') {
+      if (!include_screenshot) {
+        return { status: 'unavailable', error: 'external_app' };
+      }
+      const shot = await captureScreenshot();
+      if (this.#generation !== expected_generation) {
+        return { status: 'reloading', error: '工作台在读取期间已刷新，请重试。' };
+      }
+      if (!this.readable) return { status: 'unreadable' };
+      if (shot) {
+        return {
+          status: 'ok',
+          screenshot_media_type: shot.media_type,
+          screenshot_base64: shot.base64,
+        };
+      }
+      return { status: 'unavailable', error: 'external_app' };
+    }
+    if (this.connection_state !== 'connected' || !this.#inspector) {
+      return { status: 'unavailable', error: this.error ?? '工作台当前未连接。' };
+    }
+    try {
+      const [snapshot, shot] = await Promise.all([this.#inspector(), captureScreenshot()]);
+      if (this.#generation !== expected_generation) {
+        return { status: 'reloading', error: '工作台在读取期间已刷新，请重试。' };
+      }
+      if (!this.readable) return { status: 'unreadable' };
+      return {
+        status: 'ok',
+        snapshot,
+        ...(shot ? { screenshot_media_type: shot.media_type, screenshot_base64: shot.base64 } : {}),
+      };
+    } catch (error: unknown) {
+      if (this.#generation !== expected_generation) {
+        return { status: 'reloading', error: '工作台在读取期间已刷新，请重试。' };
+      }
+      return {
+        status: 'error',
+        error: error instanceof Error ? error.message : '无法读取工作台页面内容。',
+      };
+    }
   }
   get origin(): string {
     if (this.target.type === 'external') return new URL(this.target.url).origin;
@@ -51,6 +197,8 @@ export class AppController {
     const client = this.getClient();
     if (!client) return;
     this.error = null;
+    this.connection_state = 'connecting';
+    this.onDirectoryChange?.();
     if (this.target.type === 'external') {
       if (!approve_external) return;
       this.capabilities = ['open-app', 'post-message', 'set-composer-draft'];
@@ -126,6 +274,7 @@ export class AppController {
       this.tool_page = result.tool_instance_id ? { client, instance_id: result.tool_instance_id } : undefined;
       this.source = { kind: 'resource', resource: result.resource, proxy_url: `${client.address}/ui/sandbox-proxy` };
     });
+    this.onDirectoryChange?.();
   }
   attach(endpoint: AppLinkEndpoint): void {
     this.#endpoint?.retire();
@@ -158,8 +307,14 @@ export class AppController {
     }
     this.source = null;
     this.icon_data_url = null;
+    this.#inspector = null;
+    this.#screenshot_capturer = null;
     if (this.tool_page) releaseAppToolPage(this.tool_page);
     this.tool_page = undefined;
     this.pending = false;
+    this.connection_state = 'disconnected';
+    for (const done of this.#ready_waiters) done();
+    this.#ready_waiters.clear();
+    this.onDirectoryChange?.();
   }
 }

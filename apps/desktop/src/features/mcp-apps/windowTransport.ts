@@ -5,6 +5,7 @@ type JSONRPCMessage = ReturnType<typeof JSONRPCMessageSchema.parse>;
 /** 只接收当前 Window 和指定有效来源；替代 SDK 会输出原始消息的通用 transport。 */
 export class AppWindowTransport {
   onrequest?: (request: { id: string | number; method: string; params?: Record<string, unknown> }) => boolean;
+  onresponse?: (response: { id: string | number; result?: unknown; error?: { code?: number; message?: string } }) => boolean;
   onmessage?: (message: JSONRPCMessage) => void;
   onerror?: (error: Error) => void;
   onclose?: () => void;
@@ -101,6 +102,10 @@ export class AppWindowTransport {
           this.#gesture_requests.add(id);
         }
         if (this.onrequest?.(message)) return;
+      } else if (!('method' in message) && 'id' in message) {
+        if (this.onresponse?.(message as { id: string | number; result?: unknown; error?: { code?: number; message?: string } })) {
+          return;
+        }
       }
       this.onmessage?.(message);
     } catch {

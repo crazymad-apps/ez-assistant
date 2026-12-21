@@ -3,7 +3,12 @@ import {
   type McpUiHostContext,
   type McpUiToolResultNotification,
 } from '@modelcontextprotocol/ext-apps/app-bridge';
-import type { McpUiResource, MessageCardSnapshot, SaveMessageCardSnapshotResult } from '@ez-assistant/protocol';
+import type {
+  McpUiResource,
+  MessageCardSnapshot,
+  SaveMessageCardSnapshotResult,
+  UiAppDomSnapshot,
+} from '@ez-assistant/protocol';
 import { AppWindowTransport } from './windowTransport';
 import type { AppLinkEndpoint } from './appLinks';
 import type { AppToolBridge } from './appTools';
@@ -32,6 +37,14 @@ export type CardInteractionBridge = Readonly<{
   cancel: () => Promise<{ resolved: boolean }>;
 }>;
 
+export type AppModelContextUpdate = Readonly<{
+  content?: Array<Record<string, unknown>>;
+  structured_content?: Record<string, unknown>;
+}>;
+
+const MODEL_CONTEXT_THROTTLE_MS = 350;
+const MAX_MODEL_CONTEXT_BYTES = 64 * 1024;
+
 /** 页面生命周期 owner；不持有 Runtime 权限、登录凭据或 MCP client。 */
 export class AppPageConnection {
   readonly frame = document.createElement('iframe');
@@ -42,6 +55,15 @@ export class AppPageConnection {
   #ready = false;
   #timeout: ReturnType<typeof setTimeout>;
   #initial_size_timer?: ReturnType<typeof setTimeout>;
+  #model_context_timer?: ReturnType<typeof setTimeout>;
+  #pending_model_context?: AppModelContextUpdate;
+  #last_model_context_json = '';
+  #inspect_seq = 0;
+  readonly #pending_inspects = new Map<
+    string,
+    { resolve: (snapshot: UiAppDomSnapshot) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }
+  >();
+  readonly #source_kind: AppPageSource['kind'];
 
   constructor(
     parent: HTMLElement,
@@ -56,7 +78,9 @@ export class AppPageConnection {
     initial_height?: number,
     private readonly interaction?: CardInteractionBridge,
     private readonly on_height_change?: (height: number) => void,
+    private readonly on_model_context?: (update: AppModelContextUpdate) => void,
   ) {
+    this.#source_kind = source.kind;
     const url = new URL(source.kind === 'resource' ? source.proxy_url : source.url);
     let origin = 'null';
     if (source.kind === 'external') {
@@ -100,6 +124,7 @@ export class AppPageConnection {
       { name: 'EZ Assistant', version: __APP_VERSION__ },
       {
         ...(tools ? { serverTools: {} } : {}),
+        ...(on_model_context ? { updateModelContext: { text: {}, image: {} } } : {}),
         ...(card || links || interaction ? {
             experimental: {
               'ez-assistant': {
@@ -119,6 +144,55 @@ export class AppPageConnection {
     if (tools) this.#bridge.oncalltool = (params, context) => {
       if (!this.#ready || this.#closed) throw new Error('应用未连接');
       return tools.call(params, context, this.#transport.consumeToolGesture(context.mcpReq.id));
+    };
+    if (on_model_context) {
+      this.#bridge.onupdatemodelcontext = async (params) => {
+        if (!this.#ready || this.#closed) return {};
+        const content = Array.isArray(params.content)
+          ? (params.content as Array<Record<string, unknown>>)
+          : undefined;
+        const structured_content =
+          params.structuredContent && typeof params.structuredContent === 'object' && !Array.isArray(params.structuredContent)
+            ? (params.structuredContent as Record<string, unknown>)
+            : undefined;
+        const update: AppModelContextUpdate = {
+          ...(content ? { content } : {}),
+          ...(structured_content ? { structured_content } : {}),
+        };
+        const encoded = JSON.stringify(update);
+        if (new TextEncoder().encode(encoded).length > MAX_MODEL_CONTEXT_BYTES) {
+          throw new Error('模型上下文超出大小限制');
+        }
+        this.#pending_model_context = update;
+        if (!this.#model_context_timer) {
+          this.#model_context_timer = setTimeout(() => {
+            this.#model_context_timer = undefined;
+            if (this.#closed || !this.#pending_model_context) return;
+            const latest_update = this.#pending_model_context;
+            this.#pending_model_context = undefined;
+            const latest_json = JSON.stringify(latest_update);
+            if (latest_json === this.#last_model_context_json) return;
+            this.#last_model_context_json = latest_json;
+            this.on_model_context?.(latest_update);
+          }, MODEL_CONTEXT_THROTTLE_MS);
+        }
+        return {};
+      };
+    }
+    this.#transport.onresponse = (response) => {
+      if (typeof response.id !== 'string') return false;
+      const pending = this.#pending_inspects.get(response.id);
+      if (!pending) return false;
+      this.#pending_inspects.delete(response.id);
+      clearTimeout(pending.timer);
+      if (response.error) {
+        pending.reject(new Error(response.error.message ?? 'inspect_failed'));
+      } else {
+        const result_obj = response.result as { snapshot?: UiAppDomSnapshot } | undefined;
+        if (result_obj?.snapshot) pending.resolve(result_obj.snapshot);
+        else pending.reject(new Error('invalid_inspect_snapshot'));
+      }
+      return true;
     };
     this.#transport.onrequest = (request) => {
       if (
@@ -273,6 +347,32 @@ export class AppPageConnection {
     if (!this.#closed) this.#bridge.setHostContext(context);
   }
 
+  inspectPage(timeout_ms = 2500): Promise<UiAppDomSnapshot> {
+    if (this.#closed || !this.#ready) {
+      return Promise.reject(new Error('page_not_ready'));
+    }
+    if (this.#source_kind !== 'resource') {
+      return Promise.reject(new Error('external_app'));
+    }
+    const id = `ez-inspect-${++this.#inspect_seq}`;
+    return new Promise<UiAppDomSnapshot>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.#pending_inspects.delete(id);
+        reject(new Error('inspect_timeout'));
+      }, timeout_ms);
+      this.#pending_inspects.set(id, { resolve, reject, timer });
+      void this.#transport
+        .send({ jsonrpc: '2.0', id, method: 'ez-assistant/inspect-page', params: {} } as Parameters<AppWindowTransport['send']>[0])
+        .catch((error: unknown) => {
+          const pending = this.#pending_inspects.get(id);
+          if (!pending) return;
+          this.#pending_inspects.delete(id);
+          clearTimeout(pending.timer);
+          pending.reject(error instanceof Error ? error : new Error('inspect_send_failed'));
+        });
+    });
+  }
+
   dispose(): void {
     if (this.#closed) return;
     this.#closed = true;
@@ -281,6 +381,14 @@ export class AppPageConnection {
     this.tools?.retire();
     clearTimeout(this.#timeout);
     clearTimeout(this.#initial_size_timer);
+    clearTimeout(this.#model_context_timer);
+    this.#model_context_timer = undefined;
+    this.#pending_model_context = undefined;
+    for (const [id, pending] of this.#pending_inspects) {
+      clearTimeout(pending.timer);
+      pending.reject(new Error('page_disposed'));
+      this.#pending_inspects.delete(id);
+    }
     this.frame.removeEventListener('load', this.#load);
     // 撤销本地端点不依赖页面答复；优雅 teardown 只给予通知机会，不能阻塞 owner 退出。
     if (this.#ready) void this.#bridge.teardownResource({}, { timeout: 300 }).catch(() => undefined);

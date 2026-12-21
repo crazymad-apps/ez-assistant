@@ -337,6 +337,9 @@ impl RuntimeToolAuthorizer {
         if invocation
             .facts::<crate::cards::UiAppAuthorizationFacts>()
             .is_some()
+            || invocation
+                .facts::<crate::runtime::ui_app_context::UiAppReadAuthorizationFacts>()
+                .is_some()
         {
             return ToolAuthorization::Allow;
         }

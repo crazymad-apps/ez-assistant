@@ -107,6 +107,9 @@ pub(super) fn allowed(request: &CommandRequest) -> bool {
         | ListUiApps
         | ReadUiApp(_)
         | UiTool(_)
+        | SyncSessionUiApps(_)
+        | UpdateUiAppModelContext(_)
+        | RespondUiAppInspect(_)
         | ListMessageCards(_)
         | MountMessageCard(_)
         | ReleaseMessageCard(_)
