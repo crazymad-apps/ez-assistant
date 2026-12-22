@@ -84,7 +84,7 @@ import { ResourceWorkspaceStore } from "../features/resource-workspace/ResourceW
 
 import { FeedbackCenterStore } from "../features/feedback-center/FeedbackCenterStore";
 import { FeedbackStore } from "../features/feedback/FeedbackStore";
-import { NotificationStore, PendingNotificationStore, resolveNotificationContent, type NotificationTarget } from "../features/notifications";
+import { ActivityInboxStore, NotificationStore, PendingNotificationStore, resolveNotificationContent, type NotificationTarget } from "../features/notifications";
 
 type BackgroundRunEvent = Extract<RuntimeEvent, { type: "background_run_changed" | "background_run_ended" }>;
 
@@ -103,6 +103,38 @@ export class RootStore {
     selectedSession: () => this.navigation.selected_session_id,
     title: (id) => this.projection.sessionSummary(id)?.title,
     feedback: this.feedback,
+  });
+  readonly activity_inbox = new ActivityInboxStore({
+    isViewing: (destination) => {
+      if (typeof document !== "undefined" && (document.visibilityState !== "visible" || !document.hasFocus())) {
+        return false;
+      }
+      if (this.settings.is_open || this.assistants.settings || this.activity_inbox.schedules_open) {
+        return false;
+      }
+      if (destination.type === "collaboration_session") {
+        if (this.assistants.mode !== "collaboration") return false;
+        const device = this.notificationDevice(destination.scope);
+        if (device === undefined) return false;
+        return (this.navigation.target_device ?? null) === (device ?? null)
+          && this.navigation.selected_session_id === destination.target.owner.session_id;
+      }
+      if (this.assistants.mode !== "assistant") return false;
+      if (destination.type === "assistant") {
+        return !this.assistants.selected_group && this.assistants.selected === destination.assistant_id;
+      }
+      return this.assistants.selected_group === destination.group_id;
+    },
+    sessionSummary: (scope, session_id) => {
+      const device = this.notificationDevice(scope);
+      if (device === undefined) return undefined;
+      const projection = device ? this.network.contexts.get(device)?.projection : this.local_projection;
+      return projection?.sessionSummary(session_id);
+    },
+    isHiddenSession: (session_id) => session_id.startsWith("scheduled_session_") || this.isEphemeralSideChat(session_id),
+    assistantName: (assistant_id) => this.assistants.items.find((item) => item.assistant_id === assistant_id)?.name,
+    assistantMuted: (assistant_id) => this.assistants.items.find((item) => item.assistant_id === assistant_id)?.notifications_muted === true,
+    groupName: (group_id) => this.assistants.groups.find(group_id)?.name,
   });
   readonly local_connection = new ConnectionStore();
   readonly local_composer_quotes = new ComposerQuoteStore();
@@ -195,17 +227,19 @@ export class RootStore {
   #feedback_disposer: IReactionDisposer;
   #history_edit_selection_disposer: IReactionDisposer;
   #device_navigation_disposer: IReactionDisposer;
+  #activity_inbox_read_disposer: IReactionDisposer;
   #feedback_navigator_disposer: () => void;
 
   constructor(private readonly target_options: Readonly<{ target_kind?: "local" | "remote"; target_address?: string; restore_resources?: boolean; flush_application_preferences?: () => Promise<void> }> = {}) {
     this.#local_runtime = new RuntimeLifecycleCoordinator({
       on_event: (event) => {
         this.notifications.ingest(event, this.notificationScopeFor(this.#local_runtime.client));
+        this.activity_inbox.ingestEvent(this.notificationScopeFor(this.#local_runtime.client), event, this.#local_runtime.client, true);
         const source = this.#local_runtime.client;
         const scope = this.notificationScopeFor(source);
         const change = event.event;
-        // 联系人往来只在接待记录中查看，不弹系统通知。
-        if (source && scope && change.type === "assistant_chat_changed" && !change.contact_id) {
+        // 联系人往来只在接待记录中查看，不弹系统通知；显式 silent 消息不弹系统通知。
+        if (source && scope && change.type === "assistant_chat_changed" && !change.contact_id && !change.silent) {
           const { assistant_id, sequence } = change;
           void this.notifications.publishScoped(JSON.stringify([scope,"assistant",assistant_id,sequence]), scope, async () => {
             const page = await source.command({type:"get_assistant_chat", payload:{assistant_id, before_sequence:sequence+1, limit:1}});
@@ -223,6 +257,43 @@ export class RootStore {
             if (scope !== this.notificationScopeFor(this.local_runtime_client)) return;
             await this.assistants.list();
             if (this.assistants.items.some(i => i.assistant_id === assistant_id)) this.assistants.select(assistant_id);
+          });
+        }
+        // Agent 主动发出 important 级别通知时，同步推送系统通知，点击直达对应助理或协作会话。
+        if (
+          source &&
+          scope &&
+          change.type === "agent_notification" &&
+          change.action === "notify" &&
+          change.level === "important"
+        ) {
+          const notice = change;
+          const key = JSON.stringify([scope, "agent_notice", notice.dedup_key, event.sequence]);
+          void this.notifications.publishScoped(key, scope, async () => {
+            const fallback_title =
+              notice.mode === "assistant" && notice.assistant_id
+                ? (this.assistants.items.find((i) => i.assistant_id === notice.assistant_id)?.name ?? "助理提醒")
+                : (notice.session_id ? this.local_projection.sessionSummary(notice.session_id)?.title : undefined) ?? "Moki 提醒";
+            return {
+              title: notice.title?.trim() || fallback_title,
+              body: (notice.summary?.trim() || "有新的重要提醒").slice(0, 180),
+            };
+          }, async () => {
+            await this.notifications.platform.focus();
+            if (scope !== this.notificationScopeFor(this.local_runtime_client)) return;
+            if (notice.mode === "assistant" && notice.assistant_id) {
+              await this.assistants.list();
+              if (this.assistants.items.some((i) => i.assistant_id === notice.assistant_id)) {
+                this.assistants.select(notice.assistant_id);
+              }
+            } else if (notice.session_id) {
+              await this.openNotificationTarget({
+                kind: "turn",
+                scope,
+                owner: { type: "main_session", session_id: notice.session_id },
+                run_id: notice.dedup_key,
+              });
+            }
           });
         }
         this.history_edit.observe(event, this.#local_runtime.client);
@@ -287,6 +358,7 @@ export class RootStore {
       (device, event) => {
         const source = this.network.contexts.get(device)?.runtime.client ?? null;
         this.notifications.ingest(event, this.notificationScopeFor(source));
+        this.activity_inbox.ingestEvent(this.notificationScopeFor(source), event, source, false);
         this.history_edit.observe(event, source);
         this.#publishRuntimeEvent(source, event.event);
         if (event.event.type === "ui_app_open_requested") {
@@ -420,6 +492,34 @@ export class RootStore {
       },
       refresh_application: () => this.#local_runtime.loadApplication(),
     });
+    this.#activity_inbox_read_disposer = reaction(
+      () => ({
+        mode: this.assistants.mode,
+        device: this.navigation.target_device,
+        session_id: this.navigation.selected_session_id,
+        assistant_id: this.assistants.selected,
+        group_id: this.assistants.selected_group,
+        settings_open: this.settings.is_open,
+        assistant_settings: Boolean(this.assistants.settings),
+        schedules_open: this.activity_inbox.schedules_open,
+      }),
+      (state) => {
+        if (state.settings_open || state.assistant_settings || state.schedules_open) return;
+        if (state.mode === "collaboration" && state.session_id) {
+          const client = state.device ? this.network.contexts.get(state.device)?.runtime.client ?? null : this.#local_runtime.client;
+          const scope = this.notificationScopeFor(client);
+          if (scope) {
+            this.activity_inbox.markDestinationRead({ type: "collaboration_session", scope, session_id: state.session_id });
+          }
+        } else if (state.mode === "assistant") {
+          if (state.group_id) {
+            this.activity_inbox.markDestinationRead({ type: "assistant_group", group_id: state.group_id });
+          } else if (state.assistant_id) {
+            this.activity_inbox.markDestinationRead({ type: "assistant", assistant_id: state.assistant_id });
+          }
+        }
+      },
+    );
     this.memory_settings = new MemorySettingsStore({
       get_client: () => this.#local_runtime.client,
     });
@@ -987,6 +1087,67 @@ export class RootStore {
     if (this.#disposed) return null;
     const clients = [this.#local_runtime.client, ...[...this.network.contexts.values()].map((context) => context.runtime.client)];
     return clients.find((client) => this.notificationScopeFor(client) === scope) ?? null;
+  }
+
+  async openActivityNotification(id: string): Promise<boolean> {
+    const item = this.activity_inbox.items.find((entry) => entry.id === id);
+    if (!item) return false;
+    this.activity_inbox.markRead(id);
+    const { destination } = item;
+    if (destination.type === "collaboration_session") {
+      // 纵深防线：绝不允许通过协作通知误打开助理内部 controller 会话；若命中则改切入真正的助理模式。
+      const client = this.notificationClient(destination.scope);
+      if (client) {
+        const check = await client.command({
+          type: "get_session",
+          payload: { session_id: destination.target.owner.session_id },
+        }).catch(() => null);
+        const session = check?.payload.session;
+        if (session && (session.role === "controller" || Boolean(session.proxy))) {
+          await this.assistants.list();
+          const matched = this.assistants.items.find((entry) => entry.name === session.title);
+          if (matched) {
+            this.settings.close();
+            this.assistants.select(matched.assistant_id);
+            this.activity_inbox.markDestinationRead({ type: "assistant", assistant_id: matched.assistant_id });
+            this.activity_inbox.bumpNavigationRevision();
+            return true;
+          }
+          return false;
+        }
+      }
+      const opened = await this.openNotificationTarget(destination.target);
+      if (opened) {
+        this.activity_inbox.markDestinationRead({
+          type: "collaboration_session",
+          scope: destination.scope,
+          session_id: destination.target.owner.session_id,
+        });
+        this.activity_inbox.bumpNavigationRevision();
+      }
+      return opened;
+    }
+    this.settings.close();
+    if (destination.type === "assistant") {
+      await this.assistants.list();
+      if (!this.assistants.items.some((entry) => entry.assistant_id === destination.assistant_id)) {
+        this.showInteractionError("该助理已不存在或已删除。");
+        return false;
+      }
+      this.assistants.select(destination.assistant_id);
+      this.activity_inbox.markDestinationRead({ type: "assistant", assistant_id: destination.assistant_id });
+      this.activity_inbox.bumpNavigationRevision();
+      return true;
+    }
+    await this.assistants.groups.list();
+    if (!this.assistants.groups.find(destination.group_id)) {
+      this.showInteractionError("该助理群聊已解散。");
+      return false;
+    }
+    this.assistants.selectGroup(destination.group_id);
+    this.activity_inbox.markDestinationRead({ type: "assistant_group", group_id: destination.group_id });
+    this.activity_inbox.bumpNavigationRevision();
+    return true;
   }
 
   async openNotificationTarget(target: NotificationTarget): Promise<boolean> {
@@ -2540,6 +2701,8 @@ export class RootStore {
     this.history_edit.dispose();
     this.#pending_notifications_disposer();
     this.pending_notifications.dispose();
+    this.#activity_inbox_read_disposer();
+    this.activity_inbox.dispose();
     this.#feedback_disposer();
     this.#device_navigation_disposer();
     this.#feedback_navigator_disposer();

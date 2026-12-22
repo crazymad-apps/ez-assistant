@@ -340,6 +340,9 @@ impl RuntimeToolAuthorizer {
             || invocation
                 .facts::<crate::runtime::ui_app_context::UiAppReadAuthorizationFacts>()
                 .is_some()
+            || invocation
+                .facts::<crate::runtime::agent_notification::AgentNotificationAuthorizationFacts>()
+                .is_some()
         {
             return ToolAuthorization::Allow;
         }

@@ -15,6 +15,7 @@ import { randomUuid } from '../../platform/randomUuid';
 import { GroupStore } from './GroupStore';
 import { AssistantDebugStore } from './AssistantDebug/AssistantDebugStore';
 import { AssistantDebugSwitch } from './AssistantDebug/AssistantDebugSwitch';
+import { AssistantStatusStore } from './AssistantStatus/AssistantStatusStore';
 
 export type AssistantSettingsTarget = { kind: 'create'; agent?: CustomAgentSelection } | { kind: 'edit'; id: string };
 export type AssistantDialog =
@@ -120,6 +121,8 @@ export class AssistantStore {
   /** v0.37.1 开发者开关与调试图谱；开关关闭时调试页不显示。 */
   readonly debug_switch = new AssistantDebugSwitch();
   readonly debug = new AssistantDebugStore(() => this.client);
+  /** 助理实时工作状态（空闲 / 工作中 / 异常）投影，驱动顶栏三态指示灯与工作说明。 */
+  readonly status = new AssistantStatusStore(() => this.client);
   /** 中栏显示选中助理的调试图谱；切换助理时跟随，离开助理私聊时关闭。 */
   debug_open = false;
   navigation_revision = 0;
@@ -139,6 +142,8 @@ export class AssistantStore {
   subscription_revisions: Record<string, number> = {};
   /** 右侧栏请求聊天区定位到某条消息；聊天区处理后清除。 */
   jump_request: { assistant_id: string; message_id: string; revision: number } | null = null;
+  /** 聊天区或状态面板请求打开右侧栏模型选择器；右侧栏处理后清除。 */
+  model_picker_request: { assistant_id: string; revision: number } | null = null;
   #transfers = new Map<string, AbortController>();
   #older_reads = new Map<string, Promise<void>>();
   #list_read = 0;
@@ -150,7 +155,7 @@ export class AssistantStore {
   ) {
     makeAutoObservable(
       this,
-      { client: observableRef, items: observableShallow, dialog: observableRef, settings: observableRef, pending_leave: observableRef, navigation: false, save: false, groups: false, debug_switch: false, debug: false },
+      { client: observableRef, items: observableShallow, dialog: observableRef, settings: observableRef, pending_leave: observableRef, navigation: false, save: false, groups: false, debug_switch: false, debug: false, status: false },
       { autoBind: true },
     );
   }
@@ -248,6 +253,17 @@ export class AssistantStore {
   clearJump(revision: number) {
     if (this.jump_request?.revision === revision) this.jump_request = null;
   }
+  /** 打开右侧栏并聚焦弹出指定助理的模型选择器。 */
+  requestModelPicker(assistant_id: string) {
+    this.setPanelOpen(true);
+    this.model_picker_request = {
+      assistant_id,
+      revision: (this.model_picker_request?.revision ?? 0) + 1,
+    };
+  }
+  clearModelPickerRequest(revision: number) {
+    if (this.model_picker_request?.revision === revision) this.model_picker_request = null;
+  }
   /** 打开选中助理的调试图谱。 */
   openDebug() {
     if (!this.selected || !this.debug_switch.enabled) return;
@@ -325,6 +341,7 @@ export class AssistantStore {
     this.groups.connect(client, changed);
     if (!client) return;
     if (changed && this.debug.assistant_id) void this.debug.refresh();
+    if (changed && this.status.assistant_id) void this.status.refresh();
     for (const [id, chat] of this.chats) {
       void this.refresh(id, false, true);
       void this.retryChat(id, chat, client);
@@ -347,6 +364,7 @@ export class AssistantStore {
     this.dialog = null;
     this.closeSettings();
     this.closeDebug();
+    this.status.dispose();
     this.groups.dispose();
     this.#older_reads.clear();
     this.#typing_events.clear();
@@ -466,6 +484,7 @@ export class AssistantStore {
   observe(event: RuntimeEvent) {
     this.groups.observe(event);
     this.debug.observe(event);
+    this.status.observe(event);
     if (
       (event.type === 'assistant_typing' || event.type === 'assistant_chat_changed') &&
       event.contact_id

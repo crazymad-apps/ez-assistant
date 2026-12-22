@@ -45,6 +45,109 @@
   }
 }
 
+.flame_wrap {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 36px;
+  height: 17px;
+  opacity: 0;
+  pointer-events: none;
+  transform-origin: 0 0;
+  will-change: transform, opacity;
+  transition: opacity 0.16s ease;
+
+  &[data-active="true"] {
+    opacity: 0.88;
+  }
+
+  &[data-turn-burst="true"] .flame_svg {
+    filter: drop-shadow(0 0 4px rgba(255, 146, 56, 0.5)) brightness(1.08);
+  }
+}
+
+.flame_svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  filter: drop-shadow(0 1px 3px rgba(255, 138, 61, 0.32));
+  transition: filter 0.12s ease;
+}
+
+.flame_outer {
+  transform-origin: 0px 0px;
+  animation: moki-flame-flicker-outer 0.2s ease-in-out infinite alternate;
+}
+
+.flame_mid {
+  transform-origin: 0px 0px;
+  animation: moki-flame-flicker-mid 0.15s ease-in-out infinite alternate;
+}
+
+.flame_core {
+  transform-origin: 0px 0px;
+  animation: moki-flame-flicker-core 0.13s ease-in-out infinite alternate;
+}
+
+.flame_spark_1 {
+  animation: moki-flame-spark 0.46s linear infinite;
+}
+
+.flame_spark_2 {
+  animation: moki-flame-spark 0.54s linear infinite 0.16s;
+}
+
+.flame_spark_3 {
+  animation: moki-flame-spark 0.4s linear infinite 0.28s;
+}
+
+@keyframes moki-flame-flicker-outer {
+  0% {
+    transform: scaleX(0.94) scaleY(0.95) skewX(-3deg);
+    opacity: 0.82;
+  }
+  100% {
+    transform: scaleX(1.06) scaleY(1.06) skewX(3deg);
+    opacity: 0.96;
+  }
+}
+
+@keyframes moki-flame-flicker-mid {
+  0% {
+    transform: scaleX(1.05) scaleY(0.94) skewX(3deg);
+  }
+  100% {
+    transform: scaleX(0.93) scaleY(1.07) skewX(-3deg);
+  }
+}
+
+@keyframes moki-flame-flicker-core {
+  0% {
+    transform: scale(0.94, 0.96);
+    opacity: 0.85;
+  }
+  100% {
+    transform: scale(1.06, 1.05);
+    opacity: 1;
+  }
+}
+
+@keyframes moki-flame-spark {
+  0% {
+    transform: translate(0px, 0px) scale(1);
+    opacity: 0.85;
+  }
+  65% {
+    transform: translate(-16px, -4px) scale(0.7);
+    opacity: 0.52;
+  }
+  100% {
+    transform: translate(-26px, -8px) scale(0.15);
+    opacity: 0;
+  }
+}
+
 .rig_svg {
   display: block;
   width: 100%;

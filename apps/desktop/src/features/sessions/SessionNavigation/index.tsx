@@ -3,6 +3,7 @@ import { getAppBrand } from "../../../brand";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../../../components/DropdownMenu";
 import { Icon } from "../../../components/Icon";
 import { InlineIconButton } from "../../../components/InlineIconButton";
+import { ActivityNotificationBell } from "../../notifications";
 import { useRootStore } from "../../../stores/RootStoreContext";
 import styles from "./index.module.scss";
 
@@ -39,5 +40,6 @@ export const SessionNavigation = observer(function SessionNavigation({ sidebar_o
         {recent.length === 0 && <span className={styles.recent_empty}>暂无会话</span>}
       </DropdownMenuContent>
     </DropdownMenu></>}
+    <ActivityNotificationBell className={styles.icon_button} />
   </nav>;
 });

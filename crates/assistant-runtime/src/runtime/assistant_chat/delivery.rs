@@ -138,6 +138,7 @@ impl AssistantRuntime {
                         assistant_id: id.clone(),
                         sequence: message.sequence,
                         contact_id: message.contact_id.clone(),
+                        silent: false,
                     });
                 }
             }
@@ -169,6 +170,7 @@ impl AssistantRuntime {
                 assistant_id: id.clone(),
                 sequence: latest.sequence,
                 contact_id: contact,
+                silent: false,
             });
         }
         Ok(())
