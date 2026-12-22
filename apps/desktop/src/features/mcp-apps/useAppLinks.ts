@@ -40,6 +40,7 @@ export function useAppLinks(
         !group.closing &&
         !workspace.shutting_down &&
         workspace.groups.get(group.scope_key) === group,
+      (text, active, signal) => root.requestAppSendMessage(workspace, group.scope_key, text, active, signal),
     );
   }, [workspace, group, scope, capability_key, source, root, revision, client]);
   useEffect(() => () => endpoint?.retire(), [endpoint]);

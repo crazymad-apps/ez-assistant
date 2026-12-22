@@ -51,6 +51,10 @@ export class AppWindowTransport {
     return this.#gesture_requests.delete(`${typeof id}:${String(id)}`);
   }
 
+  consumeRequestGesture(id: string | number): boolean {
+    return this.#gesture_requests.delete(`${typeof id}:${String(id)}`);
+  }
+
   async close(): Promise<void> {
     if (this.#closed) return;
     this.#closed = true;
@@ -98,7 +102,12 @@ export class AppWindowTransport {
           return;
         }
         this.#pending.add(id);
-        if (message.method === 'tools/call' && user_gesture) {
+        if (
+          (message.method === 'tools/call' ||
+            message.method === 'ez-assistant/send-message' ||
+            message.method === 'ui/message') &&
+          user_gesture
+        ) {
           this.#gesture_requests.add(id);
         }
         if (this.onrequest?.(message)) return;

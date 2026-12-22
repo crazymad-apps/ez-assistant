@@ -2571,7 +2571,7 @@ export type PluginSoftwareFieldSnapshot = { name: string, display_name: string, 
 
 export type PluginUi = { entries: Array<PluginUiEntry>, };
 
-export type PluginUiCapability = "save-snapshot" | "open-app" | "post-message" | "set-composer-draft" | "call-tool";
+export type PluginUiCapability = "save-snapshot" | "open-app" | "post-message" | "set-composer-draft" | "send-message" | "call-tool";
 
 /**
  * format_version=2 的入口声明；只有按声明用途挂载的实例才能协商已实现能力。

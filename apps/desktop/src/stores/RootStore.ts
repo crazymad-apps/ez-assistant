@@ -57,6 +57,7 @@ import {
 import { RuntimeClientError, type RuntimeClient } from "../runtime-client/RuntimeClient";
 import type { RuntimeBootstrap } from "../native-bridge/runtimeBootstrap";
 import { NetworkDevicesStore } from "./NetworkDevicesStore";
+import { APP_SEND_COOLDOWN_MS, APP_SEND_DUPLICATE_WINDOW_MS, type AppSendMessageResult } from "../features/mcp-apps/appLinks";
 import { ConnectionStore } from "./ConnectionStore";
 import { ComposerQuoteStore } from "./ComposerQuoteStore";
 import { ConversationNavigationStore } from "./ConversationNavigationStore";
@@ -172,12 +173,77 @@ export class RootStore {
     | { device: string | null; mode: "edit"; workspace_id: WorkspaceId }
   > | null = null;
   composer_pending = false;
+  readonly #app_send_in_flight = new Set<string>();
+  readonly #app_send_recent = new Map<string, { at: number; text: string }>();
   app_composer_handler: { resources: ResourceWorkspaceStore; scope: string; request: (text: string, active: () => boolean, signal: AbortSignal) => Promise<void> } | null = null;
   async requestAppComposerDraft(resources: ResourceWorkspaceStore, scope: string, text: string, active: () => boolean, signal: AbortSignal): Promise<void> {
     const current = () => active() && !this.composer_pending && !this.reading_projection.is_stale && this.reading_resources === resources && this.reading_scope === scope;
     const handler = this.app_composer_handler;
     if (!current() || !handler || handler.resources !== resources || handler.scope !== scope) throw new Error("请先回到来源会话的输入框");
     await handler.request(text,current,signal);
+  }
+  async requestAppSendMessage(
+    resources: ResourceWorkspaceStore,
+    scope: string,
+    text: string,
+    active: () => boolean,
+    signal: AbortSignal,
+  ): Promise<AppSendMessageResult> {
+    const trimmed = text.trim();
+    if (!trimmed) throw new Error("消息内容不能为空");
+    const current = () =>
+      active()
+      && !signal.aborted
+      && !this.reading_projection.is_stale
+      && this.reading_resources === resources
+      && this.reading_scope === scope
+      && this.reading_connection.state === "connected";
+    if (!current()) throw new Error("请先回到来源会话并保持连接可用后再发送");
+    if (this.#app_send_in_flight.has(scope) || this.composer_pending) {
+      return { sent: false, debounced: true, reason: "in_flight" };
+    }
+    const now = Date.now();
+    const recent = this.#app_send_recent.get(scope);
+    if (recent && now - recent.at < APP_SEND_COOLDOWN_MS) {
+      return { sent: false, debounced: true, reason: "cooldown" };
+    }
+    if (recent && recent.text === trimmed && now - recent.at < APP_SEND_DUPLICATE_WINDOW_MS) {
+      return { sent: false, debounced: true, reason: "duplicate" };
+    }
+    this.#app_send_in_flight.add(scope);
+    this.#app_send_recent.set(scope, { at: now, text: trimmed });
+    try {
+      if (scope.startsWith("session:")) {
+        const session_id = scope.slice(8);
+        const summary = this.reading_projection.sessionSummary(session_id);
+        const variant = summary?.current_variant ?? "build";
+        const queued = Boolean(summary?.active_run_id);
+        const ok = await this.submitInput(session_id, trimmed, variant);
+        if (!ok) {
+          this.#app_send_recent.delete(scope);
+          throw new Error(this.interaction_error ?? "消息发送失败，请重试");
+        }
+        return { sent: true, queued };
+      }
+      if (scope.startsWith("draft:")) {
+        const draft_key = this.navigation.selected_draft_key;
+        if (!draft_key || scope !== `draft:${draft_key}`) {
+          throw new Error("请先回到来源会话草稿后再发送");
+        }
+        const ok = await this.materializeNewSessionDraft(draft_key, trimmed);
+        if (!ok) {
+          this.#app_send_recent.delete(scope);
+          throw new Error(this.interaction_error ?? "新会话发送失败，请重试");
+        }
+        return { sent: true, queued: false };
+      }
+      throw new Error("当前页面未绑定到可发送的会话");
+    } catch (error) {
+      this.#app_send_recent.delete(scope);
+      throw error;
+    } finally {
+      this.#app_send_in_flight.delete(scope);
+    }
   }
 
   interaction_error: string | null = null;
@@ -1487,9 +1553,10 @@ export class RootStore {
     return true;
   }
 
-  async materializeNewSessionDraft(key: NewSessionDraftKey): Promise<boolean> {
+  async materializeNewSessionDraft(key: NewSessionDraftKey, override_text?: string): Promise<boolean> {
     this.transient_focus.clear();
     const draft = this.new_session_drafts.get(key);
+    const effective_text = override_text ?? draft?.text ?? "";
     if (
       !draft
       || this.navigation.selected_draft_key !== key
@@ -1502,7 +1569,7 @@ export class RootStore {
       this.interaction_error = "当前 Runtime 不支持新会话首次发送，请重启或完成应用更新。";
       return false;
     }
-    if (!draft.text.trim() && draft.attachments.length === 0 && draft.quotes.length === 0) {
+    if (!effective_text.trim() && draft.attachments.length === 0 && draft.quotes.length === 0) {
       return false;
     }
     const previous_attempt = draft.materialization_attempt;
@@ -1546,7 +1613,7 @@ export class RootStore {
             }
           }
         }
-        const manifest = previous_attempt ?? materializationManifest(draft);
+        const manifest = previous_attempt ?? materializationManifest(draft, override_text);
         active_attempt = manifest;
         if (!previous_attempt) this.new_session_drafts.beginMaterialization(key, manifest);
         if (!sameOwner() || this.new_session_drafts.get(key)?.materialization_attempt !== manifest) return false;
@@ -2874,7 +2941,7 @@ export class RootStore {
   }
 }
 
-function materializationManifest(draft: NewSessionDraft): SessionMaterializationManifest {
+function materializationManifest(draft: NewSessionDraft, override_text?: string): SessionMaterializationManifest {
   return {
     idempotency_key: createOperationId("new-session"),
     ...(draft.workspace_id ? { workspace_id: draft.workspace_id } : {}),
@@ -2882,7 +2949,7 @@ function materializationManifest(draft: NewSessionDraft): SessionMaterialization
     ...(draft.reasoning_effort ? { reasoning_effort: draft.reasoning_effort } : {}),
     variant: draft.variant,
     approval_mode: draft.approval_mode,
-    message: draft.text,
+    message: override_text ?? draft.text,
     mode: draft.goal_armed ? "start_goal" : "normal",
     attachments: draft.attachments.map((attachment) => ({
       selection_key: attachment.selection_id,
