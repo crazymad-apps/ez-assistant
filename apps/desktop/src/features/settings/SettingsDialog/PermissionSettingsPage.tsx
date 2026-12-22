@@ -23,6 +23,10 @@ import {
 } from "../../../components/SelectionPopover";
 import { SettingsPageContainer } from "./SettingsPageContainer";
 import { SessionActionDialog } from "../../sessions/SessionActionDialog";
+import {
+  exportDestructiveAuditsJson,
+  listDestructiveAudits,
+} from "../../mcp-apps/destructiveAudit";
 import styles from "./index.module.scss";
 
 type MatcherType = "general" | "file" | "shell" | "mcp";
@@ -275,6 +279,50 @@ export const PermissionSettingsPage = observer(function PermissionSettingsPage(p
             {mcp_always_grants.length === 0 && (
               <p className={styles.permission_empty}>
                 当前没有「始终允许」的 MCP 服务。当应用请求调用工具时，可在弹窗中选择「始终允许」以跨会话免确认。
+              </p>
+            )}
+          </div>
+          <div className={styles.permission_summary} style={{ marginTop: 18 }}>
+            <div>
+              <strong>高危动作授权审计日志</strong>
+              <span data-status={listDestructiveAudits().length > 0 ? "ready" : "empty"}>
+                {listDestructiveAudits().length} 条
+              </span>
+            </div>
+            {listDestructiveAudits().length > 0 && (
+              <button
+                onClick={() => {
+                  const blob = new Blob([exportDestructiveAuditsJson()], { type: "application/json;charset=utf-8" });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement("a");
+                  a.href = url;
+                  a.download = `moki-audit-${new Date().toISOString().slice(0, 10)}.json`;
+                  document.body.appendChild(a);
+                  a.click();
+                  a.remove();
+                  setTimeout(() => URL.revokeObjectURL(url), 1000);
+                }}
+                type="button"
+              >
+                导出 JSON
+              </button>
+            )}
+          </div>
+          <div className={styles.permission_rule_list}>
+            {listDestructiveAudits().slice(0, 20).map((entry) => (
+              <article className={styles.permission_grant_row} key={entry.id}>
+                <span className={styles.permission_effect} data-effect={entry.decision === "deny" ? "deny" : "allow"}>
+                  {entry.decision}
+                </span>
+                <div>
+                  <strong>{entry.app_title}</strong>
+                  <small>{entry.timestamp.replace("T", " ").slice(0, 19)} · {entry.scope} · {entry.summary}</small>
+                </div>
+              </article>
+            ))}
+            {listDestructiveAudits().length === 0 && (
+              <p className={styles.permission_empty}>
+                暂无应用工具或高危动作授权记录。
               </p>
             )}
           </div>

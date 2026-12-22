@@ -349,7 +349,13 @@ export const PluginSettingsPage = observer(function PluginSettingsPage(props: Re
           {selected.sha256 && <>
           <label className={styles.toggle}><Checkbox checked={selected.enabled} disabled={busy} onChange={(event) => void mutate(selected, { type: "set_enabled", enabled: event.target.checked })} />整体启用</label>
           <section><h4>包内能力</h4><p>技能：{selected.skills.join("、") || "无"}</p><div>MCP：{selected.mcp.length === 0 ? "无" : selected.mcp.map((key) => <Button key={key} disabled={busy} onClick={() => void openMcp(key)}>{key}</Button>)}</div></section>
-          <section><h4>配置参数</h4>{selected.configuration.length === 0 && <p>无需参数</p>}{selected.configuration.map((field) => <PluginSettingField key={`${selected.name}:${field.name}`} label={field.label} is_set={field.is_set} secret={field.secret} busy={busy} onDirtyChange={dirty => parameterDirty(`parameter:${field.name}`, dirty)} onSave={(value) => mutate(selected, { type: "set_parameter", name: field.name, value })} />)}</section>
+          <section><h4>配置参数</h4>{selected.configuration.length === 0 && (
+            <p>
+              {selected.mcp.length > 0
+                ? "配置项已收敛至插件右侧工作台（无需在此填写平铺参数），请在会话中打开该插件工作台的「设置」面板进行可视化配置。"
+                : "无需参数"}
+            </p>
+          )}{selected.configuration.map((field) => <PluginSettingField key={`${selected.name}:${field.name}`} label={field.label} is_set={field.is_set} secret={field.secret} busy={busy} onDirtyChange={dirty => parameterDirty(`parameter:${field.name}`, dirty)} onSave={(value) => mutate(selected, { type: "set_parameter", name: field.name, value })} />)}</section>
           <section><h4>外部软件路径</h4>{selected.external_software.length === 0 && <p>无需外部软件</p>}{selected.external_software.map((field) => {
             const status_text = field.configured_path
               ? `已设置：${field.configured_path}`
