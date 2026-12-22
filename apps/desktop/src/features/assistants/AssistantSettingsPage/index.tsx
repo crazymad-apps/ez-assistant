@@ -16,6 +16,7 @@ import { Button } from '../../../components/Button';
 import { Checkbox } from '../../../components/Checkbox';
 import { Icon } from '../../../components/Icon';
 import { TextInput } from '../../../components/TextInput';
+import { randomUuid } from '../../../platform/randomUuid';
 import { MemorySettingsStore } from '../../../stores/MemorySettingsStore';
 import { useRootStore } from '../../../stores/RootStoreContext';
 import { SelectionPopover, type SelectionOption } from '../../../components/SelectionPopover';
@@ -110,7 +111,7 @@ export const AssistantSettingsPage = observer(function AssistantSettingsPage({
   const [catalog_error, setCatalogError] = useState('');
   const [loading_catalog, setLoadingCatalog] = useState(Boolean(client));
   const [reload, setReload] = useState(0);
-  const key = useRef(crypto.randomUUID());
+  const key = useRef(randomUuid());
   const current = useRef(true);
   useEffect(() => {
     current.current = true;

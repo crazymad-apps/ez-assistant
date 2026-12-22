@@ -2,6 +2,7 @@ import { priorityLabel } from "./draft";
 import { action, makeObservable, observable, observableRef, runInAction } from "mobx";
 import type { McpConfigurationMutation, McpConfigurationSnapshot, McpServerDraft, McpManagedServerTestDraft, McpServerSnapshot, PreviewMcpImportResult, TestMcpServerResult } from "@ez-assistant/protocol";
 import type { RuntimeClient } from "../../../../runtime-client/RuntimeClient";
+import { randomUuid } from "../../../../platform/randomUuid";
 
 /** MCP 设置的请求与反馈归属；不保存工具目录、连接或权限的权威状态。 */
 export class McpSettingsStore {
@@ -99,7 +100,7 @@ export class McpSettingsStore {
     const client = this.getClient();
     if (!client || this.testing) return;
     const owner = this.#owner;
-    const test = { id: crypto.randomUUID(), client };
+    const test = { id: randomUuid(), client };
     this.#test = test;
     this.testing = true;
     this.test_result = null;

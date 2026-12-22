@@ -5,6 +5,7 @@ import { Button } from '../../components/Button';
 import { Checkbox } from '../../components/Checkbox';
 import { Dialog } from '../../components/Dialog';
 import { TextInput } from '../../components/TextInput';
+import { randomUuid } from '../../platform/randomUuid';
 import { useRootStore } from '../../stores/RootStoreContext';
 import { failureMessage } from './AssistantStore';
 import styles from './assistant.module.scss';
@@ -21,7 +22,7 @@ export const CreateGroupDialog = observer(function CreateGroupDialog() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   // 重试沿用同一个请求键，避免网络抖动建出两个群。
-  const key = useRef(crypto.randomUUID());
+  const key = useRef(randomUuid());
   const ready = members.length >= MIN_GROUP_ASSISTANTS && !!client && !busy;
   async function create() {
     if (!client || !ready) return;

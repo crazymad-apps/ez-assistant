@@ -10,6 +10,7 @@ import { Icon } from "../../../components/Icon";
 import { InlineIconButton } from "../../../components/InlineIconButton";
 import type { ClientResources } from "../../../runtime-client/ClientResources";
 import { isCommandOutcomeUnknown, RuntimeClientError, type RuntimeClient } from "../../../runtime-client/RuntimeClient";
+import { randomUuid } from "../../../platform/randomUuid";
 import { useRootStore } from "../../../stores/RootStoreContext";
 import { DevicePicker } from "../../runtime-access/DevicePicker";
 import { errorText, executionStatus, planStatus, ruleLabel, scheduledTime } from "./display";
@@ -224,7 +225,7 @@ function ScheduleWorkspace(props: Readonly<{
   }
 
   function runNow(id: string) {
-    const key = manual_key.current?.schedule_id === id ? manual_key.current.key : crypto.randomUUID();
+    const key = manual_key.current?.schedule_id === id ? manual_key.current.key : randomUuid();
     manual_key.current = { schedule_id: id, key };
     void mutate("run", async () => {
       const { payload: result } = await client.command({

@@ -2,6 +2,7 @@ import { action, makeObservable, observable, runInAction } from "mobx";
 import type { FeedbackResponse, FeedbackSupport, FeedbackTargetKind, SubmittedFeedback, SubmittedFeedbackPage, SubmittedFeedbackStatus, SubmitFeedbackRequest } from "@ez-assistant/protocol";
 import { getDesktopPlatform } from "../../native-bridge/desktopLifecycle";
 import type { RuntimeClient } from "../../runtime-client/RuntimeClient";
+import { randomUuid } from "../../platform/randomUuid";
 import { clientEnvironment, contentOf, emptyDraft, failures, type Draft } from "./model";
 
 type Dependencies = { client: () => RuntimeClient | null; scope: () => string | null };
@@ -90,7 +91,7 @@ export class FeedbackCenterStore {
     if (this.content_bytes > 12 * 1024) { runInAction(() => { this.message = failures.too_large; }); return Promise.resolve(); }
     if (this.unknown && !this.checked) return Promise.resolve();
     if (!this.frozen || JSON.stringify(content) !== JSON.stringify(this.frozen.content)) {
-      runInAction(() => { this.frozen = { submission_id: crypto.randomUUID(), content, client: this.environment }; });
+      runInAction(() => { this.frozen = { submission_id: randomUuid(), content, client: this.environment }; });
     }
     const request = this.frozen!;
     return this.#run(async (client, valid, signal) => {

@@ -6,6 +6,7 @@ import type {
   UserMessageMcpEdit, UserMessageSkillEdit,
 } from "@ez-assistant/protocol";
 import { isCommandOutcomeUnknown, RuntimeClientError, type RuntimeClient } from "../runtime-client/RuntimeClient";
+import { randomUuid } from "../platform/randomUuid";
 import type { ClientResources } from "../runtime-client/ClientResources";
 import type { ComposerAttachment } from "./NewSessionDraftStore";
 import type { RootStore } from "./RootStore";
@@ -204,7 +205,7 @@ export class HistoryEditStore {
       if (draft) this.#release(draft);
       runInAction(() => {
         this.#drafts.set(key, {
-          key: crypto.randomUUID(), message_id, basis, initial: basis,
+          key: randomUuid(), message_id, basis, initial: basis,
           observed_sequence: snapshot.observed_sequence, instance_id: client.instance_id, source_client: client,
           text: basis.message.text, variant: basis.variant, attachments, quotes: basis.message.quotes,
           skill_edit: { type: "retain" }, mcp_edit: { type: "retain" },
@@ -334,7 +335,7 @@ export class HistoryEditStore {
       message: draft.text, variant: draft.variant, attachment_ids: [...attachment_ids],
       quotes: [...draft.quotes], skill_edit: draft.skill_edit, mcp_edit: draft.mcp_edit,
       expected_generation: draft.basis.generation, expected_message_count: draft.basis.message_count,
-      idempotency_key: crypto.randomUUID(),
+      idempotency_key: randomUuid(),
     } };
     await this.#send(key, current, attempt, client);
   }

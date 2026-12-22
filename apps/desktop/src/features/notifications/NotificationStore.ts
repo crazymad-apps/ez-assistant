@@ -2,6 +2,7 @@ import { action, makeObservable, observable, observableRef, runInAction } from '
 import type { RuntimeEventEnvelope } from '@ez-assistant/protocol';
 import { getAppBrand } from '../../brand';
 import { createNotificationPlatform } from '../../native-bridge/systemNotifications';
+import { randomUuid } from '../../platform/randomUuid';
 import { deliverOnce } from './delivery';
 import {
   notificationFromEvent,
@@ -222,7 +223,7 @@ export class NotificationStore {
         // 发送前读取真实窗口焦点；前台收到的事项已消费，失焦后不补发。
         if (!active() || await this.platform.isFocused() || !active()) return;
         const close = await this.platform.show(
-          crypto.randomUUID(),
+          randomUuid(),
           content.title,
           content.body,
           () => {
@@ -282,7 +283,7 @@ export class NotificationStore {
         return;
       }
       const close = await this.platform.show(
-        crypto.randomUUID(),
+        randomUuid(),
         `${getAppBrand().title} 测试通知`,
         '点击返回应用。',
         () => {

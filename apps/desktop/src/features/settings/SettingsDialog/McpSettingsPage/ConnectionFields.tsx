@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { SelectionPopover, type SelectionOption } from "../../../../components/SelectionPopover";
 import type { McpFieldChange, McpSecretChange } from "@ez-assistant/protocol";
+import { randomUuid } from "../../../../platform/randomUuid";
 import styles from "./index.module.scss";
 
 export function ConnectionField(props: Readonly<{ label: string; change: McpFieldChange<string>; onChange: (change: McpFieldChange<string>) => void; removable?: boolean }>) {
@@ -58,7 +59,7 @@ export function SecretFields(props: Readonly<{ rows: readonly SecretRow[]; onCha
       }} type="button">{row.change.mode === "remove" ? "恢复保持" : "移除"}</button>
       {props.managed && row.existing && <button disabled={!props.managed.canReset} onClick={() => props.managed?.onReset(row.name)} type="button">恢复默认 {row.name}</button>}
     </div>)}
-    <button onClick={() => props.onChange([...props.rows, { id: crypto.randomUUID(), name: "", change: { mode: "replace", value: "" }, existing: false }])} type="button">添加{props.label}</button>
+    <button onClick={() => props.onChange([...props.rows, { id: randomUuid(), name: "", change: { mode: "replace", value: "" }, existing: false }])} type="button">添加{props.label}</button>
   </fieldset>;
 }
 

@@ -29,6 +29,7 @@ import type {
   AssistantChannelCommandResult,
 } from "@ez-assistant/protocol";
 import type { RuntimeBootstrap } from "../native-bridge/runtimeBootstrap";
+import { randomUuid } from "../platform/randomUuid";
 
 type RuntimeCommandResponse = {
   readonly request_id: string;
@@ -91,7 +92,7 @@ export type RuntimeEventConnection = {
 };
 
 export class RuntimeClient {
-  readonly ui_client_instance_id = crypto.randomUUID();
+  readonly ui_client_instance_id = randomUuid();
   readonly login_context: string | null;
   readonly instance_id: string;
   readonly capabilities: RuntimeHostCapabilities;
@@ -559,9 +560,7 @@ function dispatchFrame(frame: string, listener: RuntimeEventListener): void {
 }
 
 function createRequestId(): string {
-  return typeof crypto.randomUUID === "function"
-    ? crypto.randomUUID()
-    : `desktop-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  return randomUuid();
 }
 
 // 与 F02 业务准入保持一致；本机控制在各自入口独立拒绝。

@@ -1,4 +1,5 @@
 import type { PluginUiCapability, UiAppTarget } from '@ez-assistant/protocol';
+import { randomUuid } from '../../platform/randomUuid';
 
 export type AppTarget = UiAppTarget | Readonly<{ type: 'external'; url: string }>;
 export type AppOpenRequest = Readonly<{ target: AppTarget; arguments: Record<string, unknown>; instance_key?: string }>;
@@ -44,7 +45,7 @@ export class AppLinkEndpoint {
     await this.ready();
     if (!this.live || !this.#notify) return;
     await this.#notify('ez-assistant/notifications/link-opened', {
-      handle: crypto.randomUUID(),
+      handle: randomUuid(),
       arguments: arguments_value,
     });
   }
@@ -66,7 +67,7 @@ export class AppLinkEndpoint {
       await peer.ready();
       if (!this.live || !peer.live || peer === this || this.#links.size >= 32 || peer.#links.size >= 32)
         throw new Error('应用关联不可用');
-      const handle = crypto.randomUUID();
+      const handle = randomUuid();
       this.#links.set(handle, peer);
       peer.#links.set(handle, this);
       try {

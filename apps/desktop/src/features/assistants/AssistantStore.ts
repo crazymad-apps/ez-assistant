@@ -11,6 +11,7 @@ import type {
 } from '@ez-assistant/protocol';
 import type { NavigationStore } from '../../stores/NavigationStore';
 import type { RuntimeClient } from '../../runtime-client/RuntimeClient';
+import { randomUuid } from '../../platform/randomUuid';
 import { GroupStore } from './GroupStore';
 import { AssistantDebugStore } from './AssistantDebug/AssistantDebugStore';
 import { AssistantDebugSwitch } from './AssistantDebug/AssistantDebugSwitch';
@@ -535,7 +536,7 @@ export class AssistantStore {
     }
   }
 
-  async upload(id: string, file: File, key: string = crypto.randomUUID(), kind: DraftFile['kind'] = 'file', offset?: number) {
+  async upload(id: string, file: File, key: string = randomUuid(), kind: DraftFile['kind'] = 'file', offset?: number) {
     const client = this.client;
     if (!client) return;
     const chat = this.chat(id);
@@ -587,7 +588,7 @@ export class AssistantStore {
       assistant_id: id,
       parts,
       reply_to_message_id: chat.quote?.message_id,
-      idempotency_key: crypto.randomUUID(),
+      idempotency_key: randomUuid(),
     };
     const pending = { request, files, originals: chat.files.map((f) => f.file), time: Date.now(), error: null };
     chat.pending.push(pending);
