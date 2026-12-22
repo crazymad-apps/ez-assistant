@@ -103,6 +103,7 @@ enum PreviewKind {
     Text,
     Image,
     Pdf,
+    Model3d,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -1280,6 +1281,66 @@ fn preview_from_bytes(
             data_base64: Some(STANDARD.encode(bytes)),
         });
     }
+    if is_glb(&bytes) {
+        return Ok(AttachmentPreview {
+            kind: PreviewKind::Model3d,
+            media_type: "model/gltf-binary".to_owned(),
+            size_bytes,
+            text: None,
+            data_url: None,
+            data_base64: Some(STANDARD.encode(bytes)),
+        });
+    }
+    if media_type.starts_with("model/") {
+        if media_type.starts_with("model/stl") && is_binary_stl(&bytes) {
+            return Ok(AttachmentPreview {
+                kind: PreviewKind::Model3d,
+                media_type,
+                size_bytes,
+                text: None,
+                data_url: None,
+                data_base64: Some(STANDARD.encode(bytes)),
+            });
+        }
+        if media_type.starts_with("model/gltf-binary") {
+            return Err(error(
+                NativeResourceErrorCode::ResourceNotPreviewable,
+                "GLB 文件头无效，无法预览。",
+            ));
+        }
+        if !bytes.contains(&0) {
+            if size_bytes <= MAX_TEXT_PREVIEW_BYTES {
+                let text = String::from_utf8(bytes).map_err(|_| {
+                    error(
+                        NativeResourceErrorCode::ResourceNotPreviewable,
+                        "文件不是有效的 UTF-8 文本。",
+                    )
+                })?;
+                return Ok(AttachmentPreview {
+                    kind: PreviewKind::Text,
+                    media_type,
+                    size_bytes,
+                    text: Some(text),
+                    data_url: None,
+                    data_base64: None,
+                });
+            }
+            if std::str::from_utf8(&bytes).is_ok() {
+                return Ok(AttachmentPreview {
+                    kind: PreviewKind::Model3d,
+                    media_type,
+                    size_bytes,
+                    text: None,
+                    data_url: None,
+                    data_base64: Some(STANDARD.encode(bytes)),
+                });
+            }
+        }
+        return Err(error(
+            NativeResourceErrorCode::ResourceNotPreviewable,
+            "该 3D 模型格式暂不支持应用内预览。",
+        ));
+    }
     if media_type.starts_with("text/") || media_type.starts_with("application/json") {
         let text = String::from_utf8(bytes).map_err(|_| {
             error(
@@ -1385,6 +1446,44 @@ async fn preview_local_path(path: &Path) -> Result<LocalResourcePreview, NativeR
             text: None,
             data_base64: Some(STANDARD.encode(bytes)),
         });
+    }
+    if is_glb(&bytes) {
+        return Ok(LocalResourcePreview {
+            kind: PreviewKind::Model3d,
+            media_type: "model/gltf-binary".to_owned(),
+            size_bytes: bytes.len() as u64,
+            text: None,
+            data_base64: Some(STANDARD.encode(bytes)),
+        });
+    }
+    if extension_media_type.starts_with("model/") {
+        if extension_media_type == "model/stl" && is_binary_stl(&bytes) {
+            return Ok(LocalResourcePreview {
+                kind: PreviewKind::Model3d,
+                media_type: extension_media_type,
+                size_bytes: bytes.len() as u64,
+                text: None,
+                data_base64: Some(STANDARD.encode(bytes)),
+            });
+        }
+        if extension_media_type == "model/gltf-binary" {
+            return Err(error(
+                NativeResourceErrorCode::ResourceNotPreviewable,
+                "GLB 文件头无效，无法预览。",
+            ));
+        }
+        if bytes.len() as u64 > MAX_TEXT_PREVIEW_BYTES
+            && !bytes.contains(&0)
+            && std::str::from_utf8(&bytes).is_ok()
+        {
+            return Ok(LocalResourcePreview {
+                kind: PreviewKind::Model3d,
+                media_type: extension_media_type,
+                size_bytes: bytes.len() as u64,
+                text: None,
+                data_base64: Some(STANDARD.encode(bytes)),
+            });
+        }
     }
     if bytes.len() as u64 > MAX_TEXT_PREVIEW_BYTES {
         return Err(error(
@@ -2203,11 +2302,15 @@ fn media_type_from_name(name: &str) -> &'static str {
         .as_deref()
     {
         Some(
-            "txt" | "md" | "csv" | "log" | "rs" | "ts" | "tsx" | "js" | "jsx" | "css" | "scss"
-            | "html" | "xml" | "toml" | "yaml" | "yml",
+            "txt" | "md" | "csv" | "tsv" | "log" | "rs" | "ts" | "tsx" | "js" | "jsx" | "css"
+            | "scss" | "html" | "htm" | "svg" | "xml" | "toml" | "yaml" | "yml",
         ) => "text/plain",
         Some("json") => "application/json",
         Some("pdf") => "application/pdf",
+        Some("glb") => "model/gltf-binary",
+        Some("gltf") => "model/gltf+json",
+        Some("stl") => "model/stl",
+        Some("obj") => "model/obj",
         _ => "application/octet-stream",
     }
 }
@@ -2216,6 +2319,26 @@ fn is_pdf(bytes: &[u8]) -> bool {
     bytes
         .get(..bytes.len().min(1_024))
         .is_some_and(|header| header.windows(5).any(|window| window == b"%PDF-"))
+}
+
+fn is_glb(bytes: &[u8]) -> bool {
+    bytes.len() >= 12 && &bytes[..4] == b"glTF"
+}
+
+fn is_binary_stl(bytes: &[u8]) -> bool {
+    if bytes.len() < 84 {
+        return false;
+    }
+    let tri_count = u32::from_le_bytes([bytes[80], bytes[81], bytes[82], bytes[83]]) as u64;
+    let expected = 84_u64.saturating_add(tri_count.saturating_mul(50));
+    if expected != bytes.len() as u64 {
+        return false;
+    }
+    let looks_ascii = bytes.starts_with(b"solid")
+        && !bytes.contains(&0)
+        && std::str::from_utf8(bytes)
+            .is_ok_and(|text| text.contains("facet normal") && text.contains("endsolid"));
+    !looks_ascii
 }
 
 async fn get_attachment(
@@ -2631,6 +2754,27 @@ mod tests {
             oversized.code,
             NativeResourceErrorCode::ResourceTooLarge
         ));
+
+        let mut binary_stl = vec![0u8; 80];
+        binary_stl.extend_from_slice(&1u32.to_le_bytes());
+        binary_stl.extend_from_slice(&[0u8; 50]);
+        let stl_path = directory.path().join("bracket.stl");
+        fs::write(&stl_path, &binary_stl).expect("binary stl fixture");
+        let stl = preview_local_path(&stl_path).await.expect("binary stl preview");
+        assert!(matches!(stl.kind, PreviewKind::Model3d));
+        assert_eq!(stl.media_type, "model/stl");
+        assert_eq!(stl.data_base64.as_deref(), Some(STANDARD.encode(&binary_stl).as_str()));
+
+        let mut glb_bytes = Vec::new();
+        glb_bytes.extend_from_slice(b"glTF");
+        glb_bytes.extend_from_slice(&2u32.to_le_bytes());
+        glb_bytes.extend_from_slice(&12u32.to_le_bytes());
+        let glb_path = directory.path().join("robot.glb");
+        fs::write(&glb_path, &glb_bytes).expect("glb fixture");
+        let glb = preview_local_path(&glb_path).await.expect("glb preview");
+        assert!(matches!(glb.kind, PreviewKind::Model3d));
+        assert_eq!(glb.media_type, "model/gltf-binary");
+        assert_eq!(glb.data_base64.as_deref(), Some(STANDARD.encode(&glb_bytes).as_str()));
     }
 
     #[test]

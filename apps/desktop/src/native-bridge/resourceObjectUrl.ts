@@ -35,10 +35,22 @@ export function isSpreadsheetPreview(name_or_path: string, text: string | null |
   return /\.(?:csv|tsv)$/i.test(clean);
 }
 
+export function extractHtmlPreviewTitle(html: string, fallback: string): string {
+  const match = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const raw = match?.[1]?.replace(/\s+/g, " ").trim();
+  if (!raw) return fallback;
+  return raw.length > 40 ? `${raw.slice(0, 40)}…` : raw;
+}
+
 export function isModel3DPreview(name_or_path: string, text: string | null | undefined): text is string {
   if (typeof text !== "string" || !text.trim()) return false;
   const clean = name_or_path.split(/[?#]/, 1)[0] ?? name_or_path;
-  return /\.(?:stl|obj)$/i.test(clean);
+  return /\.(?:stl|obj|gltf)$/i.test(clean);
+}
+
+export function isModel3DFileName(name_or_path: string): boolean {
+  const clean = name_or_path.split(/[?#]/, 1)[0] ?? name_or_path;
+  return /\.(?:stl|obj|glb|gltf)$/i.test(clean);
 }
 
 export function sanitizeSvgMarkup(raw: string): string {

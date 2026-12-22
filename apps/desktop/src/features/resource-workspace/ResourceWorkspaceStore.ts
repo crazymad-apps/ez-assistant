@@ -18,6 +18,7 @@ import type {
   ToolFileReference,
 } from "@ez-assistant/protocol";
 import { registerLocalFileUri, type RegisteredLocalResource } from "../../native-bridge/nativeResource";
+import { extractHtmlPreviewTitle } from "../../native-bridge/resourceObjectUrl";
 import { localFileUri, resourceIdentity, savedResourcePage, type ResourceWorkspaceSnapshot, type SavedResourceTab } from "./resourceWorkspaceSnapshot";
 
 export type ResourceScopeKey = string;
@@ -62,6 +63,7 @@ export type ResourceTab =
   | Readonly<{ type: "markdown"; resource: ResourceHandle }>
   | Readonly<{ type: "image"; resource: ResourceHandle }>
   | Readonly<{ type: "pdf"; resource: ResourceHandle }>
+  | Readonly<{ type: "html_preview"; tabId: string; title: string; html: string }>
   | Readonly<{ type: "app"; appId: string }>
   | Readonly<{ type: "browser"; browserId: string }>
   | Readonly<{ type: "terminal"; terminalId: string }>
@@ -107,6 +109,7 @@ export class ResourceWorkspaceStore {
   #next_desktop_id = 1;
   #next_new_tab_id = 1;
   #next_side_chat_id = 1;
+  #next_html_preview_id = 1;
   #restoring = false;
   #generation = 0;
   #next_terminal_id = 1;
@@ -130,6 +133,7 @@ export class ResourceWorkspaceStore {
       browser_error: observable,
       openNewTab: action,
       openSideChat: action,
+      openHtmlPreview: action,
       openBrowser: action,
       openApp: action,
       openTerminal: action,
@@ -251,6 +255,27 @@ export class ResourceWorkspaceStore {
       this.openTab(next_tab, owner);
     }
     return controller;
+  }
+
+  openHtmlPreview(scope_key: ResourceScopeKey, html: string, fallback_title = "HTML 预览"): string | null {
+    if (this.shutting_down) return null;
+    const group = this.ensureGroup(scope_key);
+    if (group.closing || this.groups.get(group.scope_key) !== group) return null;
+    const existing = group.tabs.find((tab) => tab.type === "html_preview" && tab.html === html);
+    if (existing) {
+      const key = resourceTabKey(existing);
+      if (group === this.active_group) this.activateTab(key);
+      else {
+        group.active_tab_key = key;
+        group.focused_tab_key = key;
+      }
+      return key;
+    }
+    const tabId = `html-preview-${this.#next_html_preview_id++}`;
+    const title = extractHtmlPreviewTitle(html, fallback_title);
+    const tab: ResourceTab = { type: "html_preview", tabId, title, html };
+    this.openTab(tab, group);
+    return resourceTabKey(tab);
   }
 
   openDesktop(device: string, name: string, can_control = false): void {
@@ -517,7 +542,7 @@ export class ResourceWorkspaceStore {
       active_desktop: this.active_tab.type === "desktop" ? this.desktops.get(this.active_tab.desktopId)?.device ?? null : null,
       groups: [...this.groups.values()].filter((group) => group.tabs.length > 1 || group.scope_key === this.current_scope_key).map((group) => {
         const persistable = group.tabs.filter((tab) => {
-          if (tab.type === "desktop" || tab.type === "new_tab") return false;
+          if (tab.type === "desktop" || tab.type === "new_tab" || tab.type === "html_preview") return false;
           if (tab.type === "side_chat") {
             const side_chat = this.side_chats.get(tab.tabId);
             return Boolean(side_chat && !side_chat.ephemeral && side_chat.session_id);
@@ -959,6 +984,7 @@ export function resourceTabKey(tab: ResourceTab): string {
     case "markdown":
     case "image":
     case "pdf": return `resource:${tab.resource.resource_key}`;
+    case "html_preview": return `html-preview:${tab.tabId}`;
     case "app": return `app:${tab.appId}`;
     case "browser": return `browser:${tab.browserId}`;
     case "terminal": return `terminal:${tab.terminalId}`;
@@ -982,12 +1008,13 @@ function resourceType(display_name: string): "text" | "markdown" | "image" | "pd
 }
 
 export function isPreviewableResource(display_name: string, media_type?: string | null): boolean {
-  if (media_type?.startsWith("image/") || media_type?.startsWith("text/")) return true;
+  if (media_type?.startsWith("image/") || media_type?.startsWith("text/") || media_type?.startsWith("model/")) return true;
   if (media_type?.startsWith("application/pdf")) return true;
   if (media_type && ["application/json", "application/xml", "application/yaml", "application/toml"].includes(media_type)) return true;
   const extension = display_name.toLocaleLowerCase().split(".").at(-1) ?? "";
   return [
     "md", "markdown", "mdown", "mkd", "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "avif", "pdf",
+    "stl", "obj", "glb", "gltf",
     "txt", "log", "json", "jsonl", "xml", "yaml", "yml", "toml", "ini", "conf", "csv", "tsv",
     "js", "jsx", "ts", "tsx", "css", "scss", "less", "html", "htm", "svg", "rs", "swift", "py",
     "go", "java", "kt", "kts", "c", "h", "cc", "cpp", "hpp", "cs", "rb", "php", "sh", "zsh",
@@ -1005,6 +1032,7 @@ export function resourceTabTitle(tab: ResourceTab): string {
     case "markdown":
     case "image":
     case "pdf": return tab.resource.display_name;
+    case "html_preview": return tab.title;
     case "app": return "应用";
     case "browser": return "浏览器";
     case "terminal": return "终端";

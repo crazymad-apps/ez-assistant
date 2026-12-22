@@ -140,6 +140,7 @@ pub enum SessionResourcePreviewKind {
     Text,
     Image,
     Pdf,
+    Model3d,
 }
 
 /// Host 返回给受信任 Desktop 桥的有界预览；图片与 PDF 正文使用 base64，WebView 不接触物理路径。

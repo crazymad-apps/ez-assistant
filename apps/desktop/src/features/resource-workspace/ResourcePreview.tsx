@@ -413,6 +413,7 @@ export const ResourcePreview = observer(function ResourcePreview(props: Readonly
           props.on_open_local_resource,
           (message) => setActionError(message),
           showLinkedResourceMenu, files, openHost, theme, svg_mode,
+          () => setFullscreen(false),
         ) : null}
       </div>
       {props.active !== false && context_menu && (
@@ -565,12 +566,22 @@ function renderPreview(
   open_host: (path: string) => void,
   theme: ThemePreset,
   svg_mode: "preview" | "source",
+  on_exit_fullscreen: () => void,
 ) {
   if (preview.kind === "pdf" && "data_base64" in preview && preview.data_base64) {
     return <PdfViewer base64={preview.data_base64} title={`${tab.resource.display_name} PDF 预览`} />;
   }
   if (tab.type === "pdf") {
     return <p className={styles.resource_state}>文件内容不是受支持的 PDF。</p>;
+  }
+  if (preview.kind === "model3d" && "data_base64" in preview && preview.data_base64) {
+    return (
+      <Model3DViewer
+        base64={preview.data_base64}
+        filename={tab.resource.display_name}
+        media_type={preview.media_type}
+      />
+    );
   }
   if (preview.kind === "image") {
     return <ImageViewer
@@ -602,13 +613,13 @@ function renderPreview(
     />;
   }
   if (isHtmlPreview(tab.resource.display_name, preview.text) && svg_mode === "preview") {
-    return <HtmlPreview html={preview.text} title={`${tab.resource.display_name} HTML 预览`} />;
+    return <HtmlPreview html={preview.text} on_escape={on_exit_fullscreen} title={`${tab.resource.display_name} HTML 预览`} />;
   }
   if (isSpreadsheetPreview(tab.resource.display_name, preview.text) && svg_mode === "preview") {
     return <SpreadsheetViewer filename={tab.resource.display_name} text={preview.text} />;
   }
   if (isModel3DPreview(tab.resource.display_name, preview.text) && svg_mode === "preview") {
-    return <Model3DViewer filename={tab.resource.display_name} text={preview.text} />;
+    return <Model3DViewer filename={tab.resource.display_name} media_type={preview.media_type} text={preview.text} />;
   }
   if (tab.type === "markdown") {
     const source = tab.resource.source;

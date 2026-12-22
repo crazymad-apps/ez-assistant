@@ -32,7 +32,7 @@ export type AttachmentSelection = Readonly<{
 }>;
 
 export type AttachmentPreview = Readonly<{
-  kind: "text" | "image" | "pdf";
+  kind: "text" | "image" | "pdf" | "model3d";
   media_type: string;
   size_bytes: number;
   text: string | null;
@@ -47,7 +47,7 @@ export type RegisteredLocalResource = Readonly<{
 }>;
 
 export type LocalResourcePreview = Readonly<{
-  kind: "text" | "image" | "pdf";
+  kind: "text" | "image" | "pdf" | "model3d";
   media_type: string;
   size_bytes: number;
   text: string | null;

@@ -310,6 +310,41 @@ pub(super) fn is_generated(name: &str) -> bool {
     GENERATED.contains(&name)
 }
 
+fn model3d_media_type(path: &Path) -> Option<&'static str> {
+    match path
+        .extension()
+        .and_then(std::ffi::OsStr::to_str)
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("glb") => Some("model/gltf-binary"),
+        Some("gltf") => Some("model/gltf+json"),
+        Some("stl") => Some("model/stl"),
+        Some("obj") => Some("model/obj"),
+        _ => None,
+    }
+}
+
+fn is_glb_header(bytes: &[u8]) -> bool {
+    bytes.len() >= 12 && &bytes[..4] == b"glTF"
+}
+
+fn is_binary_stl(bytes: &[u8]) -> bool {
+    if bytes.len() < 84 {
+        return false;
+    }
+    let tri_count = u32::from_le_bytes([bytes[80], bytes[81], bytes[82], bytes[83]]) as u64;
+    let expected = 84_u64.saturating_add(tri_count.saturating_mul(50));
+    if expected != bytes.len() as u64 {
+        return false;
+    }
+    let looks_ascii = bytes.starts_with(b"solid")
+        && !bytes.contains(&0)
+        && std::str::from_utf8(bytes)
+            .is_ok_and(|text| text.contains("facet normal") && text.contains("endsolid"));
+    !looks_ascii
+}
+
 /// 读取预算约束真实读取量，不依赖开始时的 metadata；使用同一个句柄嗅探和读取，避免路径替换。
 pub(super) fn preview(path: &Path) -> Result<PreviewSessionResourceFileResult, RuntimeErrorInfo> {
     let mut file = open_resolved(path, false)?;
@@ -324,9 +359,11 @@ pub(super) fn preview(path: &Path) -> Result<PreviewSessionResourceFileResult, R
         "image/png" | "image/jpeg" | "image/gif" | "image/webp"
     );
     let pdf = mime == "application/pdf";
+    let model_mime = model3d_media_type(path);
+    let sniffed_glb = is_glb_header(&head[..length]);
     let bytes = read_bounded(
         file,
-        if image || pdf {
+        if image || pdf || sniffed_glb || model_mime.is_some() {
             MEDIA_LIMIT
         } else {
             TEXT_LIMIT
@@ -365,6 +402,44 @@ pub(super) fn preview(path: &Path) -> Result<PreviewSessionResourceFileResult, R
             data_base64: Some(STANDARD.encode(bytes)),
         });
     }
+    if is_glb_header(&bytes) {
+        return Ok(PreviewSessionResourceFileResult {
+            kind: SessionResourcePreviewKind::Model3d,
+            media_type: "model/gltf-binary".into(),
+            size_bytes,
+            text: None,
+            data_base64: Some(STANDARD.encode(bytes)),
+        });
+    }
+    if let Some(model_mime) = model_mime {
+        if model_mime == "model/stl" && is_binary_stl(&bytes) {
+            return Ok(PreviewSessionResourceFileResult {
+                kind: SessionResourcePreviewKind::Model3d,
+                media_type: model_mime.into(),
+                size_bytes,
+                text: None,
+                data_base64: Some(STANDARD.encode(bytes)),
+            });
+        }
+        if model_mime == "model/gltf-binary" {
+            return Err(RuntimeErrorInfo::new(
+                RuntimeErrorCode::ResourceNotPreviewable,
+                "GLB 文件头无效，无法预览。",
+            ));
+        }
+        if size_bytes > TEXT_LIMIT && !bytes.contains(&0) && std::str::from_utf8(&bytes).is_ok() {
+            return Ok(PreviewSessionResourceFileResult {
+                kind: SessionResourcePreviewKind::Model3d,
+                media_type: model_mime.into(),
+                size_bytes,
+                text: None,
+                data_base64: Some(STANDARD.encode(bytes)),
+            });
+        }
+    }
+    if size_bytes > TEXT_LIMIT {
+        return Err(too_large());
+    }
     if bytes.contains(&0) {
         return Err(RuntimeErrorInfo::new(
             RuntimeErrorCode::ResourceNotPreviewable,
@@ -378,7 +453,7 @@ pub(super) fn preview(path: &Path) -> Result<PreviewSessionResourceFileResult, R
         )
     })?;
     let mime = super::preview_media_type(path.file_name().and_then(|n| n.to_str()).unwrap_or(""))
-        .filter(|m| m.starts_with("text/") || m.starts_with("application/json"))
+        .filter(|m| m.starts_with("text/") || m.starts_with("application/json") || m.starts_with("model/"))
         .unwrap_or("text/plain; charset=utf-8");
     Ok(PreviewSessionResourceFileResult {
         kind: SessionResourcePreviewKind::Text,

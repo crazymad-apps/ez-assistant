@@ -18,3 +18,7 @@ export function useRootStore(): RootStore {
   }
   return store;
 }
+
+export function useOptionalRootStore(): RootStore | null {
+  return useContext(RootStoreContext);
+}

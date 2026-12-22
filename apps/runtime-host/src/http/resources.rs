@@ -689,7 +689,10 @@ async fn preview_open_file(
         Ok(metadata) => metadata.len(),
         Err(error) => return resource_error(files::error(error)),
     };
-    let max_size = if media_type.starts_with("image/") || media_type == "application/pdf" {
+    let max_size = if media_type.starts_with("image/")
+        || media_type == "application/pdf"
+        || media_type.starts_with("model/")
+    {
         MAX_IMAGE_PREVIEW_BYTES
     } else {
         MAX_TEXT_PREVIEW_BYTES
@@ -771,6 +774,10 @@ fn previewable_media_type(value: &str) -> Option<&'static str> {
         "image/gif" => Some("image/gif"),
         "image/webp" => Some("image/webp"),
         "application/pdf" => Some("application/pdf"),
+        "model/gltf-binary" => Some("model/gltf-binary"),
+        "model/gltf+json" => Some("model/gltf+json"),
+        "model/stl" => Some("model/stl"),
+        "model/obj" => Some("model/obj"),
         "text/plain" => Some("text/plain; charset=utf-8"),
         "text/markdown" => Some("text/markdown; charset=utf-8"),
         "application/json" => Some("application/json; charset=utf-8"),
@@ -833,6 +840,10 @@ fn preview_media_type(name: &str) -> Option<&'static str> {
         "gif" => Some("image/gif"),
         "webp" => Some("image/webp"),
         "pdf" => Some("application/pdf"),
+        "glb" => Some("model/gltf-binary"),
+        "gltf" => Some("model/gltf+json"),
+        "stl" => Some("model/stl"),
+        "obj" => Some("model/obj"),
         _ => None,
     }
 }

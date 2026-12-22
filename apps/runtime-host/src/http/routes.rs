@@ -209,6 +209,10 @@ pub(crate) fn router(state: HttpState) -> Router {
 
     let sandbox = Router::new()
         .route("/ui/sandbox-proxy", get(super::ui_sandbox::serve))
+        .route(
+            "/ui/html-preview-proxy",
+            get(super::ui_sandbox::serve_html_preview),
+        )
         .layer(from_fn_with_state(state.clone(), auth::authorize_sandbox));
     let plugin_bridge = super::plugin_bridge::router();
     // 来源与令牌检查都在 handler 内；凭据是订阅令牌，不能进入按登录身份鉴权的 API 组。
