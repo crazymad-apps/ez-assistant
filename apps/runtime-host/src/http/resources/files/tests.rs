@@ -102,3 +102,46 @@ fn preview_is_sniffed_and_bounded_even_when_content_grows() {
     assert!(host_path(Some("relative")).is_err());
     assert!(host_path(Some("file://other-machine/tmp/file")).is_err());
 }
+
+#[test]
+fn preview_supports_binary_stl_glb_and_text_3d_models() {
+    let temp = tempfile::tempdir().unwrap();
+
+    // Binary STL: 80-byte header + u32 triangle count (1) + 50-byte facet = 134 bytes
+    let mut binary_stl = vec![0u8; 80];
+    binary_stl.extend_from_slice(&1u32.to_le_bytes());
+    binary_stl.extend_from_slice(&[0u8; 50]);
+    let stl_path = temp.path().join("part.stl");
+    fs::write(&stl_path, &binary_stl).unwrap();
+    let stl_preview = preview(&fs::canonicalize(&stl_path).unwrap()).unwrap();
+    assert_eq!(stl_preview.kind, SessionResourcePreviewKind::Model3d);
+    assert_eq!(stl_preview.media_type, "model/stl");
+    assert_eq!(stl_preview.data_base64.as_deref(), Some(STANDARD.encode(&binary_stl).as_str()));
+
+    // ASCII STL keeps Text kind so users can switch between 3D preview and source
+    let ascii_stl_path = temp.path().join("cube.stl");
+    fs::write(&ascii_stl_path, "solid cube\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid cube\n").unwrap();
+    let ascii_stl_preview = preview(&fs::canonicalize(&ascii_stl_path).unwrap()).unwrap();
+    assert_eq!(ascii_stl_preview.kind, SessionResourcePreviewKind::Text);
+    assert_eq!(ascii_stl_preview.media_type, "model/stl");
+
+    // GLB binary header: magic "glTF", version 2, length 12
+    let mut glb_bytes = Vec::new();
+    glb_bytes.extend_from_slice(b"glTF");
+    glb_bytes.extend_from_slice(&2u32.to_le_bytes());
+    glb_bytes.extend_from_slice(&12u32.to_le_bytes());
+    let glb_path = temp.path().join("scene.glb");
+    fs::write(&glb_path, &glb_bytes).unwrap();
+    let glb_preview = preview(&fs::canonicalize(&glb_path).unwrap()).unwrap();
+    assert_eq!(glb_preview.kind, SessionResourcePreviewKind::Model3d);
+    assert_eq!(glb_preview.media_type, "model/gltf-binary");
+    assert_eq!(glb_preview.data_base64.as_deref(), Some(STANDARD.encode(&glb_bytes).as_str()));
+
+    // Corrupt GLB must be rejected cleanly
+    let bad_glb_path = temp.path().join("broken.glb");
+    fs::write(&bad_glb_path, b"not-a-glb-file").unwrap();
+    assert_eq!(
+        preview(&fs::canonicalize(&bad_glb_path).unwrap()).unwrap_err().code,
+        RuntimeErrorCode::ResourceNotPreviewable
+    );
+}

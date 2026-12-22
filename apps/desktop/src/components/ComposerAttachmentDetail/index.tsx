@@ -6,6 +6,7 @@ import { RuntimeClientError } from "../../runtime-client/RuntimeClient";
 import { Dialog } from "../Dialog";
 import { ImageViewer } from "../ImageViewer";
 import { Icon } from "../Icon";
+import { Model3DViewer } from "../Model3DViewer";
 import { PdfViewer } from "../PdfViewer";
 import {
   NativeResourceFailure,
@@ -89,6 +90,9 @@ export function ComposerAttachmentDetail(props: Readonly<{
           )}
           {preview?.kind === "pdf" && preview.data_base64 && (
             <PdfViewer base64={preview.data_base64} title={`${props.name} PDF 预览`} />
+          )}
+          {preview?.kind === "model3d" && preview.data_base64 && (
+            <Model3DViewer base64={preview.data_base64} filename={props.name} media_type={preview.media_type} />
           )}
         </section>
       </main>

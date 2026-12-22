@@ -37,9 +37,15 @@ export const ConversationMarkdownContent = observer(function ConversationMarkdow
       root.openRightSidebar();
     } catch (error) { showError(error); }
   }, [root, scope, showError, base]);
+  const openHtmlInSidebar = useCallback((html: string, title: string) => {
+    const target_scope = scope ?? root.resource_workspace.current_scope_key;
+    root.resource_workspace.openHtmlPreview(target_scope, html, title);
+    root.openRightSidebar();
+  }, [root, scope]);
   return <>
     <MarkdownContent theme={theme} allow_relative_local_resources={!!base} is_streaming={props.is_streaming} text={props.text} load_local_image={scope ? loadImage : undefined}
       on_local_resource_open={scope ? open : undefined}
+      on_open_html_in_sidebar={openHtmlInSidebar}
       on_local_resource_context_menu={scope ? (reference, location) => { try { setMenu({path:hostFilePath(reference, base),location}); } catch (error) { showError(error); } } : undefined}/>
     {menu && scope && <ContextMenu location={menu.location} on_close={() => setMenu(null)} items={[
       {label:"在资源栏打开",on_select:()=>open(hostFileUri(menu.path))},

@@ -1,10 +1,11 @@
 import { createContext, isValidElement, useContext, useEffect, useLayoutEffect, useId, useRef, useState, type ComponentProps } from "react";
 import { CodeBlock, CodeBlockCopyButton, useIsCodeFenceIncomplete } from "streamdown";
 import type { ThemePreset } from "../../styles/themePresets";
-import { HtmlPreview } from "../HtmlPreview";
+import { extractHtmlPreviewTitle, HtmlPreview } from "../HtmlPreview";
 import styles from "./index.module.scss";
 
 export const MarkdownThemeContext = createContext<ThemePreset | null>(null);
+export const MarkdownHtmlOpenContext = createContext<((html: string, title: string) => void) | null>(null);
 
 function isRenderableHtmlSnippet(language: string, code: string): boolean {
   const lang = language.toLowerCase();
@@ -20,6 +21,7 @@ function isRenderableHtmlSnippet(language: string, code: string): boolean {
 export function MarkdownCode({ node: _node, children, className, ...props }: ComponentProps<"code"> & { node?: unknown; "data-block"?: unknown }) {
   const incomplete = useIsCodeFenceIncomplete();
   const theme = useContext(MarkdownThemeContext)!;
+  const open_html_in_sidebar = useContext(MarkdownHtmlOpenContext);
   if (!("data-block" in props)) return <code {...props} className={className} data-streamdown="inline-code">{children}</code>;
   const language = className?.match(/language-([^\s]+)/)?.[1] ?? "";
   const code = typeof children === "string" ? children : isValidElement<{ children?: string }>(children) ? children.props.children ?? "" : "";
@@ -27,13 +29,16 @@ export function MarkdownCode({ node: _node, children, className, ...props }: Com
     return <MermaidDiagram source={code} theme={theme} incomplete={incomplete} />;
   }
   if (!incomplete && isRenderableHtmlSnippet(language, code)) {
+    const fallback_title = language.toLowerCase() === "svg" ? "SVG 交互预览" : "HTML 交互预览";
+    const preview_title = extractHtmlPreviewTitle(code, fallback_title);
     return (
       <HtmlPreview
         compact
         default_mode="preview"
         html={code}
+        on_open_in_sidebar={open_html_in_sidebar ? () => open_html_in_sidebar(code, preview_title) : undefined}
         show_toolbar
-        title={language.toLowerCase() === "svg" ? "SVG 交互预览" : "HTML 交互预览"}
+        title={preview_title}
       />
     );
   }

@@ -456,6 +456,7 @@ function tabIcon(tab: ResourceTab): IconName {
     case "markdown": return "file";
     case "image": return "image";
     case "pdf": return "file";
+    case "html_preview": return "globe";
     case "app": return "puzzle";
     case "browser": return "globe";
     case "terminal": return "terminal";

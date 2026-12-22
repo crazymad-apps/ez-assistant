@@ -15,6 +15,7 @@ import { ResourcePreview } from "../ResourcePreview";
 import { ResourceTerminal } from "../ResourceTerminal";
 import { ResourceBrowser } from "../ResourceBrowser";
 import { ContextMenu, type ContextMenuItem, type ContextMenuLocation } from "../../../components/ContextMenu";
+import { HtmlPreview } from "../../../components/HtmlPreview";
 import { CONTEXT_TAB_KEY, resourceTabKey, type CachedResourcePage } from "../ResourceWorkspaceStore";
 import { supportsNativeResourceMenu } from "../../../native-bridge/resourceMenu";
 
@@ -132,6 +133,16 @@ export const ResourcePage = observer(function ResourcePage(props: Readonly<{
           tab_key={new_tab_key}
           terminal_available={props.terminal_available ?? false}
           workspace_available={props.workspace_available ?? false}
+        />
+      );
+    }
+    if (tab.type === "html_preview") {
+      return (
+        <HtmlPreview
+          default_mode="preview"
+          html={tab.html}
+          show_toolbar
+          title={tab.title}
         />
       );
     }

@@ -1,7 +1,7 @@
 import type { ThemePreset } from "../../styles/themePresets";
 import { isTauri } from "@tauri-apps/api/core";
 import { useMarkdownPlugins } from "./codeTheme";
-import { MarkdownCode, MarkdownThemeContext } from "./MarkdownCode";
+import { MarkdownCode, MarkdownHtmlOpenContext, MarkdownThemeContext } from "./MarkdownCode";
 import {
   Children,
   Component,
@@ -38,6 +38,7 @@ type MarkdownContentProps = Readonly<{
     location: Readonly<{ x: number; y: number }>,
   ) => void;
   on_local_resource_open?: (reference: string) => void;
+  on_open_html_in_sidebar?: (html: string, title: string) => void;
 }>;
 
 type LocalResourceContextValue = Readonly<{
@@ -68,6 +69,7 @@ export function MarkdownContent({
   load_local_image,
   on_local_resource_context_menu,
   on_local_resource_open,
+  on_open_html_in_sidebar,
 }: MarkdownContentProps) {
   const plugins = useMarkdownPlugins(text, theme);
   const local_resources = useMemo<LocalResourceContextValue>(() => ({
@@ -91,6 +93,7 @@ export function MarkdownContent({
   return (
     <MarkdownBoundary fallback={text}>
       <MarkdownThemeContext.Provider value={theme}>
+      <MarkdownHtmlOpenContext.Provider value={on_open_html_in_sidebar ?? null}>
       <LocalResourceContext.Provider value={local_resources}>
         <Streamdown
           key={allow_relative_local_resources ? "local-relative" : "local-explicit"}
@@ -110,6 +113,7 @@ export function MarkdownContent({
           {text}
         </Streamdown>
       </LocalResourceContext.Provider>
+      </MarkdownHtmlOpenContext.Provider>
     </MarkdownThemeContext.Provider>
     </MarkdownBoundary>
   );

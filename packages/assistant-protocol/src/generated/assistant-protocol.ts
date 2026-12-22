@@ -3651,7 +3651,7 @@ export type SessionResourceFileInfo = { size_bytes: number, };
  */
 export type SessionResourceLocator = { root: SessionResourceRoot, relative_path: string, };
 
-export type SessionResourcePreviewKind = "text" | "image" | "pdf";
+export type SessionResourcePreviewKind = "text" | "image" | "pdf" | "model3d";
 
 /**
  * Session 创建时冻结的文件根身份；协议不传输根的物理路径。

@@ -427,20 +427,21 @@ export async function previewBlob(blob: Blob): Promise<native.AttachmentPreview>
     mime,
   );
   const pdf = mime === "application/pdf";
-  if (blob.size > (image || pdf ? 16 : 4) * 1024 ** 2)
+  const model3d = mime.startsWith("model/");
+  if (blob.size > (image || pdf || model3d ? 16 : 4) * 1024 ** 2)
     throw new native.NativeResourceFailure(
       "文件超过预览限制。",
       "resource_too_large",
     );
-  if (image || pdf) {
+  if (image || pdf || model3d) {
     const url = await dataUrl(blob);
     return {
-      kind: image ? "image" : "pdf",
+      kind: image ? "image" : pdf ? "pdf" : "model3d",
       media_type: mime,
       size_bytes: blob.size,
       text: null,
       data_url: image ? url : null,
-      data_base64: pdf ? url.slice(url.indexOf(",") + 1) : null,
+      data_base64: image ? null : url.slice(url.indexOf(",") + 1),
     };
   }
   const bytes = await blob.arrayBuffer();
