@@ -186,6 +186,23 @@
       ]
     },
     {
+      "name": "send-message capability accepted with full capability set",
+      "accept": true,
+      "patches": [
+        {
+          "path": "/ui/entries/0/capabilities",
+          "value": [
+            "save-snapshot",
+            "open-app",
+            "post-message",
+            "set-composer-draft",
+            "send-message",
+            "call-tool"
+          ]
+        }
+      ]
+    },
+    {
       "name": "duplicate capabilities rejected",
       "accept": false,
       "patches": [
