@@ -947,11 +947,18 @@
   display: grid;
   place-items: center;
   flex: 0 0 auto;
+  overflow: hidden;
   font-weight: 680;
   line-height: 1;
   letter-spacing: -0.02em;
   user-select: none;
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 45%), 0 2px 6px rgb(15 23 42 / 7%);
+
+  &[data-has-image="true"] {
+    background: var(--ez-surface) !important;
+    border: 1px solid color-mix(in srgb, var(--ez-border) 80%, transparent);
+    box-shadow: 0 2px 6px rgb(15 23 42 / 6%);
+  }
 
   &[data-size="sm"] {
     width: 40px;
@@ -1026,6 +1033,78 @@
   &[data-tone="5"] { background: linear-gradient(145deg, #16373d, #102a2f); color: #74dce6; }
   &[data-tone="6"] { background: linear-gradient(145deg, #242952, #1b1f40); color: #a3adff; }
   &[data-tone="7"] { background: linear-gradient(145deg, #25361d, #1c2916); color: #a9d986; }
+}
+
+.plugin_glyph_img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.category_bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.category_pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--ez-border);
+  border-radius: 999px;
+  background: var(--ez-surface);
+  color: var(--ez-text-secondary);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color var(--ez-motion-fast) ease, background var(--ez-motion-fast) ease, border-color var(--ez-motion-fast) ease;
+
+  &:hover {
+    color: var(--ez-text);
+    background: var(--ez-surface-subtle);
+    border-color: var(--ez-border-strong);
+  }
+
+  &[aria-pressed="true"] {
+    border-color: var(--ez-primary-border);
+    background: var(--ez-primary-soft);
+    color: var(--ez-primary-text);
+    font-weight: 600;
+  }
+}
+
+.detail_meta_pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-top: 2px;
+}
+
+.release_notes_text {
+  margin: 0;
+  color: var(--ez-text-secondary);
+  font-size: 13.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.homepage_link {
+  color: var(--ez-primary-text);
+  font-size: 12.5px;
+  text-decoration: none;
+
+  &:hover {
+    text-decoration: underline;
+  }
 }
 
 .menu_icon {

@@ -16,6 +16,7 @@ mod login;
 mod materializations;
 pub(crate) mod plugin_bridge;
 mod plugin_config;
+mod plugin_icon;
 mod plugin_upload;
 pub(crate) mod proxy;
 mod registration;

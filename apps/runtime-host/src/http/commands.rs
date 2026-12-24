@@ -1052,7 +1052,10 @@ async fn dispatch_runtime(
         ),
         RuntimeCommand::UpdateUiAppModelContext(request) => (
             RuntimeCommandResult::UpdateUiAppModelContext(
-                services.runtime.update_ui_app_model_context(request).await?,
+                services
+                    .runtime
+                    .update_ui_app_model_context(request)
+                    .await?,
             ),
             false,
         ),

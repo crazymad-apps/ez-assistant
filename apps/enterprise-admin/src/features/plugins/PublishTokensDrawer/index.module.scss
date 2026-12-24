@@ -1,0 +1,13 @@
+.full {
+  width: 100%;
+}
+
+.formRow {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.grow {
+  flex: 1;
+}

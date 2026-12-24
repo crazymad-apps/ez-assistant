@@ -395,3 +395,114 @@ it("renders Antigravity-style featured hero, segmented tabs, embedded filter chi
   fireEvent.click(screen.getByRole("navigation", { name: "插件导航" }).querySelector("button")!);
   expect(screen.getByRole("heading", { level: 1, name: "插件" })).toBeVisible();
 });
+
+it("loads plugin icons, filters by category and market ui_summary, and shows v3 metadata in detail", async () => {
+  const create_object_url = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:plugin-icon-test");
+  const fetchPluginIconBlob = vi.fn(async () => new Blob(["<svg/>"], { type: "image/svg+xml" }));
+
+  const shared_market: PluginMarketEntry = {
+    name: "design-studio",
+    display_name: "灵感画板",
+    description: "可视化设计工作台",
+    source: "shared",
+    category: "design",
+    tags: ["ui", "canvas"],
+    icon_sha256: "f".repeat(64),
+    icon_mime: "image/svg+xml",
+    featured: true,
+    sort_order: 20,
+    versions: [{
+      version: "2.1.0",
+      sha256: "1".repeat(64),
+      size_bytes: 4096,
+      archive_format: "zip",
+      skills: ["sketch-brief"],
+      mcp: ["design-mcp"],
+      ui_summary: {
+        app_count: 1,
+        card_count: 1,
+        entries: [
+          { id: "canvas", title: "画板工作台", kind: "app" },
+          { id: "preview", title: "设计预览卡", kind: "card" },
+        ],
+      },
+      release_notes: "新增 SVG 导出与深色模式适配。",
+      author: "Moki Design",
+      homepage: "https://example.com/design-studio",
+      icon_sha256: "f".repeat(64),
+      icon_mime: "image/svg+xml",
+    }],
+  };
+  const dev_market: PluginMarketEntry = {
+    name: "repo-helper",
+    display_name: "仓库助手",
+    description: "研发代码检索工具",
+    source: "organization",
+    category: "development",
+    tags: ["git"],
+    versions: [{
+      version: "1.0.0",
+      sha256: "2".repeat(64),
+      size_bytes: 2048,
+      archive_format: "zip",
+      skills: ["repo-search"],
+      mcp: [],
+    }],
+  };
+
+  const command = vi.fn(async (request: { type: string }) => {
+    if (request.type === "list_plugins") return { payload: { plugins: [], operations: [], cleanup_blocked: false } };
+    if (request.type === "list_plugin_market") return { payload: { plugins: [dev_market, shared_market] } };
+    throw new Error(`Unexpected command: ${request.type}`);
+  });
+
+  const runtime = {
+    instance_id: "inst-v3",
+    command,
+    listPluginConfigFiles: vi.fn(async () => ({ files: [] })),
+    fetchPluginIconBlob,
+  } as unknown as RuntimeClient;
+  const store = {
+    settings: { mcp: new McpSettingsStore(() => runtime) },
+    local_runtime_client: runtime,
+    local_connection: { capabilities: { mode: "enterprise" } },
+    local_projection: { application: null, is_stale: true },
+  } as unknown as RootStore;
+
+  render(
+    <AppMessageProvider>
+      <RootStoreProvider store={store}>
+        <PluginSettingsPage onDirtyChange={vi.fn()} />
+      </RootStoreProvider>
+    </AppMessageProvider>,
+  );
+
+  // Featured=true 插件自动成为默认 Hero 标题，并拉取真实图标
+  expect(await screen.findByRole("heading", { level: 2, name: "灵感画板" })).toBeVisible();
+  await waitFor(() => expect(fetchPluginIconBlob).toHaveBeenCalledWith("design-studio", { sha: "f".repeat(64) }));
+  expect(create_object_url).toHaveBeenCalled();
+
+  // 分类快捷筛选
+  const category_group = screen.getByRole("group", { name: "按分类筛选插件" });
+  fireEvent.click(category_group.querySelector('button[aria-pressed="false"]')!);
+  expect(screen.getByText("共找到 1 个匹配插件")).toBeVisible();
+
+  // 清空后用「含工作台」筛选未安装的市场插件（依赖 ui_summary）
+  fireEvent.click(screen.getByRole("button", { name: "清空搜索和筛选" }));
+  fireEvent.click(screen.getByRole("button", { name: "筛选插件" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /含工作台/ }));
+  expect(screen.getByText("共找到 1 个匹配插件")).toBeVisible();
+  expect(screen.getByRole("button", { name: "查看 灵感画板 详情" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "查看 仓库助手 详情" })).not.toBeInTheDocument();
+
+  // 打开未安装的市场详情，验证来源、分类、标签、作者、主页、ui_summary 与版本说明
+  fireEvent.click(screen.getByRole("button", { name: "查看 灵感画板 详情" }));
+  expect(screen.getByText("创意设计")).toBeVisible();
+  expect(screen.getAllByText("平台共享").length).toBeGreaterThanOrEqual(1);
+  expect(screen.getByText("#canvas")).toBeVisible();
+  expect(screen.getByText("作者：Moki Design")).toBeVisible();
+  expect(screen.getByRole("link", { name: "主页 ↗" })).toHaveAttribute("href", "https://example.com/design-studio");
+  expect(screen.getByText("右侧工作台 · 画板工作台")).toBeVisible();
+  expect(screen.getByText("消息卡片 · 设计预览卡")).toBeVisible();
+  expect(screen.getByText("新增 SVG 导出与深色模式适配。")).toBeVisible();
+});

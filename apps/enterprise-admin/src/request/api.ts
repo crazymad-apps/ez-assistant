@@ -152,6 +152,17 @@ const errors: Record<string, string> = {
   PLUGIN_NOT_FOUND: '插件不存在，请返回列表核对。',
   PLUGIN_UNPUBLISHED: '插件尚未上架，无法下载。',
   PLUGIN_DEPRECATED: '插件已下架，无法下载。',
+  PLUGIN_NAME_CONFLICTS_WITH_SHARED: '该插件编码与平台共享插件重名，请更换编码或使用平台共享版本。',
+  PLUGIN_NAME_CONFLICTS_WITH_PRIVATE: '目标组织已存在同名私有插件，无法直接覆盖授权。',
+  PLUGIN_VERSION_IMMUTABLE: '已发布或已撤回的版本禁止同版本号覆盖，请递增版本号后上传。',
+  PLUGIN_VERSION_NOT_FOUND: '插件版本不存在。',
+  PLUGIN_VERSION_STATE_INVALID: '当前版本状态不支持该操作。',
+  PLUGIN_DELETE_BLOCKED: '插件或版本仍被引用，无法删除。',
+  PLUGIN_ICON_NOT_FOUND: '插件图标不存在。',
+  PLUGIN_ICON_INVALID: '插件图标格式无效或不满足安全要求（仅支持 ≤ 256 KiB 的 PNG/WebP/安全 SVG）。',
+  PLUGIN_PINNED_VERSION_UNAVAILABLE: '锁定的插件版本当前不可用，请重新选择版本策略。',
+  PUBLISH_TOKEN_NOT_FOUND: '发布凭据不存在。',
+  PUBLISH_TOKEN_SCOPE_DENIED: '发布凭据无权操作该插件或作用域。',
   PACKAGE_UNAVAILABLE: '当前插件包文件不可用，请联系中心管理员核对存储。',
   PACKAGE_CHANGED: '包内容已变化，请刷新后重新下载。',
   PACKAGE_INVALID: '整个插件包未接纳；请核对清单、声明平台入口和归档结构，原版本保持不变。',
@@ -165,16 +176,30 @@ const errors: Record<string, string> = {
   CONFIG_CHANGED: '内容已变化，请重新读取并对照当前草稿。',
 };
 
+export type DiagnosticItem = Readonly<{ code: string; path?: string; message: string }>;
+
 export function failure(error: unknown, write = false) {
   const value: unknown = isAxiosError(error) ? error.response?.data : undefined;
   const envelope: unknown = value && typeof value === 'object' ? Reflect.get(value, 'error') : undefined;
   const code: unknown = envelope && typeof envelope === 'object' ? Reflect.get(envelope, 'code') : undefined;
   const requestId: unknown = envelope && typeof envelope === 'object' ? Reflect.get(envelope, 'request_id') : undefined;
+  const rawDiagnostics: unknown =
+    envelope && typeof envelope === 'object' ? Reflect.get(envelope, 'diagnostics') : undefined;
+  const diagnostics: DiagnosticItem[] = Array.isArray(rawDiagnostics)
+    ? rawDiagnostics
+        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+        .map((item) => ({
+          code: typeof item.code === 'string' ? item.code : 'PACKAGE_INVALID',
+          ...(typeof item.path === 'string' ? { path: item.path } : {}),
+          message: typeof item.message === 'string' ? item.message : '校验失败。',
+        }))
+    : [];
   const known = typeof code === 'string' ? errors[code] : undefined;
   const text =
     known ?? (write ? '操作结果未确认，请核对列表或审计后再决定是否重试。' : '暂时无法连接企业中心，请重试。');
   return {
     code,
+    diagnostics,
     text: text + (typeof requestId === 'string' && /^[a-f0-9-]{36}$/i.test(requestId) ? `（请求 ${requestId}）` : ''),
   };
 }

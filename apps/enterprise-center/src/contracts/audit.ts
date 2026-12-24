@@ -40,6 +40,10 @@ export class AuditDetails {
   @ApiPropertyOptional({ enum: ['created', 'replaced', 'unchanged'] }) result?: 'created' | 'replaced' | 'unchanged';
   @ApiPropertyOptional({ enum: ['unpublished', 'listed', 'deprecated'] })
   publication?: 'unpublished' | 'listed' | 'deprecated';
+  @ApiPropertyOptional({ enum: ['disabled', 'all', 'selected'] })
+  distribution_mode?: 'disabled' | 'all' | 'selected';
+  @ApiPropertyOptional({ enum: ['draft', 'published', 'yanked'] })
+  version_status?: 'draft' | 'published' | 'yanked';
   @ApiPropertyOptional({ type: String, pattern: '^[0-9a-f]{64}$' }) sha256?: string;
   @ApiPropertyOptional({ type: String, pattern: '^[0-9a-f]{64}$' }) previous_sha256?: string;
   @ApiPropertyOptional({ type: Number, minimum: 0, maximum: 256 }) skill_count?: number;

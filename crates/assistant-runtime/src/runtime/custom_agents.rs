@@ -608,6 +608,12 @@ mod tests {
             skills: vec![name.into()],
             mcp: Vec::new(),
             ui: None,
+            icon_path: None,
+            category: None,
+            tags: None,
+            release_notes: None,
+            author: None,
+            homepage: None,
         };
         let facts = || DependencyFacts {
             ready: true,

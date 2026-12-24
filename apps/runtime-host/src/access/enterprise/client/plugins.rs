@@ -111,6 +111,61 @@ impl CenterClient {
             serde_json::from_slice(&bytes).map_err(|_| PluginCenterError::Invalid)?;
         Ok(PluginMarketSnapshot { plugins })
     }
+
+    /// 按内容摘要拉取企业中心受保护的插件图标（限制 256 KiB，仅接受安全图片 MIME）。
+    pub(crate) async fn fetch_plugin_icon(
+        &self,
+        token: &SecretValue,
+        name: &str,
+        sha: Option<&str>,
+    ) -> Result<(Vec<u8>, &'static str), PluginCenterError> {
+        let mut url = self.plugin_url(&[name, "icon"])?;
+        if let Some(sha) = sha {
+            url.query_pairs_mut().append_pair("sha", sha);
+        }
+        let response = self
+            .client
+            .get(url)
+            .bearer_auth(token.expose())
+            .timeout(Duration::from_secs(10))
+            .send()
+            .await
+            .map_err(|_| PluginCenterError::Unavailable)?;
+        if response.status() == StatusCode::NOT_FOUND {
+            return Err(PluginCenterError::NotFound);
+        }
+        if !response.status().is_success() {
+            return Err(PluginCenterError::Unavailable);
+        }
+        let mime = match response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split(';').next())
+            .map(str::trim)
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            Some("image/png") => "image/png",
+            Some("image/webp") => "image/webp",
+            Some("image/svg+xml") => "image/svg+xml",
+            _ => return Err(PluginCenterError::Invalid),
+        };
+        if response
+            .content_length()
+            .is_some_and(|size| size == 0 || size > 256 * 1024)
+        {
+            return Err(PluginCenterError::Invalid);
+        }
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|_| PluginCenterError::Unavailable)?;
+        if bytes.is_empty() || bytes.len() > 256 * 1024 {
+            return Err(PluginCenterError::Invalid);
+        }
+        Ok((bytes.to_vec(), mime))
+    }
     fn plugin_url(&self, segments: &[&str]) -> Result<reqwest::Url, PluginCenterError> {
         let mut url = reqwest::Url::parse(&self.url).map_err(|_| PluginCenterError::Unavailable)?;
         {

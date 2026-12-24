@@ -19,6 +19,8 @@ export const TABLES = [
   'custom_agents',
   'plugins',
   'plugin_packages',
+  'organization_plugin_subscriptions',
+  'plugin_publish_tokens',
   'host_devices',
   'host_device_users',
 ] as const;

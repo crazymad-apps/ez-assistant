@@ -4,11 +4,13 @@ import { ServerEditor } from "./McpSettingsPage/ServerEditor";
 import type {
   InstalledPluginSnapshot,
   McpServerSnapshot,
+  PluginCategory,
   PluginMarketEntry,
   PluginOperationSnapshot,
   PluginSettingsMutation,
   SkillSummarySnapshot,
 } from "@ez-assistant/protocol";
+import type { RuntimeClient } from "../../../runtime-client/RuntimeClient";
 import { observer } from "mobx-react-lite";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "../../../components/Button";
@@ -28,6 +30,7 @@ import {
   pluginOperationPhaseLabel,
 } from "../../../stores/PluginOperationsStore";
 import {
+  PLUGIN_CATEGORY_LABELS,
   buildPluginFilterOptions,
   buildPluginShelves,
   computePluginReadiness,
@@ -37,14 +40,23 @@ import {
   latestCompatibleVersion,
   marketCompatibility,
   pickFeaturedCandidates,
+  pluginAuthor,
+  pluginCategory,
+  pluginCategoryLabel,
+  pluginHasLocalIcon,
   pluginHasUpdate,
   pluginHasWorkbench,
+  pluginHomepage,
+  pluginIconSha,
   pluginLatestMarketVersion,
   pluginMcpNames,
   pluginMissingConfigCount,
   pluginMissingSoftwareCount,
+  pluginOriginLabel,
+  pluginReleaseNotes,
   pluginRowSummary,
   pluginSkillNames,
+  pluginTags,
   pluginTone,
   type PluginCatalogEntry,
   type PluginCatalogTab,
@@ -111,6 +123,8 @@ export const PluginSettingsPage = observer(function PluginSettingsPage(props: Pl
   const [active_tab, setActiveTab] = useState<PluginCatalogTab>("marketplace");
   const [search, setSearch] = useState("");
   const [active_filters, setActiveFilters] = useState<readonly PluginFilterKey[]>([]);
+  const [active_category, setActiveCategory] = useState<PluginCategory | null>(null);
+  const [icon_retry_tick, setIconRetryTick] = useState(0);
   const [hero_name, setHeroName] = useState<string | null>(null);
   const [hero_paused, setHeroPaused] = useState(false);
 
@@ -187,16 +201,26 @@ export const PluginSettingsPage = observer(function PluginSettingsPage(props: Pl
     () => (active_tab === "installed" ? catalog_entries.filter((item) => item.installed !== null) : catalog_entries),
     [catalog_entries, active_tab],
   );
+  const category_options = useMemo(() => {
+    const counts = new Map<PluginCategory, number>();
+    for (const entry of tab_scope_entries) {
+      const category = pluginCategory(entry);
+      if (category) counts.set(category, (counts.get(category) ?? 0) + 1);
+    }
+    return (Object.keys(PLUGIN_CATEGORY_LABELS) as PluginCategory[])
+      .filter((key) => (counts.get(key) ?? 0) > 0)
+      .map((key) => ({ key, label: PLUGIN_CATEGORY_LABELS[key], count: counts.get(key) ?? 0 }));
+  }, [tab_scope_entries]);
   const filter_options = useMemo(
     () => buildPluginFilterOptions(tab_scope_entries, capabilities),
     [tab_scope_entries, capabilities],
   );
   const visible_entries = useMemo(
-    () => filterCatalogEntries(catalog_entries, { tab: active_tab, query: search, filters: active_filters, capabilities }),
-    [catalog_entries, active_tab, search, active_filters, capabilities],
+    () => filterCatalogEntries(catalog_entries, { tab: active_tab, query: search, filters: active_filters, category: active_category, capabilities }),
+    [catalog_entries, active_tab, search, active_filters, active_category, capabilities],
   );
 
-  const is_filtering = search.trim().length > 0 || active_filters.length > 0;
+  const is_filtering = search.trim().length > 0 || active_filters.length > 0 || active_category !== null;
   const shelves = useMemo(
     () => buildPluginShelves(visible_entries, active_tab, capabilities),
     [visible_entries, active_tab, capabilities],
@@ -566,6 +590,7 @@ export const PluginSettingsPage = observer(function PluginSettingsPage(props: Pl
     setMarketError(false);
     setSearch("");
     setActiveFilters([]);
+    setActiveCategory(null);
     setSelectedName(null);
     setOperation(null);
     setFiles([]);
@@ -782,6 +807,7 @@ export const PluginSettingsPage = observer(function PluginSettingsPage(props: Pl
   function clearSearchAndFilters() {
     setSearch("");
     setActiveFilters([]);
+    setActiveCategory(null);
   }
 
   function openDetail(name: string) {
@@ -814,6 +840,7 @@ export const PluginSettingsPage = observer(function PluginSettingsPage(props: Pl
 
   async function refreshAll() {
     setError(null);
+    setIconRetryTick((tick) => tick + 1);
     await reload();
     if (center_available) await loadMarket();
     if (selected) {
@@ -879,9 +906,23 @@ export const PluginSettingsPage = observer(function PluginSettingsPage(props: Pl
       ? pluginMissingConfigCount(installed) > 0 || pluginMissingSoftwareCount(installed) > 0
       : false;
 
+    const icon_sha = pluginIconSha(item, capabilities);
+    const has_local_icon = pluginHasLocalIcon(item);
+    const has_workbench = pluginHasWorkbench(item, capabilities);
+
     return (
       <article className={styles.plugin_item} key={item.name}>
-        <PluginGlyph name={item.display_name} size="sm" tone={pluginTone(item.name)} />
+        <PluginGlyph
+          client={client}
+          has_local_icon={has_local_icon}
+          icon_sha={icon_sha}
+          installed_sha={installed?.sha256 ?? null}
+          name={item.display_name}
+          plugin_name={item.name}
+          retry_tick={icon_retry_tick}
+          size="sm"
+          tone={pluginTone(item.name)}
+        />
         <div className={styles.plugin_copy}>
           <div className={styles.plugin_title_row}>
             <strong>{item.display_name}</strong>
@@ -893,7 +934,7 @@ export const PluginSettingsPage = observer(function PluginSettingsPage(props: Pl
             {!update_available && !missing_setup && installed && !installed.sha256 && (
               <span className={styles.pill_badge} data-tone="muted">保留数据</span>
             )}
-            {!update_available && !missing_setup && installed?.sha256 && installed.enabled && pluginHasWorkbench(item) && (
+            {!update_available && !missing_setup && has_workbench && (!installed || (installed.sha256 && installed.enabled)) && (
               <span className={styles.pill_badge} data-tone="subtle">工作台</span>
             )}
             {!installed && market_compat && !market_compat.compatible && (
@@ -979,8 +1020,9 @@ export const PluginSettingsPage = observer(function PluginSettingsPage(props: Pl
     const hero_fallback_desc = [
       hero_skills_count > 0 && `提供 ${hero_skills_count} 项技能`,
       hero_mcp_count > 0 && `${hero_mcp_count} 个 MCP 工具服务`,
-      pluginHasWorkbench(hero_item) && "内置交互工作台",
+      pluginHasWorkbench(hero_item, capabilities) && "内置交互工作台",
     ].filter(Boolean).join(" · ") || "一键扩展 Moki 的专业工作流与工具能力。";
+    const hero_category_label = pluginCategoryLabel(hero_item);
 
     let primary_label = "安装";
     let primary_icon: "plus" | "check" | "refresh" | null = "plus";
@@ -1037,14 +1079,24 @@ export const PluginSettingsPage = observer(function PluginSettingsPage(props: Pl
                     title={candidate.display_name}
                     type="button"
                   >
-                    <PluginGlyph name={candidate.display_name} size="md" tone={pluginTone(candidate.name)} />
+                    <PluginGlyph
+                      client={client}
+                      has_local_icon={pluginHasLocalIcon(candidate)}
+                      icon_sha={pluginIconSha(candidate, capabilities)}
+                      installed_sha={candidate.installed?.sha256 ?? null}
+                      name={candidate.display_name}
+                      plugin_name={candidate.name}
+                      retry_tick={icon_retry_tick}
+                      size="md"
+                      tone={pluginTone(candidate.name)}
+                    />
                   </button>
                 );
               })}
             </div>
           </div>
           <div className={styles.hero_body} ref={hero_body_ref}>
-            <span className={styles.hero_eyebrow}>精选推荐</span>
+            <span className={styles.hero_eyebrow}>{hero_category_label ? `精选推荐 · ${hero_category_label}` : "精选推荐"}</span>
             <h2 className={styles.hero_title}>{hero_item.display_name}</h2>
             <p className={styles.hero_desc}>{hero_item.description || hero_fallback_desc}</p>
             <div className={styles.hero_actions}>
@@ -1155,7 +1207,19 @@ export const PluginSettingsPage = observer(function PluginSettingsPage(props: Pl
 
   function renderDetailView() {
     if (selected) {
-      const origin_label = selected.origin.type === "center" ? "企业中心" : "个人上传";
+      const detail_entry: PluginCatalogEntry = active_detail_entry ?? {
+        name: selected.name,
+        display_name: selected.display_name,
+        description: selected.description,
+        installed: selected,
+        market: selected_market,
+      };
+      const origin_label = pluginOriginLabel(detail_entry);
+      const category_label = pluginCategoryLabel(detail_entry);
+      const tags = pluginTags(detail_entry);
+      const author = pluginAuthor(detail_entry, capabilities);
+      const homepage = pluginHomepage(detail_entry, capabilities);
+      const release_notes = pluginReleaseNotes(detail_entry, capabilities);
       const status_label = !selected.sha256
         ? "已卸载，保留数据"
         : selected.package_state === "available"
@@ -1178,7 +1242,17 @@ export const PluginSettingsPage = observer(function PluginSettingsPage(props: Pl
           <header className={styles.detail_hero}>
             <div className={styles.detail_hero_row}>
               <div className={styles.detail_identity}>
-                <PluginGlyph name={selected.display_name} size="lg" tone={pluginTone(selected.name)} />
+                <PluginGlyph
+                  client={client}
+                  has_local_icon={pluginHasLocalIcon(detail_entry)}
+                  icon_sha={pluginIconSha(detail_entry, capabilities)}
+                  installed_sha={selected.sha256 ?? null}
+                  name={selected.display_name}
+                  plugin_name={selected.name}
+                  retry_tick={icon_retry_tick}
+                  size="lg"
+                  tone={pluginTone(selected.name)}
+                />
                 <div className={styles.detail_title_group}>
                   <h1 className={styles.detail_title}>{selected.display_name}</h1>
                   <span className={styles.detail_subtitle_id}>{selected.name}</span>
@@ -1275,6 +1349,22 @@ export const PluginSettingsPage = observer(function PluginSettingsPage(props: Pl
               </div>
             </div>
             <p className={styles.detail_description}>{selected.description || "暂无插件说明。"}</p>
+            {(category_label || tags.length > 0 || author || homepage) && (
+              <div className={styles.detail_meta_pills}>
+                {category_label && <span className={styles.pill_badge} data-tone="primary">{category_label}</span>}
+                {detail_entry.market?.source === "shared" && <span className={styles.pill_badge} data-tone="subtle">平台共享</span>}
+                {detail_entry.market?.source === "organization" && <span className={styles.pill_badge} data-tone="subtle">本组织私有</span>}
+                {tags.map((tag) => (
+                  <span className={styles.pill_badge} data-tone="muted" key={tag}>#{tag}</span>
+                ))}
+                {author && <span className={styles.pill_badge} data-tone="muted">作者：{author}</span>}
+                {homepage && /^https?:\/\//i.test(homepage) && (
+                  <a className={styles.homepage_link} href={homepage} rel="noreferrer" target="_blank">
+                    主页 ↗
+                  </a>
+                )}
+              </div>
+            )}
           </header>
 
           {!selected.sha256 && (
@@ -1472,6 +1562,17 @@ export const PluginSettingsPage = observer(function PluginSettingsPage(props: Pl
                           </ul>
                         </GsapCollapse>
                       )}
+                    </section>
+                  )}
+
+                  {/* 若当前版本包含更新说明，展示更新摘要 */}
+                  {release_notes && (
+                    <section className={styles.detail_card}>
+                      <div className={styles.detail_card_head}>
+                        <h3>版本说明</h3>
+                        {selected.version && <span className={styles.count_pill}>v{selected.version}</span>}
+                      </div>
+                      <p className={styles.release_notes_text}>{release_notes}</p>
                     </section>
                   )}
 
@@ -1696,9 +1797,26 @@ export const PluginSettingsPage = observer(function PluginSettingsPage(props: Pl
     }
 
     if (selected_market) {
-      const latest_version = pluginLatestMarketVersion(
-        { name: selected_market.name, display_name: selected_market.display_name, description: selected_market.description, installed: null, market: selected_market },
-        capabilities,
+      const market_entry: PluginCatalogEntry = {
+        name: selected_market.name,
+        display_name: selected_market.display_name,
+        description: selected_market.description,
+        installed: null,
+        market: selected_market,
+      };
+      const latest_version = pluginLatestMarketVersion(market_entry, capabilities);
+      const category_label = pluginCategoryLabel(market_entry);
+      const tags = pluginTags(market_entry);
+      const author = pluginAuthor(market_entry, capabilities);
+      const homepage = pluginHomepage(market_entry, capabilities);
+      const release_notes = pluginReleaseNotes(market_entry, capabilities);
+      const ui_summary = latest_version?.ui_summary ?? null;
+      const has_preview_capabilities = Boolean(
+        latest_version && (
+          latest_version.skills.length > 0
+          || latest_version.mcp.length > 0
+          || (ui_summary && (ui_summary.entries.length > 0 || ui_summary.app_count > 0 || ui_summary.card_count > 0))
+        ),
       );
       return (
         <div className={styles.detail_container}>
@@ -1713,7 +1831,15 @@ export const PluginSettingsPage = observer(function PluginSettingsPage(props: Pl
           <header className={styles.detail_hero}>
             <div className={styles.detail_hero_row}>
               <div className={styles.detail_identity}>
-                <PluginGlyph name={selected_market.display_name} size="lg" tone={pluginTone(selected_market.name)} />
+                <PluginGlyph
+                  client={client}
+                  icon_sha={pluginIconSha(market_entry, capabilities)}
+                  name={selected_market.display_name}
+                  plugin_name={selected_market.name}
+                  retry_tick={icon_retry_tick}
+                  size="lg"
+                  tone={pluginTone(selected_market.name)}
+                />
                 <div className={styles.detail_title_group}>
                   <h1 className={styles.detail_title}>{selected_market.display_name}</h1>
                   <span className={styles.detail_subtitle_id}>{selected_market.name}</span>
@@ -1732,6 +1858,22 @@ export const PluginSettingsPage = observer(function PluginSettingsPage(props: Pl
               </div>
             </div>
             <p className={styles.detail_description}>{selected_market.description || "暂无插件说明。"}</p>
+            {(category_label || selected_market.source || tags.length > 0 || author || homepage) && (
+              <div className={styles.detail_meta_pills}>
+                {category_label && <span className={styles.pill_badge} data-tone="primary">{category_label}</span>}
+                {selected_market.source === "shared" && <span className={styles.pill_badge} data-tone="subtle">平台共享</span>}
+                {selected_market.source === "organization" && <span className={styles.pill_badge} data-tone="subtle">本组织私有</span>}
+                {tags.map((tag) => (
+                  <span className={styles.pill_badge} data-tone="muted" key={tag}>#{tag}</span>
+                ))}
+                {author && <span className={styles.pill_badge} data-tone="muted">作者：{author}</span>}
+                {homepage && /^https?:\/\//i.test(homepage) && (
+                  <a className={styles.homepage_link} href={homepage} rel="noreferrer" target="_blank">
+                    主页 ↗
+                  </a>
+                )}
+              </div>
+            )}
           </header>
 
           {selected_market_compat && !selected_market_compat.compatible && selected_market_compat.detail && (
@@ -1739,7 +1881,7 @@ export const PluginSettingsPage = observer(function PluginSettingsPage(props: Pl
           )}
 
           <div className={styles.detail_sections}>
-            {latest_version && (latest_version.skills.length > 0 || latest_version.mcp.length > 0) && (
+            {has_preview_capabilities && latest_version && (
               <section className={styles.detail_block}>
                 <h2 className={styles.block_title}>包内能力预览</h2>
                 {latest_version.skills.length > 0 && (
@@ -1762,6 +1904,35 @@ export const PluginSettingsPage = observer(function PluginSettingsPage(props: Pl
                     </div>
                   </div>
                 )}
+                {ui_summary && (ui_summary.entries.length > 0 || ui_summary.app_count > 0 || ui_summary.card_count > 0) && (
+                  <div className={styles.mcp_inline_strip}>
+                    <span className={styles.inline_strip_label}>交互界面</span>
+                    <div className={styles.mcp_button_group}>
+                      {ui_summary.entries.length > 0 ? (
+                        ui_summary.entries.map((entry) => (
+                          <span className={styles.ui_surface_chip} key={entry.id}>
+                            {entry.kind === "app" ? "右侧工作台" : "消息卡片"} · {entry.title}
+                          </span>
+                        ))
+                      ) : (
+                        <>
+                          {ui_summary.app_count > 0 && <span className={styles.ui_surface_chip}>右侧工作台 ({ui_summary.app_count})</span>}
+                          {ui_summary.card_count > 0 && <span className={styles.ui_surface_chip}>消息卡片 ({ui_summary.card_count})</span>}
+                        </>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </section>
+            )}
+
+            {release_notes && (
+              <section className={styles.detail_card}>
+                <div className={styles.detail_card_head}>
+                  <h3>版本说明</h3>
+                  {latest_version && <span className={styles.count_pill}>v{latest_version.version}</span>}
+                </div>
+                <p className={styles.release_notes_text}>{release_notes}</p>
               </section>
             )}
 
@@ -1780,7 +1951,7 @@ export const PluginSettingsPage = observer(function PluginSettingsPage(props: Pl
             <footer className={styles.detail_meta_footer}>
               <div className={styles.meta_col}>
                 <span className={styles.meta_label}>来源</span>
-                <strong className={styles.meta_value}>企业中心</strong>
+                <strong className={styles.meta_value}>{pluginOriginLabel(market_entry)}</strong>
               </div>
               <div className={styles.meta_col}>
                 <span className={styles.meta_label}>最新版本</span>
@@ -1953,6 +2124,32 @@ export const PluginSettingsPage = observer(function PluginSettingsPage(props: Pl
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
+
+        {/* 分类快速筛选（存在分类元数据时展示） */}
+        {category_options.length > 0 && (
+          <div aria-label="按分类筛选插件" className={styles.category_bar} role="group">
+            <button
+              aria-pressed={active_category === null}
+              className={styles.category_pill}
+              onClick={() => setActiveCategory(null)}
+              type="button"
+            >
+              全部
+            </button>
+            {category_options.map((item) => (
+              <button
+                aria-pressed={active_category === item.key}
+                className={styles.category_pill}
+                key={item.key}
+                onClick={() => setActiveCategory((current) => (current === item.key ? null : item.key))}
+                type="button"
+              >
+                <span>{item.label}</span>
+                <span className={styles.filter_count}>{item.count}</span>
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* 轻量提示行 */}
         {sync_hint && (
@@ -2211,11 +2408,107 @@ function message(error: unknown): string {
   return error instanceof Error ? error.message : "插件操作失败，请重试。";
 }
 
-function PluginGlyph(props: Readonly<{ name: string; tone: number; size: "sm" | "md" | "lg" }>) {
+const MAX_PLUGIN_ICON_CACHE = 128;
+const plugin_icon_url_cache = new Map<string, string>();
+const plugin_icon_inflight = new Map<string, Promise<string | null>>();
+
+function loadPluginIconUrl(
+  client: RuntimeClient,
+  plugin_name: string,
+  icon_sha: string | null,
+  installed_sha: string | null,
+): Promise<string | null> {
+  const key = `${client.instance_id ?? "local"}:${plugin_name}:${icon_sha ?? `local:${installed_sha ?? ""}`}`;
+  const cached = plugin_icon_url_cache.get(key);
+  if (cached) {
+    return Promise.resolve(cached);
+  }
+  const existing = plugin_icon_inflight.get(key);
+  if (existing) return existing;
+  if (typeof client.fetchPluginIconBlob !== "function" || typeof URL.createObjectURL !== "function") {
+    return Promise.resolve(null);
+  }
+  const pending = client
+    .fetchPluginIconBlob(plugin_name, icon_sha ? { sha: icon_sha } : undefined)
+    .then((blob) => {
+      if (!blob || blob.size === 0) return null;
+      const object_url = URL.createObjectURL(blob);
+      if (plugin_icon_url_cache.size >= MAX_PLUGIN_ICON_CACHE) {
+        const oldest_key = plugin_icon_url_cache.keys().next().value;
+        if (oldest_key) {
+          const oldest_url = plugin_icon_url_cache.get(oldest_key);
+          if (oldest_url) URL.revokeObjectURL(oldest_url);
+          plugin_icon_url_cache.delete(oldest_key);
+        }
+      }
+      plugin_icon_url_cache.set(key, object_url);
+      return object_url;
+    })
+    .catch(() => null)
+    .finally(() => {
+      plugin_icon_inflight.delete(key);
+    });
+  plugin_icon_inflight.set(key, pending);
+  return pending;
+}
+
+function PluginGlyph(
+  props: Readonly<{
+    name: string;
+    tone: number;
+    size: "sm" | "md" | "lg";
+    client?: RuntimeClient | null;
+    plugin_name?: string;
+    icon_sha?: string | null;
+    installed_sha?: string | null;
+    has_local_icon?: boolean;
+    retry_tick?: number;
+  }>,
+) {
+  const should_fetch = Boolean(
+    props.client && props.plugin_name && (props.icon_sha || props.has_local_icon) && typeof props.client.fetchPluginIconBlob === "function",
+  );
+  const cache_key = should_fetch
+    ? `${props.client!.instance_id ?? "local"}:${props.plugin_name}:${props.icon_sha ?? `local:${props.installed_sha ?? ""}`}`
+    : null;
+  const [icon_url, setIconUrl] = useState<string | null>(() => (cache_key ? plugin_icon_url_cache.get(cache_key) ?? null : null));
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+    if (!should_fetch || !props.client || !props.plugin_name) {
+      setIconUrl(null);
+      return;
+    }
+    const cached = cache_key ? plugin_icon_url_cache.get(cache_key) : undefined;
+    if (cached) {
+      setIconUrl(cached);
+      return;
+    }
+    let active = true;
+    void loadPluginIconUrl(props.client, props.plugin_name, props.icon_sha ?? null, props.installed_sha ?? null).then((url) => {
+      if (active) setIconUrl(url);
+    });
+    return () => {
+      active = false;
+    };
+  }, [cache_key, should_fetch, props.client, props.plugin_name, props.icon_sha, props.installed_sha, props.retry_tick]);
+
+  const show_image = Boolean(icon_url && !failed);
   const initial = Array.from(props.name.trim())[0]?.toLocaleUpperCase();
   return (
-    <span aria-hidden="true" className={styles.plugin_glyph} data-size={props.size} data-tone={props.tone}>
-      {initial ?? <Icon name="plugin" size={props.size === "lg" ? 24 : 18} />}
+    <span
+      aria-hidden="true"
+      className={styles.plugin_glyph}
+      data-has-image={show_image ? "true" : undefined}
+      data-size={props.size}
+      data-tone={props.tone}
+    >
+      {show_image ? (
+        <img alt="" className={styles.plugin_glyph_img} onError={() => setFailed(true)} src={icon_url!} />
+      ) : (
+        initial ?? <Icon name="plugin" size={props.size === "lg" ? 24 : 18} />
+      )}
     </span>
   );
 }

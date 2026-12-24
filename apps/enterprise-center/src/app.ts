@@ -116,7 +116,16 @@ class SafeHttpErrors implements ExceptionFilter {
     else if (error instanceof HttpException) status = error.getStatus();
     const payload =
       error instanceof IdentityError || error instanceof PluginError || error instanceof AgentError
-        ? { error: { code: error.code, message: error.message, request_id: request.id } }
+        ? {
+            error: {
+              code: error.code,
+              message: error.message,
+              request_id: request.id,
+              ...(error instanceof PluginError && error.diagnostics?.length
+                ? { diagnostics: error.diagnostics }
+                : {}),
+            },
+          }
         : httpFailure(status, request.id);
     void reply.status(status).send(payload);
   }
@@ -155,6 +164,7 @@ export async function createHttpApp(
     websocket: identity?.llmWebsocket,
   });
   const pluginFiles = new PluginFiles(identity?.pluginRoot, adminRoot);
+  const pluginService = new PluginService(identities, identity?.source, pluginFiles);
   const releaseFiles = new DesktopReleaseFiles(identity?.desktopReleaseRoot, adminRoot);
   const releases = new DesktopReleaseService(identities, identity?.source, releaseFiles, identity?.origin, identity?.desktopUpdateKeyFile);
   const devices = new HostDevicesService(identities);
@@ -177,8 +187,8 @@ export async function createHttpApp(
         { provide: OrganizationsService, useValue: new OrganizationsService(identities, identity?.source) },
         { provide: UsersService, useValue: new UsersService(identities, identity?.source) },
         { provide: AuditService, useValue: new AuditService(identity?.source) },
-        { provide: PluginService, useValue: new PluginService(identities, identity?.source, pluginFiles) },
-        { provide: AgentsService, useValue: new AgentsService(identities, identity?.source) },
+        { provide: PluginService, useValue: pluginService },
+        { provide: AgentsService, useValue: new AgentsService(identities, identity?.source, pluginService) },
       ],
     },
     adapter,
@@ -194,7 +204,9 @@ export async function createHttpApp(
   app.useGlobalFilters(new SafeHttpErrors());
   app.useGlobalGuards(new HttpSecurity(app.get(IdentityService)));
   adapter.getInstance().addHook('onSend', async (request, reply, payload) => {
-    if (!request.url.startsWith('/site-content/') || !reply.hasHeader('Cache-Control'))
+    const pathname = request.url.split('?')[0] ?? '';
+    const allowCustomCache = pathname.startsWith('/site-content/') || /^\/api\/(?:system\/|runtime\/)?plugins\/[^/]+\/icon$/.test(pathname);
+    if (!allowCustomCache || !reply.hasHeader('Cache-Control'))
       reply.header('Cache-Control', 'no-store');
     reply.header('X-Content-Type-Options', 'nosniff');
     reply.header('Referrer-Policy', 'no-referrer');
@@ -202,7 +214,7 @@ export async function createHttpApp(
       // Ant Design 的运行时样式需要 inline style；脚本仍仅允许同源文件，不允许 eval/inline script。
       reply.header(
         'Content-Security-Policy',
-        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
       );
     }
     return payload;
@@ -216,11 +228,16 @@ export async function createHttpApp(
     fastify.addContentTypeParser(['application/zip', 'application/gzip'], (_request, body, done) => {
       done(null, body);
     });
+    // 图标上传仅接受小体积二进制图片并解析为 Buffer。
+    fastify.addContentTypeParser(['image/png', 'image/webp', 'image/svg+xml'], { parseAs: 'buffer', bodyLimit: 256 * 1024 + 1024 }, (_request, body, done) => {
+      done(null, body);
+    });
     fastify.addHook('onRoute', options => {
-      const config = options.config as { pluginUpload?: boolean; agentWrite?: boolean;
-        pluginResolve?: boolean; desktopReleaseUpload?: boolean; desktopReleaseNotes?: boolean } | undefined;
+      const config = options.config as { pluginUpload?: boolean | 'organization' | 'system'; pluginIconUpload?: boolean;
+        agentWrite?: boolean; pluginResolve?: boolean; desktopReleaseUpload?: boolean; desktopReleaseNotes?: boolean } | undefined;
       if (config?.desktopReleaseUpload) options.bodyLimit = 1024 * 1024 * 1024 + 128 * 1024;
       else if (config?.desktopReleaseNotes) options.bodyLimit = 256 * 1024;
+      else if (config?.pluginIconUpload) options.bodyLimit = 256 * 1024 + 1024;
       else if (config?.pluginUpload)
         options.bodyLimit = 2 * 1024 * 1024 * 1024;
       else if (config?.agentWrite) options.bodyLimit = 2 * 1024 * 1024;
@@ -228,9 +245,19 @@ export async function createHttpApp(
     });
     const bodyTimers = new WeakMap<FastifyRequest, NodeJS.Timeout>();
     fastify.addHook('onRequest', async (request, reply) => {
-      const config = request.routeOptions.config as { pluginUpload?: boolean; desktopReleaseUpload?: boolean };
+      const config = request.routeOptions.config as {
+        pluginUpload?: boolean | 'organization' | 'system';
+        pluginIconUpload?: boolean;
+        desktopReleaseUpload?: boolean;
+        allowPublishToken?: boolean;
+      };
       const desktopUpload = config?.desktopReleaseUpload === true;
-      const upload = config?.pluginUpload === true || desktopUpload;
+      const pluginUploadScope = config?.pluginUpload === 'system'
+        ? 'system'
+        : config?.pluginUpload
+          ? 'organization'
+          : undefined;
+      const upload = Boolean(pluginUploadScope) || desktopUpload;
       if (!upload) {
         // 底层接收上限因大包提高后，普通管理 JSON 仍保持原有短超时。
         if (['POST', 'PUT', 'PATCH'].includes(request.method)) {
@@ -240,25 +267,41 @@ export async function createHttpApp(
         }
         if (/^(application\/zip|application\/gzip)$/i.test(request.headers['content-type'] ?? ''))
           return reply.status(400).send(httpFailure(400, request.id));
+        if (!config?.pluginIconUpload && /^(image\/png|image\/webp|image\/svg\+xml)(?:\s*;|$)/i.test(request.headers['content-type'] ?? ''))
+          return reply.status(400).send(httpFailure(400, request.id));
         return;
       }
       let actor: Awaited<ReturnType<IdentityService['me']>> | undefined;
       try {
         // 在读取大包正文前先鉴权，拒绝请求不占用包暂存与扫描资源。
-        const token = requestCredential(request, !desktopUpload, desktopUpload);
+        const token = requestCredential(request, Boolean(pluginUploadScope), desktopUpload);
         if (request.headers['content-encoding'] && request.headers['content-encoding'] !== 'identity')
           throw new IdentityError(400, 'INVALID_REQUEST');
-        actor = await identities.me(token);
-        const { user, scope } = actor;
-        if (desktopUpload) {
-          if (scope.kind !== 'system' || !isSystemAdmin(user)) throw new IdentityError(403, 'ADMIN_REQUIRED');
-        } else if (scope.kind !== 'organization' || !scope.can_manage) {
-          throw new IdentityError(403, 'SCOPE_DENIED');
+        if (pluginUploadScope && config?.allowPublishToken && token?.startsWith('mpt_')) {
+          await pluginService.authenticatePublishToken(token, pluginUploadScope);
+        } else {
+          actor = await identities.me(token);
+          const { user, scope } = actor;
+          if (desktopUpload || pluginUploadScope === 'system') {
+            if (scope.kind !== 'system' || !isSystemAdmin(user)) throw new IdentityError(403, 'ADMIN_REQUIRED');
+          } else if (scope.kind !== 'organization' || !scope.can_manage) {
+            throw new IdentityError(403, 'SCOPE_DENIED');
+          }
         }
         request.raw.socket.setTimeout(60000);
       } catch (error) {
-        const failure = error instanceof IdentityError ? error : new IdentityError(503, 'SERVICE_UNAVAILABLE');
-        if (failure.status < 500) await identities.rejection(desktopUpload ? 'desktop_release_uploaded' : 'plugin_package_uploaded', request.id, failure, actor?.user.id, desktopUpload ? undefined : actor?.scope.organization_id);
+        const failure = error instanceof IdentityError || error instanceof PluginError
+          ? error
+          : new IdentityError(503, 'SERVICE_UNAVAILABLE');
+        if (failure.status < 500) {
+          await identities.rejection(
+            desktopUpload ? 'desktop_release_uploaded' : 'plugin_package_uploaded',
+            request.id,
+            failure,
+            actor?.user.id,
+            desktopUpload || pluginUploadScope === 'system' ? undefined : actor?.scope.organization_id,
+          );
+        }
         return reply.status(failure.status).send({ error: { code: failure.code, message: failure.message, request_id: request.id } });
       }
     });

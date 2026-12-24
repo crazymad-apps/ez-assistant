@@ -47,6 +47,10 @@ fn export_all(output_directory: PathBuf) -> Result<PathBuf, Box<dyn Error>> {
 
     export_roots!(
         assistant_protocol::PluginUi,
+        assistant_protocol::PluginCategory,
+        assistant_protocol::PluginMarketSource,
+        assistant_protocol::PluginUiSummary,
+        assistant_protocol::PluginMarketEntry,
         assistant_protocol::RuntimeCompatibilityError,
         UserTerminalControl,
         DesktopViewOpenRequest,

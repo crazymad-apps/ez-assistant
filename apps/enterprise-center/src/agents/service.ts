@@ -2,14 +2,18 @@ import type { DataSource, EntityManager } from 'typeorm';
 import type { AgentConfig, AgentDetail, AgentSummary } from '../contracts/agents.js';
 import { IdentityError } from '../identity/errors.js';
 import type { IdentityService } from '../identity/service.js';
-import { PluginEntity, PluginPackageEntity } from '../plugins/entity.js';
+import type { PluginService } from '../plugins/service.js';
 import { agentConfig, agentEtag, agentInput, agentName, diagnoseAgent, requireAgentEtag } from './catalog.js';
 import { CustomAgentEntity } from './entity.js';
 import { AgentError } from './errors.js';
 
-/** Agent 配置只保存名称引用；每次管理读取都按当前插件包事实重新诊断。 */
+/** Agent 配置只保存名称引用；每次管理读取都按当前组织有效插件（共享+私有）重新诊断。 */
 export class AgentsService {
-  constructor(private readonly identity: IdentityService, private readonly source?: DataSource) {}
+  constructor(
+    private readonly identity: IdentityService,
+    private readonly source?: DataSource,
+    private readonly plugins?: PluginService,
+  ) {}
 
   private get manager(): EntityManager {
     if (!this.source?.isInitialized) throw new IdentityError(503, 'SERVICE_UNAVAILABLE');
@@ -23,9 +27,8 @@ export class AgentsService {
   }
 
   private async facts(manager: EntityManager, organizationId: string) {
-    const plugins = await manager.getRepository(PluginEntity).findBy({ organization_id: organizationId });
-    const packages = await manager.getRepository(PluginPackageEntity).findBy({ organization_id: organizationId });
-    return { plugins, packages };
+    if (this.plugins) return this.plugins.organizationEffectiveFacts(manager, organizationId);
+    return { plugins: [], packages: [] };
   }
 
   /** 管理列表只返回摘要和即时诊断，不复制完整提示词到列表响应。 */
@@ -63,9 +66,9 @@ export class AgentsService {
     });
   }
 
-  /** 仅新增的插件来源引用要求被至少一个当前包声明；旧失效引用可原样保留。 */
+  /** 仅新增的插件来源引用要求被当前组织有效插件（共享已授权+私有）的至少一个包声明；旧失效引用可原样保留。 */
   private async validateNewReferences(manager: EntityManager, organizationId: string, next: AgentConfig, before?: AgentConfig): Promise<void> {
-    const packages = await manager.getRepository(PluginPackageEntity).findBy({ organization_id: organizationId });
+    const { packages } = await this.facts(manager, organizationId);
     for (const kind of ['skills', 'mcp'] as const) {
       for (const item of next[kind]) {
         if (!item.plugin || before?.[kind].some(previous =>

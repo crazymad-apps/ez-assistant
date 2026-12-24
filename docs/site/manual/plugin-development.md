@@ -1,13 +1,12 @@
 ---
 id: plugin-development
 title: 插件开发规则
-updated: '2026-10-21'
-applies_to: 'Runtime 0.28.0+'
+updated: '2026-12-24'
+applies_to: 'Runtime 0.28.0+ / Manifest v1–v3'
 ---
 
-本页面向插件开发者，说明 EZ Assistant 插件的目录、文件和打包规则。
-安装已有插件请阅读[安装与使用插件](plugins.md)。纯 Skill 和 MCP 插件可使用 v1 清单。
-卡片与应用入口需要 v2 清单及 Host 0.33.0 或更高版本。开发、安装和执行以当前连接的 Host 及其平台为准。
+本页面向插件开发者，说明 Moki（原 EZ Assistant）插件的目录、文件、清单、图标和打包规则。
+安装已有插件请阅读[安装与使用插件](plugins.md)。纯 Skill 和 MCP 插件可使用 v1 清单；卡片与应用入口需要 v2 清单及 Host 0.33.0+；**推荐面向 Host 0.38.0+ 的新插件采用 v3 清单**，在源码内直接声明图标、分类、标签与更新说明（完整企业级打包、安全与发布标准见仓库规范 `docs/specs/插件包与发布规范.md`）。开发、安装和执行以当前连接的 Host 及其平台为准。
 
 ## 源码目录与安装包 {#structure}
 
@@ -39,7 +38,7 @@ example-tools/
 依赖声明与锁文件放在所属插件目录。构建脚本从自身位置定位源码，不依赖主应用源码、另一个插件
 或开发机固定路径。运行时文件可由打包脚本从显式输入复制，不要求把运行时副本提交到源码仓库。
 
-ZIP 或 TAR.GZ **归档根必须直接包含 `plugin.json`**，不能再套一层 `example-tools/`。
+ZIP 或 TAR.GZ（`.zip` / `.tar.gz` / `.tgz`）**归档根必须直接包含 `plugin.json`**，不能再套一层 `example-tools/`。
 安装包的根层只允许以下文件与目录，未使用的目录可以省略：
 
 ```text
@@ -59,17 +58,23 @@ licenses/
 
 ## 清单与命名 {#manifest}
 
-这是一个仅包含 Skill 的完整最小清单示例，平台声明应按实际支持范围调整：
+这是一个面向 Host 0.38.0+ 的 **Manifest v3** 最小示例（存量插件仍完全兼容 `format_version: 1` 与 `2`），平台声明应按实际支持范围调整：
 
 ```json
 {
-  "format_version": 1,
+  "format_version": 3,
   "name": "example-tools",
   "display_name": "示例工具",
   "description": "提供示例任务的操作指引。",
   "version": "1.0.0",
   "platforms": [{ "os": "macos", "arch": "arm64" }],
-  "min_host_version": "0.28.0",
+  "min_host_version": "0.38.0",
+  "icon": "resources/icon.svg",
+  "category": "productivity",
+  "tags": ["示例", "效率"],
+  "release_notes": "首个版本，提供基础示例能力。",
+  "author": "Moki Team",
+  "homepage": "https://example.com/example-tools",
   "skills": ["example-guide"],
   "mcp": [],
   "configuration": [],
@@ -77,14 +82,19 @@ licenses/
 }
 ```
 
+- `format_version` 支持 `1`、`2`、`3`：`v1` 不含 `ui`；`v2` 强制含 `ui` 且 `min_host_version >= 0.33.0`；`v3` 要求 `min_host_version >= 0.38.0`，`ui` 变为可选，并支持在顶层声明 `icon`、`category`、`tags`、`release_notes`、`author`、`homepage`。
 - `name` 是稳定插件标识，与源码目录名一致；使用小写英文字母、数字及单个连字符分段，
   不以连字符开头或结尾，不含连续连字符，最长 64 字符。Skill 名称遵循相同规则。
 - `display_name` 和 `description` 用于展示；修改展示名称不等于修改插件标识。
-- `version` 和 `min_host_version` 使用三段非负整数，例如 `1.0.0` 和 `0.28.0`，
+- `version` 和 `min_host_version` 使用三段非负整数，例如 `1.0.0` 和 `0.38.0`，
   不带 `v`、预发布后缀或构建后缀。前者是插件版本，后者是所需最低 Host 版本。
+- `icon`（v3 可选）：指向 `resources/` 下的 `.svg`、`.png` 或 `.webp` 文件，单文件 `<= 256 KiB`；PNG/WebP 会校验文件头，SVG 严禁包含 `<script>`、`foreignObject`、事件属性（`on*`）、`DOCTYPE`/实体声明及外部引用（仅允许内部 `#id` 锚点）。存量 v2 包会自动尝试从 `ui.entries[].icon` 回退提取合法图标。
+- `category`（v3 可选）：8 选 1 标准枚举（`productivity`、`development`、`data`、`design`、`marketing`、`operations`、`communication`、`other`）。
+- `tags`（v3 可选）：最多 6 项，单标签 `<= 32` 字符，首尾不含空白且不区分大小写去重。
+- `release_notes`（<= 4096 字符）、`author`（<= 128 字符）、`homepage`（无凭据 `http/https` URL，<= 2048 字符）均为 v3 可选展示字段。
 - `platforms` 中 `os` 可为 `macos`、`windows`、`linux`，`arch` 可为 `x64`、`arm64`。
   这里只说明清单格式支持的值，实际支持范围由插件内容与目标平台验证确定。
-- `skills`、`mcp` 填能力名称。每组名称必须唯一，v1 清单至少声明一个 Skill 或 MCP，v2 也可仅声明界面入口。
+- `skills`、`mcp` 填能力名称。每组名称必须唯一，v1 清单至少声明一个 Skill 或 MCP，v2/v3 也可仅声明界面入口（v3 要求 `skills`、`mcp`、`ui` 至少一项非空）。
   每项都必须有对应目录与入口，未声明的 Skill／MCP 目录不打入包。
 - MCP 服务名以小写英文字母开头，后续可用小写英文字母、数字、点、下划线和连字符，最长 64 字符。
 - `configuration` 声明用户参数，每项包含 `name`、`label`、`required`、`secret`。
@@ -196,8 +206,7 @@ Host 为插件本地 MCP 注入以下环境变量，插件不得在描述符的 
 3. 检查归档根、声明入口、运行时、可执行权限和许可证。包内路径使用 `/`，
    不含绝对路径、`..`、反斜杠、重复路径或大小写冲突；面向 Windows 的包避免保留文件名，
    发布包使用实体文件，避免符号链接。只打包所需内容，不包含凭据、用户数据、日志或开发缓存。
-4. 将包移出源码目录解包检查，确认无需借用源码和构建机依赖；生成并核对 SHA-256。
-   同一插件名和版本使用一份覆盖已声明平台的包，不用不同平台单包相互覆盖发布。
+4. 使用独立零依赖校验脚本 `node moki-plugin.mjs validate <插件包>`（源脚本位于主仓库 `scripts/moki-plugin.mjs`，可直接复制到插件仓库独立运行）完成打包前静态校验；需要自动推送到企业中心时，可配合受限发布凭据（`MOKI_PLUGIN_TOKEN=mpt_...`）运行 `node moki-plugin.mjs publish <插件包> --center <中心地址> --scope system|organization`。同时建议将包移出源码目录解包检查并核对 SHA-256。同一插件名和版本使用一份覆盖已声明平台的包，不用不同平台单包相互覆盖发布。
 5. 在新建的隔离 Runtime 用户数据目录安装，检查包版本、平台、启用状态和配置提示，
    再核对 Skill 发现、MCP 连接及实际任务结果。正式用户目录不用于测试清理或重建。
 6. 按实际范围说明哪些平台、功能和外部软件已验证。包通过静态校验、MCP 可连接和

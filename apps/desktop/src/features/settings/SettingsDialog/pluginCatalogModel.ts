@@ -1,11 +1,24 @@
 import type {
   InstalledPluginSnapshot,
+  PluginCategory,
   PluginMarketEntry,
+  PluginMarketSource,
   PluginMarketVersion,
   PluginPlatform,
   RuntimeHostCapabilities,
   SkillSummarySnapshot,
 } from "@ez-assistant/protocol";
+
+export const PLUGIN_CATEGORY_LABELS: Readonly<Record<PluginCategory, string>> = {
+  productivity: "办公效率",
+  development: "研发工具",
+  data: "数据分析",
+  design: "创意设计",
+  marketing: "市场营销",
+  operations: "运营增长",
+  communication: "沟通协作",
+  other: "其他",
+};
 
 export type PluginCatalogTab = "marketplace" | "installed";
 
@@ -237,12 +250,80 @@ export function pluginNeedsAttention(
   return pluginMissingConfigCount(installed) > 0 || pluginMissingSoftwareCount(installed) > 0;
 }
 
-export function pluginHasUi(entry: PluginCatalogEntry): boolean {
-  return Boolean(entry.installed?.ui && entry.installed.ui.entries.length > 0);
+export function pluginCategory(entry: PluginCatalogEntry): PluginCategory | null {
+  return entry.market?.category ?? entry.installed?.category ?? null;
 }
 
-export function pluginHasWorkbench(entry: PluginCatalogEntry): boolean {
-  return Boolean(entry.installed?.ui?.entries.some((item) => item.kind === "app"));
+export function pluginCategoryLabel(entry: PluginCatalogEntry): string | null {
+  const category = pluginCategory(entry);
+  return category ? PLUGIN_CATEGORY_LABELS[category] ?? category : null;
+}
+
+export function pluginTags(entry: PluginCatalogEntry): readonly string[] {
+  if (entry.market?.tags && entry.market.tags.length > 0) return entry.market.tags;
+  return entry.installed?.tags ?? [];
+}
+
+export function pluginIconSha(
+  entry: PluginCatalogEntry,
+  capabilities: RuntimeHostCapabilities | null,
+): string | null {
+  return entry.market?.icon_sha256 ?? pluginLatestMarketVersion(entry, capabilities)?.icon_sha256 ?? null;
+}
+
+export function pluginHasLocalIcon(entry: PluginCatalogEntry): boolean {
+  return Boolean(entry.installed?.sha256 && entry.installed?.icon_path);
+}
+
+export function pluginMarketSource(entry: PluginCatalogEntry): PluginMarketSource | null {
+  return entry.market?.source ?? null;
+}
+
+export function pluginOriginLabel(entry: PluginCatalogEntry): string {
+  if (entry.market?.source === "shared") return "平台共享";
+  if (entry.market?.source === "organization") return "本组织私有";
+  if (entry.installed?.origin.type === "center") return "企业中心";
+  if (entry.installed?.origin.type === "upload") return "本地上传";
+  return "企业中心";
+}
+
+export function pluginAuthor(
+  entry: PluginCatalogEntry,
+  capabilities: RuntimeHostCapabilities | null,
+): string | null {
+  return entry.installed?.author ?? pluginLatestMarketVersion(entry, capabilities)?.author ?? null;
+}
+
+export function pluginHomepage(
+  entry: PluginCatalogEntry,
+  capabilities: RuntimeHostCapabilities | null,
+): string | null {
+  return entry.installed?.homepage ?? pluginLatestMarketVersion(entry, capabilities)?.homepage ?? null;
+}
+
+export function pluginReleaseNotes(
+  entry: PluginCatalogEntry,
+  capabilities: RuntimeHostCapabilities | null,
+): string | null {
+  return pluginLatestMarketVersion(entry, capabilities)?.release_notes ?? entry.installed?.release_notes ?? null;
+}
+
+export function pluginHasUi(
+  entry: PluginCatalogEntry,
+  capabilities: RuntimeHostCapabilities | null = null,
+): boolean {
+  if (entry.installed?.ui && entry.installed.ui.entries.length > 0) return true;
+  const ui_summary = pluginLatestMarketVersion(entry, capabilities)?.ui_summary;
+  return Boolean(ui_summary && (ui_summary.app_count > 0 || ui_summary.card_count > 0 || ui_summary.entries.length > 0));
+}
+
+export function pluginHasWorkbench(
+  entry: PluginCatalogEntry,
+  capabilities: RuntimeHostCapabilities | null = null,
+): boolean {
+  if (entry.installed?.ui?.entries.some((item) => item.kind === "app")) return true;
+  const ui_summary = pluginLatestMarketVersion(entry, capabilities)?.ui_summary;
+  return Boolean(ui_summary && (ui_summary.app_count > 0 || ui_summary.entries.some((item) => item.kind === "app")));
 }
 
 export function pluginSkillNames(
@@ -298,7 +379,7 @@ export function matchesPluginFilter(
     case "origin_upload":
       return entry.installed?.origin.type === "upload";
     case "has_ui":
-      return pluginHasUi(entry);
+      return pluginHasUi(entry, capabilities);
     case "has_mcp":
       return pluginMcpNames(entry, capabilities).length > 0;
     case "has_skills":
@@ -324,16 +405,20 @@ export function filterCatalogEntries(
     tab: PluginCatalogTab;
     query: string;
     filters: readonly PluginFilterKey[];
+    category?: PluginCategory | null;
     capabilities: RuntimeHostCapabilities | null;
   }>,
 ): readonly PluginCatalogEntry[] {
   const normalized_query = options.query.trim().toLocaleLowerCase();
   return entries.filter((entry) => {
     if (options.tab === "installed" && !entry.installed) return false;
+    if (options.category && pluginCategory(entry) !== options.category) return false;
     if (normalized_query) {
       const skills = pluginSkillNames(entry, options.capabilities).join(" ");
       const mcp = pluginMcpNames(entry, options.capabilities).join(" ");
-      const haystack = `${entry.display_name} ${entry.name} ${entry.description} ${skills} ${mcp}`.toLocaleLowerCase();
+      const tags = pluginTags(entry).join(" ");
+      const category_label = pluginCategoryLabel(entry) ?? "";
+      const haystack = `${entry.display_name} ${entry.name} ${entry.description} ${category_label} ${tags} ${skills} ${mcp}`.toLocaleLowerCase();
       if (!haystack.includes(normalized_query)) return false;
     }
     return options.filters.every((filter) => matchesPluginFilter(entry, filter, options.capabilities));
@@ -386,12 +471,17 @@ export function buildPluginShelves(
     }
   }
 
-  // 未安装的可安装项里，兼容当前平台的优先排在前面。
+  // 未安装的可安装项里，兼容当前平台、平台精选与高排序权重优先。
   available_market.sort((left, right) => {
     const left_compat = left.market ? marketCompatibility(left.market, capabilities).compatible : true;
     const right_compat = right.market ? marketCompatibility(right.market, capabilities).compatible : true;
-    if (left_compat === right_compat) return 0;
-    return left_compat ? -1 : 1;
+    if (left_compat !== right_compat) return left_compat ? -1 : 1;
+    const left_featured = left.market?.featured ? 1 : 0;
+    const right_featured = right.market?.featured ? 1 : 0;
+    if (left_featured !== right_featured) return right_featured - left_featured;
+    const left_sort = left.market?.sort_order ?? 0;
+    const right_sort = right.market?.sort_order ?? 0;
+    return right_sort - left_sort;
   });
 
   return [
@@ -431,9 +521,11 @@ export function pickFeaturedCandidates(
   const scored = entries.map((entry, index) => {
     let score = 0;
     const compat = entry.market ? marketCompatibility(entry.market, capabilities).compatible : true;
+    if (entry.market?.featured) score += 120;
+    if (entry.market?.sort_order) score += Math.min(40, Math.max(-20, entry.market.sort_order * 0.5));
     if (!entry.installed && compat) score += 45;
     if (entry.installed?.sha256 && entry.installed.enabled && entry.installed.package_state === "available") score += 30;
-    if (pluginHasWorkbench(entry)) score += 20;
+    if (pluginHasWorkbench(entry, capabilities)) score += 20;
     if (pluginMcpNames(entry, capabilities).length > 0) score += 10;
     if (pluginSkillNames(entry, capabilities).length > 0) score += 8;
     if (entry.description.trim().length >= 10) score += 12;

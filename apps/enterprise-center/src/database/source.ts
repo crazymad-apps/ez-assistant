@@ -10,7 +10,12 @@ import { CenterIdentityEntity } from '../identity/entity.js';
 import { CallEntity, RecordingEntity } from '../llm/entity.js';
 import { AuditEntity } from '../audit/entity.js';
 import { CustomAgentEntity } from '../agents/entity.js';
-import { PluginEntity, PluginPackageEntity } from '../plugins/entity.js';
+import {
+  OrganizationPluginSubscriptionEntity,
+  PluginEntity,
+  PluginPackageEntity,
+  PluginPublishTokenEntity,
+} from '../plugins/entity.js';
 
 /** 唯一业务连接池；仅在 SQL 升级/准入完成后初始化，不运行任何 Schema 同步。 */
 export function createDataSource(config: DatabaseConfig): DataSource {
@@ -36,6 +41,8 @@ export function createDataSource(config: DatabaseConfig): DataSource {
       CustomAgentEntity,
       PluginEntity,
       PluginPackageEntity,
+      OrganizationPluginSubscriptionEntity,
+      PluginPublishTokenEntity,
     ],
     synchronize: false,
     dropSchema: false,

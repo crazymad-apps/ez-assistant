@@ -1,18 +1,48 @@
 .page {
   display: flex;
   flex-direction: column;
-  min-width: 0;
-  overflow: auto;
+  gap: 16px;
 }
 
 .card {
-  min-width: 0;
+  width: 100%;
 }
 
 .filters {
   margin-bottom: 16px;
 }
 
-.state {
-  min-width: 120px;
+.search {
+  width: 240px;
+}
+
+.select {
+  width: 140px;
+}
+
+.pluginCell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.pluginMeta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.nameLink {
+  padding: 0;
+  height: auto;
+  font-weight: 500;
+}
+
+.codeLine {
+  font-size: 12px;
+}
+
+.smallText {
+  font-size: 12px;
 }

@@ -20,6 +20,7 @@ import type { RouteHeading } from '../../routes';
 const system = [
   { key: '/organizations', icon: <ApartmentOutlined />, label: '组织管理' },
   { key: '/users', icon: <TeamOutlined />, label: '用户管理' },
+  { key: '/system-plugins', icon: <ToolOutlined />, label: '共享插件库' },
   { key: '/desktop-releases', icon: <DownloadOutlined />, label: '安装包' },
   { key: '/platform-settings', icon: <SettingOutlined />, label: '平台配置' },
   { key: '/audit', icon: <AuditOutlined />, label: '系统审计' },

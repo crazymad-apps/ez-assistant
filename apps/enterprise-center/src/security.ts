@@ -14,17 +14,34 @@ const accessPolicy = Symbol('access-policy');
 export const Access = (mode: Policy['mode'], action?: string) =>
   SetMetadata(accessPolicy, { mode, action } satisfies Policy);
 
-export type AuthenticatedRequest = FastifyRequest & { token?: string; identity?: IdentityResponse };
+export type AuthenticatedRequest = FastifyRequest & { token?: string; identity?: IdentityResponse; isPublishToken?: boolean };
+
+export type RouteSecurityConfig = {
+  pluginUpload?: boolean | 'organization' | 'system';
+  pluginIconUpload?: boolean;
+  desktopReleaseUpload?: boolean;
+  allowPublishToken?: boolean;
+};
 
 /** Nest 管理接口和 raw 模型路由共用格式与 Bearer 提取；凭据用途由各自身份入口校验。 */
-export function requestCredential(request: FastifyRequest, pluginUpload = false, desktopReleaseUpload = false): string | undefined {
-  // 仅带明确上传路由标记的请求可使用归档类型，其余管理写入仍只接受 JSON。
-  if (
-    ['POST', 'PUT', 'PATCH'].includes(request.method) &&
-    !(desktopReleaseUpload ? /^multipart\/form-data(?:\s*;|$)/i : (pluginUpload ? /^(application\/zip|application\/gzip)$/i : /^application\/json(?:\s*;|$)/i))
-      .test(request.headers['content-type'] ?? '')
-  )
-    throw new IdentityError(400, 'INVALID_REQUEST');
+export function requestCredential(
+  request: FastifyRequest,
+  pluginUpload = false,
+  desktopReleaseUpload = false,
+  pluginIconUpload = false,
+): string | undefined {
+  // 仅带明确上传路由标记的请求可使用归档或图片类型，其余管理写入仍只接受 JSON。
+  if (['POST', 'PUT', 'PATCH'].includes(request.method)) {
+    const contentType = request.headers['content-type'] ?? '';
+    const allowed = desktopReleaseUpload
+      ? /^multipart\/form-data(?:\s*;|$)/i.test(contentType)
+      : pluginUpload
+        ? /^(application\/zip|application\/gzip)$/i.test(contentType)
+        : pluginIconUpload
+          ? /^(image\/png|image\/webp|image\/svg\+xml)(?:\s*;|$)/i.test(contentType)
+          : /^application\/json(?:\s*;|$)/i.test(contentType);
+    if (!allowed) throw new IdentityError(400, 'INVALID_REQUEST');
+  }
   return /^Bearer ([^\s]+)$/i.exec(request.headers.authorization ?? '')?.[1];
 }
 
@@ -39,13 +56,21 @@ export class HttpSecurity implements CanActivate {
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
 
     const check = async () => {
-      const pluginUpload = (request.routeOptions?.config as { pluginUpload?: boolean } | undefined)?.pluginUpload === true;
-      const desktopUpload = (request.routeOptions?.config as { desktopReleaseUpload?: boolean } | undefined)?.desktopReleaseUpload === true;
-      request.token = requestCredential(request, pluginUpload, desktopUpload);
+      const routeConfig = request.routeOptions?.config as RouteSecurityConfig | undefined;
+      const pluginUpload = Boolean(routeConfig?.pluginUpload);
+      const pluginIconUpload = routeConfig?.pluginIconUpload === true;
+      const desktopUpload = routeConfig?.desktopReleaseUpload === true;
+      request.token = requestCredential(request, pluginUpload, desktopUpload, pluginIconUpload);
       if (policy?.mode === 'public' || policy?.mode === 'optional') return true;
       const mode = policy?.mode;
       if (!mode)
         throw new IdentityError(403, 'BUSINESS_UNAVAILABLE');
+      // 仅对显式声明 allowPublishToken 的插件发布路由放行 mpt_ 前缀凭据进入服务层强作用域校验；
+      // 其余任何接口遇到 mpt_ 都会被 identity.me() 拒绝。
+      if (routeConfig?.allowPublishToken && request.token?.startsWith('mpt_')) {
+        request.isPublishToken = true;
+        return true;
+      }
       request.identity = await this.identity.me(request.token);
       const { user, scope } = request.identity;
       if (mode === 'system' && (scope.kind !== 'system' || !isSystemAdmin(user)))

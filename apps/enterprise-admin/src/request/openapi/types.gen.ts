@@ -27,6 +27,21 @@ export type CenterInfo = {
     min_protocol_version: number;
 };
 
+export type PackageDiagnostic = {
+    /**
+     * 稳定诊断码
+     */
+    code: string;
+    /**
+     * 包内文件路径或清单字段路径
+     */
+    path?: string;
+    /**
+     * 面向开发者的中文可读说明
+     */
+    message: string;
+};
+
 export type CenterErrorDetail = {
     /**
      * 稳定原因码
@@ -40,6 +55,10 @@ export type CenterErrorDetail = {
      * 服务端生成的请求关联标识
      */
     request_id: string;
+    /**
+     * 插件包校验失败时的结构化诊断列表（最多 20 条）
+     */
+    diagnostics?: Array<PackageDiagnostic>;
 };
 
 export type CenterErrorResponse = {
@@ -248,6 +267,8 @@ export type AuditDetails = {
     platforms?: Array<PluginPlatform>;
     result?: 'created' | 'replaced' | 'unchanged';
     publication?: 'unpublished' | 'listed' | 'deprecated';
+    distribution_mode?: 'disabled' | 'all' | 'selected';
+    version_status?: 'draft' | 'published' | 'yanked';
     sha256?: string;
     previous_sha256?: string;
     skill_count?: number;
@@ -661,6 +682,18 @@ export type ModelTestResult = {
     reason: string | null;
 };
 
+export type PluginUiEntrySummary = {
+    id: string;
+    title: string;
+    kind: 'card' | 'app';
+};
+
+export type PluginUiSummary = {
+    app_count: number;
+    card_count: number;
+    entries: Array<PluginUiEntrySummary>;
+};
+
 export type PluginVersionSummary = {
     version: string;
     platforms: Array<PluginPlatform>;
@@ -670,6 +703,17 @@ export type PluginVersionSummary = {
     archive_format: 'zip' | 'tar_gzip';
     sha256: string;
     size_bytes: number;
+    status: 'draft' | 'published' | 'yanked';
+    published_at?: string;
+    yanked_at?: string;
+    ui_summary?: PluginUiSummary;
+    category?: 'productivity' | 'development' | 'data' | 'design' | 'marketing' | 'operations' | 'communication' | 'other';
+    tags?: Array<string>;
+    release_notes?: string;
+    author?: string;
+    homepage?: string;
+    icon_sha256?: string;
+    icon_mime?: string;
 };
 
 export type PluginRecord = {
@@ -677,6 +721,22 @@ export type PluginRecord = {
     display_name: string;
     description: string;
     publication: 'unpublished' | 'listed' | 'deprecated';
+    source: 'shared' | 'organization';
+    category?: 'productivity' | 'development' | 'data' | 'design' | 'marketing' | 'operations' | 'communication' | 'other';
+    tags: Array<string>;
+    featured: boolean;
+    sort_order: number;
+    icon_sha256?: string;
+    icon_mime?: string;
+    author?: string;
+    homepage?: string;
+    distribution_mode?: 'disabled' | 'all' | 'selected';
+    authorized_organization_count?: number;
+    org_enabled?: boolean;
+    pinned_version?: string | null;
+    pinned_version_unavailable?: boolean;
+    conflict_with_shared?: boolean;
+    updated_at: string;
     versions: Array<PluginVersionSummary>;
 };
 
@@ -695,6 +755,14 @@ export type PluginExternalSoftwareRequirement = {
     platforms?: Array<PluginPlatform>;
 };
 
+export type PluginUiEntryDetail = {
+    id: string;
+    title: string;
+    kind: 'card' | 'app';
+    capabilities: Array<string>;
+    icon?: string;
+};
+
 export type PluginVersionDetail = {
     version: string;
     platforms: Array<PluginPlatform>;
@@ -704,9 +772,63 @@ export type PluginVersionDetail = {
     archive_format: 'zip' | 'tar_gzip';
     sha256: string;
     size_bytes: number;
+    status: 'draft' | 'published' | 'yanked';
+    published_at?: string;
+    yanked_at?: string;
+    ui_summary?: PluginUiSummary;
+    category?: 'productivity' | 'development' | 'data' | 'design' | 'marketing' | 'operations' | 'communication' | 'other';
+    tags?: Array<string>;
+    release_notes?: string;
+    author?: string;
+    homepage?: string;
+    icon_sha256?: string;
+    icon_mime?: string;
     updated_at: string;
     configuration: Array<PluginConfigurationRequirement>;
     external_software: Array<PluginExternalSoftwareRequirement>;
+    ui_entries: Array<PluginUiEntryDetail>;
+};
+
+export type PluginSourceMetadata = {
+    display_name: string;
+    description: string;
+    category?: 'productivity' | 'development' | 'data' | 'design' | 'marketing' | 'operations' | 'communication' | 'other';
+    tags: Array<string>;
+    author?: string;
+    homepage?: string;
+    icon_sha256?: string;
+};
+
+export type PluginMetadataOverrides = {
+    display_name?: string | null;
+    description?: string | null;
+    category?: 'productivity' | 'development' | 'data' | 'design' | 'marketing' | 'operations' | 'communication' | 'other';
+    tags?: Array<string> | null;
+    icon_sha256?: string | null;
+};
+
+export type PluginOrganizationGrant = {
+    organization_id: string;
+    organization_name: string;
+    authorized: boolean;
+    enabled: boolean;
+    pinned_version?: string | null;
+    has_private_conflict: boolean;
+};
+
+export type PluginSubscriptionView = {
+    enabled: boolean;
+    pinned_version?: string | null;
+    featured?: boolean | null;
+    sort_order?: number | null;
+    override_display_name?: string | null;
+    override_description?: string | null;
+    override_category?: 'productivity' | 'development' | 'data' | 'design' | 'marketing' | 'operations' | 'communication' | 'other';
+    override_tags?: Array<string> | null;
+    override_icon_sha256?: string | null;
+    platform_featured: boolean;
+    platform_sort_order: number;
+    pinned_version_unavailable: boolean;
 };
 
 export type PluginDetail = {
@@ -714,17 +836,72 @@ export type PluginDetail = {
     display_name: string;
     description: string;
     publication: 'unpublished' | 'listed' | 'deprecated';
+    source: 'shared' | 'organization';
+    category?: 'productivity' | 'development' | 'data' | 'design' | 'marketing' | 'operations' | 'communication' | 'other';
+    tags: Array<string>;
+    featured: boolean;
+    sort_order: number;
+    icon_sha256?: string;
+    icon_mime?: string;
+    author?: string;
+    homepage?: string;
+    distribution_mode?: 'disabled' | 'all' | 'selected';
+    authorized_organization_count?: number;
+    org_enabled?: boolean;
+    pinned_version?: string | null;
+    pinned_version_unavailable?: boolean;
+    conflict_with_shared?: boolean;
+    updated_at: string;
     versions: Array<PluginVersionDetail>;
     dependent_agents: Array<string>;
+    source_metadata: PluginSourceMetadata;
+    overrides: PluginMetadataOverrides;
+    organizations?: Array<PluginOrganizationGrant>;
+    subscription?: PluginSubscriptionView;
 };
 
 export type PluginDescriptionInput = {
-    display_name: string;
-    description: string;
+    display_name?: string | null;
+    description?: string | null;
+    category?: 'productivity' | 'development' | 'data' | 'design' | 'marketing' | 'operations' | 'communication' | 'other';
+    tags?: Array<string> | null;
+    featured?: boolean;
+    sort_order?: number;
+    clear_icon_override?: boolean;
+};
+
+export type PluginDistributionInput = {
+    mode: 'disabled' | 'all' | 'selected';
+    organization_ids?: Array<string>;
 };
 
 export type PluginPublicationInput = {
     listed: boolean;
+};
+
+export type PluginPreflightAgentImpact = {
+    agent_name: string;
+    organization_name?: string;
+    missing_skills: Array<string>;
+    missing_mcp: Array<string>;
+};
+
+export type PluginPreflightReport = {
+    version: string;
+    previous_published_version?: string;
+    dropped_platforms: Array<PluginPlatform>;
+    impacted_agents: Array<PluginPreflightAgentImpact>;
+    has_warnings: boolean;
+};
+
+export type PluginVersionStatusInput = {
+    status: 'published' | 'yanked';
+};
+
+export type PluginGcResult = {
+    removed_packages: number;
+    removed_icons: number;
+    freed_bytes: number;
 };
 
 export type PackageUploadResult = {
@@ -735,6 +912,8 @@ export type PackageUploadResult = {
     sha256: string;
     size_bytes: number;
     result: 'created' | 'replaced' | 'unchanged';
+    status: 'draft' | 'published' | 'yanked';
+    icon_sha256?: string;
 };
 
 export type PackageCurrent = {
@@ -744,6 +923,59 @@ export type PackageCurrent = {
     archive_format: 'zip' | 'tar_gzip';
     sha256: string;
     size_bytes: number;
+    status: 'draft' | 'published' | 'yanked';
+};
+
+export type PluginPublishTokenRecord = {
+    id: string;
+    scope: 'system' | 'organization';
+    name: string;
+    token_prefix: string;
+    allowed_plugins: Array<string>;
+    allow_publish: boolean;
+    expires_at?: string | null;
+    revoked_at?: string | null;
+    last_used_at?: string | null;
+    created_at: string;
+};
+
+export type PluginPublishTokenCreateInput = {
+    name: string;
+    allowed_plugins?: Array<string>;
+    allow_publish?: boolean;
+    /**
+     * 有效天数（1~365，省略表示不过期）
+     */
+    expires_in_days?: number;
+};
+
+export type PluginPublishTokenCreated = {
+    id: string;
+    scope: 'system' | 'organization';
+    name: string;
+    token_prefix: string;
+    allowed_plugins: Array<string>;
+    allow_publish: boolean;
+    expires_at?: string | null;
+    revoked_at?: string | null;
+    last_used_at?: string | null;
+    created_at: string;
+    /**
+     * 明文发布凭据，仅创建时返回一次
+     */
+    token: string;
+};
+
+export type PluginSubscriptionInput = {
+    enabled: boolean;
+    pinned_version?: string | null;
+    featured?: boolean | null;
+    sort_order?: number | null;
+    override_display_name?: string | null;
+    override_description?: string | null;
+    override_category?: 'productivity' | 'development' | 'data' | 'design' | 'marketing' | 'operations' | 'communication' | 'other';
+    override_tags?: Array<string> | null;
+    clear_icon_override?: boolean;
 };
 
 export type PluginResolveInput = {
@@ -764,6 +996,17 @@ export type PluginResolvedPackage = {
     archive_format: 'zip' | 'tar_gzip';
     sha256: string;
     size_bytes: number;
+    status: 'draft' | 'published' | 'yanked';
+    published_at?: string;
+    yanked_at?: string;
+    ui_summary?: PluginUiSummary;
+    category?: 'productivity' | 'development' | 'data' | 'design' | 'marketing' | 'operations' | 'communication' | 'other';
+    tags?: Array<string>;
+    release_notes?: string;
+    author?: string;
+    homepage?: string;
+    icon_sha256?: string;
+    icon_mime?: string;
     name: string;
 };
 
@@ -2363,6 +2606,455 @@ export type TestModelConfigurationResponses = {
 
 export type TestModelConfigurationResponse = TestModelConfigurationResponses[keyof TestModelConfigurationResponses];
 
+export type ListSystemPluginsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/system/plugins';
+};
+
+export type ListSystemPluginsErrors = {
+    /**
+     * 身份、归档、存储或提交失败
+     */
+    default: CenterErrorResponse;
+};
+
+export type ListSystemPluginsError = ListSystemPluginsErrors[keyof ListSystemPluginsErrors];
+
+export type ListSystemPluginsResponses = {
+    200: Array<PluginRecord>;
+};
+
+export type ListSystemPluginsResponse = ListSystemPluginsResponses[keyof ListSystemPluginsResponses];
+
+export type DeleteSystemPluginData = {
+    body?: never;
+    headers: {
+        'If-Match': string;
+    };
+    path: {
+        name: string;
+    };
+    query?: never;
+    url: '/api/system/plugins/{name}';
+};
+
+export type DeleteSystemPluginErrors = {
+    /**
+     * 身份、归档、存储或提交失败
+     */
+    default: CenterErrorResponse;
+};
+
+export type DeleteSystemPluginError = DeleteSystemPluginErrors[keyof DeleteSystemPluginErrors];
+
+export type DeleteSystemPluginResponses = {
+    204: void;
+};
+
+export type DeleteSystemPluginResponse = DeleteSystemPluginResponses[keyof DeleteSystemPluginResponses];
+
+export type GetSystemPluginData = {
+    body?: never;
+    path: {
+        name: string;
+    };
+    query?: never;
+    url: '/api/system/plugins/{name}';
+};
+
+export type GetSystemPluginErrors = {
+    /**
+     * 身份、归档、存储或提交失败
+     */
+    default: CenterErrorResponse;
+};
+
+export type GetSystemPluginError = GetSystemPluginErrors[keyof GetSystemPluginErrors];
+
+export type GetSystemPluginResponses = {
+    200: PluginDetail;
+};
+
+export type GetSystemPluginResponse = GetSystemPluginResponses[keyof GetSystemPluginResponses];
+
+export type UpdateSystemPluginData = {
+    body: PluginDescriptionInput;
+    headers: {
+        'If-Match': string;
+    };
+    path: {
+        name: string;
+    };
+    query?: never;
+    url: '/api/system/plugins/{name}';
+};
+
+export type UpdateSystemPluginErrors = {
+    /**
+     * 身份、归档、存储或提交失败
+     */
+    default: CenterErrorResponse;
+};
+
+export type UpdateSystemPluginError = UpdateSystemPluginErrors[keyof UpdateSystemPluginErrors];
+
+export type UpdateSystemPluginResponses = {
+    200: PluginDetail;
+};
+
+export type UpdateSystemPluginResponse = UpdateSystemPluginResponses[keyof UpdateSystemPluginResponses];
+
+export type GetSystemPluginIconData = {
+    body?: never;
+    path: {
+        name: string;
+    };
+    query?: {
+        sha?: unknown;
+    };
+    url: '/api/system/plugins/{name}/icon';
+};
+
+export type GetSystemPluginIconErrors = {
+    /**
+     * 身份、归档、存储或提交失败
+     */
+    default: CenterErrorResponse;
+};
+
+export type GetSystemPluginIconError = GetSystemPluginIconErrors[keyof GetSystemPluginIconErrors];
+
+export type GetSystemPluginIconResponses = {
+    200: unknown;
+};
+
+export type UploadSystemPluginIconData = {
+    body: Blob | File;
+    headers: {
+        'If-Match': string;
+    };
+    path: {
+        name: string;
+    };
+    query?: never;
+    url: '/api/system/plugins/{name}/icon';
+};
+
+export type UploadSystemPluginIconErrors = {
+    /**
+     * 身份、归档、存储或提交失败
+     */
+    default: CenterErrorResponse;
+};
+
+export type UploadSystemPluginIconError = UploadSystemPluginIconErrors[keyof UploadSystemPluginIconErrors];
+
+export type UploadSystemPluginIconResponses = {
+    200: PluginDetail;
+};
+
+export type UploadSystemPluginIconResponse = UploadSystemPluginIconResponses[keyof UploadSystemPluginIconResponses];
+
+export type SetSystemPluginDistributionData = {
+    body: PluginDistributionInput;
+    headers: {
+        'If-Match': string;
+    };
+    path: {
+        name: string;
+    };
+    query?: never;
+    url: '/api/system/plugins/{name}/distribution';
+};
+
+export type SetSystemPluginDistributionErrors = {
+    /**
+     * 身份、归档、存储或提交失败
+     */
+    default: CenterErrorResponse;
+};
+
+export type SetSystemPluginDistributionError = SetSystemPluginDistributionErrors[keyof SetSystemPluginDistributionErrors];
+
+export type SetSystemPluginDistributionResponses = {
+    200: PluginDetail;
+};
+
+export type SetSystemPluginDistributionResponse = SetSystemPluginDistributionResponses[keyof SetSystemPluginDistributionResponses];
+
+export type SetSystemPluginPublicationData = {
+    body: PluginPublicationInput;
+    headers: {
+        'If-Match': string;
+    };
+    path: {
+        name: string;
+    };
+    query?: never;
+    url: '/api/system/plugins/{name}/publication';
+};
+
+export type SetSystemPluginPublicationErrors = {
+    /**
+     * 身份、归档、存储或提交失败
+     */
+    default: CenterErrorResponse;
+};
+
+export type SetSystemPluginPublicationError = SetSystemPluginPublicationErrors[keyof SetSystemPluginPublicationErrors];
+
+export type SetSystemPluginPublicationResponses = {
+    200: PluginDetail;
+};
+
+export type SetSystemPluginPublicationResponse = SetSystemPluginPublicationResponses[keyof SetSystemPluginPublicationResponses];
+
+export type PreflightSystemPluginVersionData = {
+    body?: never;
+    path: {
+        name: string;
+        version: string;
+    };
+    query?: never;
+    url: '/api/system/plugins/{name}/versions/{version}/preflight';
+};
+
+export type PreflightSystemPluginVersionErrors = {
+    /**
+     * 身份、归档、存储或提交失败
+     */
+    default: CenterErrorResponse;
+};
+
+export type PreflightSystemPluginVersionError = PreflightSystemPluginVersionErrors[keyof PreflightSystemPluginVersionErrors];
+
+export type PreflightSystemPluginVersionResponses = {
+    200: PluginPreflightReport;
+};
+
+export type PreflightSystemPluginVersionResponse = PreflightSystemPluginVersionResponses[keyof PreflightSystemPluginVersionResponses];
+
+export type SetSystemPluginVersionStatusData = {
+    body: PluginVersionStatusInput;
+    path: {
+        name: string;
+        version: string;
+    };
+    query?: never;
+    url: '/api/system/plugins/{name}/versions/{version}/status';
+};
+
+export type SetSystemPluginVersionStatusErrors = {
+    /**
+     * 身份、归档、存储或提交失败
+     */
+    default: CenterErrorResponse;
+};
+
+export type SetSystemPluginVersionStatusError = SetSystemPluginVersionStatusErrors[keyof SetSystemPluginVersionStatusErrors];
+
+export type SetSystemPluginVersionStatusResponses = {
+    200: PluginDetail;
+};
+
+export type SetSystemPluginVersionStatusResponse = SetSystemPluginVersionStatusResponses[keyof SetSystemPluginVersionStatusResponses];
+
+export type DeleteSystemPluginVersionData = {
+    body?: never;
+    path: {
+        name: string;
+        version: string;
+    };
+    query?: never;
+    url: '/api/system/plugins/{name}/versions/{version}';
+};
+
+export type DeleteSystemPluginVersionErrors = {
+    /**
+     * 身份、归档、存储或提交失败
+     */
+    default: CenterErrorResponse;
+};
+
+export type DeleteSystemPluginVersionError = DeleteSystemPluginVersionErrors[keyof DeleteSystemPluginVersionErrors];
+
+export type DeleteSystemPluginVersionResponses = {
+    200: PluginDetail;
+};
+
+export type DeleteSystemPluginVersionResponse = DeleteSystemPluginVersionResponses[keyof DeleteSystemPluginVersionResponses];
+
+export type GarbageCollectPluginsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/system/plugins/gc';
+};
+
+export type GarbageCollectPluginsErrors = {
+    /**
+     * 身份、归档、存储或提交失败
+     */
+    default: CenterErrorResponse;
+};
+
+export type GarbageCollectPluginsError = GarbageCollectPluginsErrors[keyof GarbageCollectPluginsErrors];
+
+export type GarbageCollectPluginsResponses = {
+    200: PluginGcResult;
+};
+
+export type GarbageCollectPluginsResponse = GarbageCollectPluginsResponses[keyof GarbageCollectPluginsResponses];
+
+export type UploadSystemPluginPackageData = {
+    body: Blob | File;
+    path?: never;
+    query?: {
+        /**
+         * 传 true 时校验通过后直接发布为 published
+         */
+        publish?: unknown;
+    };
+    url: '/api/system/plugin-packages';
+};
+
+export type UploadSystemPluginPackageErrors = {
+    /**
+     * 身份、归档、存储或提交失败
+     */
+    default: CenterErrorResponse;
+};
+
+export type UploadSystemPluginPackageError = UploadSystemPluginPackageErrors[keyof UploadSystemPluginPackageErrors];
+
+export type UploadSystemPluginPackageResponses = {
+    200: PackageUploadResult;
+    201: PackageUploadResult;
+};
+
+export type UploadSystemPluginPackageResponse = UploadSystemPluginPackageResponses[keyof UploadSystemPluginPackageResponses];
+
+export type GetCurrentSystemPluginPackageData = {
+    body?: never;
+    path: {
+        name: string;
+        version: string;
+    };
+    query?: never;
+    url: '/api/system/plugin-packages/{name}/versions/{version}';
+};
+
+export type GetCurrentSystemPluginPackageErrors = {
+    /**
+     * 身份、归档、存储或提交失败
+     */
+    default: CenterErrorResponse;
+};
+
+export type GetCurrentSystemPluginPackageError = GetCurrentSystemPluginPackageErrors[keyof GetCurrentSystemPluginPackageErrors];
+
+export type GetCurrentSystemPluginPackageResponses = {
+    200: PackageCurrent;
+};
+
+export type GetCurrentSystemPluginPackageResponse = GetCurrentSystemPluginPackageResponses[keyof GetCurrentSystemPluginPackageResponses];
+
+export type DownloadSystemPluginPackageData = {
+    body?: never;
+    headers: {
+        'If-Match': string;
+    };
+    path: {
+        name: string;
+        version: string;
+    };
+    query?: never;
+    url: '/api/system/plugins/{name}/versions/{version}/package';
+};
+
+export type DownloadSystemPluginPackageErrors = {
+    /**
+     * 身份、归档、存储或提交失败
+     */
+    default: CenterErrorResponse;
+};
+
+export type DownloadSystemPluginPackageError = DownloadSystemPluginPackageErrors[keyof DownloadSystemPluginPackageErrors];
+
+export type DownloadSystemPluginPackageResponses = {
+    200: unknown;
+};
+
+export type ListSystemPluginPublishTokensData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/system/plugin-publish-tokens';
+};
+
+export type ListSystemPluginPublishTokensErrors = {
+    /**
+     * 身份、归档、存储或提交失败
+     */
+    default: CenterErrorResponse;
+};
+
+export type ListSystemPluginPublishTokensError = ListSystemPluginPublishTokensErrors[keyof ListSystemPluginPublishTokensErrors];
+
+export type ListSystemPluginPublishTokensResponses = {
+    200: Array<PluginPublishTokenRecord>;
+};
+
+export type ListSystemPluginPublishTokensResponse = ListSystemPluginPublishTokensResponses[keyof ListSystemPluginPublishTokensResponses];
+
+export type CreateSystemPluginPublishTokenData = {
+    body: PluginPublishTokenCreateInput;
+    path?: never;
+    query?: never;
+    url: '/api/system/plugin-publish-tokens';
+};
+
+export type CreateSystemPluginPublishTokenErrors = {
+    /**
+     * 身份、归档、存储或提交失败
+     */
+    default: CenterErrorResponse;
+};
+
+export type CreateSystemPluginPublishTokenError = CreateSystemPluginPublishTokenErrors[keyof CreateSystemPluginPublishTokenErrors];
+
+export type CreateSystemPluginPublishTokenResponses = {
+    201: PluginPublishTokenCreated;
+};
+
+export type CreateSystemPluginPublishTokenResponse = CreateSystemPluginPublishTokenResponses[keyof CreateSystemPluginPublishTokenResponses];
+
+export type RevokeSystemPluginPublishTokenData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/system/plugin-publish-tokens/{id}';
+};
+
+export type RevokeSystemPluginPublishTokenErrors = {
+    /**
+     * 身份、归档、存储或提交失败
+     */
+    default: CenterErrorResponse;
+};
+
+export type RevokeSystemPluginPublishTokenError = RevokeSystemPluginPublishTokenErrors[keyof RevokeSystemPluginPublishTokenErrors];
+
+export type RevokeSystemPluginPublishTokenResponses = {
+    204: void;
+};
+
+export type RevokeSystemPluginPublishTokenResponse = RevokeSystemPluginPublishTokenResponses[keyof RevokeSystemPluginPublishTokenResponses];
+
 export type ListPluginsData = {
     body?: never;
     path?: never;
@@ -2385,12 +3077,41 @@ export type ListPluginsResponses = {
 
 export type ListPluginsResponse = ListPluginsResponses[keyof ListPluginsResponses];
 
+export type DeletePluginData = {
+    body?: never;
+    headers: {
+        'If-Match': string;
+    };
+    path: {
+        name: string;
+    };
+    query?: never;
+    url: '/api/plugins/{name}';
+};
+
+export type DeletePluginErrors = {
+    /**
+     * 身份、归档、存储或提交失败
+     */
+    default: CenterErrorResponse;
+};
+
+export type DeletePluginError = DeletePluginErrors[keyof DeletePluginErrors];
+
+export type DeletePluginResponses = {
+    204: void;
+};
+
+export type DeletePluginResponse = DeletePluginResponses[keyof DeletePluginResponses];
+
 export type GetPluginData = {
     body?: never;
     path: {
         name: string;
     };
-    query?: never;
+    query?: {
+        source?: 'shared' | 'organization';
+    };
     url: '/api/plugins/{name}';
 };
 
@@ -2439,6 +3160,112 @@ export type UpdatePluginResponses = {
 
 export type UpdatePluginResponse = UpdatePluginResponses[keyof UpdatePluginResponses];
 
+export type GetPluginIconData = {
+    body?: never;
+    path: {
+        name: string;
+    };
+    query?: {
+        source?: 'shared' | 'organization';
+        sha?: unknown;
+    };
+    url: '/api/plugins/{name}/icon';
+};
+
+export type GetPluginIconErrors = {
+    /**
+     * 身份、归档、存储或提交失败
+     */
+    default: CenterErrorResponse;
+};
+
+export type GetPluginIconError = GetPluginIconErrors[keyof GetPluginIconErrors];
+
+export type GetPluginIconResponses = {
+    200: unknown;
+};
+
+export type UploadPluginIconData = {
+    body: Blob | File;
+    headers: {
+        'If-Match': string;
+    };
+    path: {
+        name: string;
+    };
+    query?: never;
+    url: '/api/plugins/{name}/icon';
+};
+
+export type UploadPluginIconErrors = {
+    /**
+     * 身份、归档、存储或提交失败
+     */
+    default: CenterErrorResponse;
+};
+
+export type UploadPluginIconError = UploadPluginIconErrors[keyof UploadPluginIconErrors];
+
+export type UploadPluginIconResponses = {
+    200: PluginDetail;
+};
+
+export type UploadPluginIconResponse = UploadPluginIconResponses[keyof UploadPluginIconResponses];
+
+export type UpdatePluginSubscriptionData = {
+    body: PluginSubscriptionInput;
+    headers: {
+        'If-Match': string;
+    };
+    path: {
+        name: string;
+    };
+    query?: never;
+    url: '/api/plugins/{name}/subscription';
+};
+
+export type UpdatePluginSubscriptionErrors = {
+    /**
+     * 身份、归档、存储或提交失败
+     */
+    default: CenterErrorResponse;
+};
+
+export type UpdatePluginSubscriptionError = UpdatePluginSubscriptionErrors[keyof UpdatePluginSubscriptionErrors];
+
+export type UpdatePluginSubscriptionResponses = {
+    200: PluginDetail;
+};
+
+export type UpdatePluginSubscriptionResponse = UpdatePluginSubscriptionResponses[keyof UpdatePluginSubscriptionResponses];
+
+export type UploadPluginSubscriptionIconData = {
+    body: Blob | File;
+    headers: {
+        'If-Match': string;
+    };
+    path: {
+        name: string;
+    };
+    query?: never;
+    url: '/api/plugins/{name}/subscription/icon';
+};
+
+export type UploadPluginSubscriptionIconErrors = {
+    /**
+     * 身份、归档、存储或提交失败
+     */
+    default: CenterErrorResponse;
+};
+
+export type UploadPluginSubscriptionIconError = UploadPluginSubscriptionIconErrors[keyof UploadPluginSubscriptionIconErrors];
+
+export type UploadPluginSubscriptionIconResponses = {
+    200: PluginDetail;
+};
+
+export type UploadPluginSubscriptionIconResponse = UploadPluginSubscriptionIconResponses[keyof UploadPluginSubscriptionIconResponses];
+
 export type SetPluginPublicationData = {
     body: PluginPublicationInput;
     headers: {
@@ -2469,10 +3296,118 @@ export type SetPluginPublicationResponses = {
 
 export type SetPluginPublicationResponse = SetPluginPublicationResponses[keyof SetPluginPublicationResponses];
 
+export type PreflightPluginVersionData = {
+    body?: never;
+    path: {
+        name: string;
+        version: string;
+    };
+    query?: never;
+    url: '/api/plugins/{name}/versions/{version}/preflight';
+};
+
+export type PreflightPluginVersionErrors = {
+    /**
+     * 身份、归档、存储或提交失败
+     */
+    default: CenterErrorResponse;
+};
+
+export type PreflightPluginVersionError = PreflightPluginVersionErrors[keyof PreflightPluginVersionErrors];
+
+export type PreflightPluginVersionResponses = {
+    200: PluginPreflightReport;
+};
+
+export type PreflightPluginVersionResponse = PreflightPluginVersionResponses[keyof PreflightPluginVersionResponses];
+
+export type SetPluginVersionStatusData = {
+    body: PluginVersionStatusInput;
+    path: {
+        name: string;
+        version: string;
+    };
+    query?: never;
+    url: '/api/plugins/{name}/versions/{version}/status';
+};
+
+export type SetPluginVersionStatusErrors = {
+    /**
+     * 身份、归档、存储或提交失败
+     */
+    default: CenterErrorResponse;
+};
+
+export type SetPluginVersionStatusError = SetPluginVersionStatusErrors[keyof SetPluginVersionStatusErrors];
+
+export type SetPluginVersionStatusResponses = {
+    200: PluginDetail;
+};
+
+export type SetPluginVersionStatusResponse = SetPluginVersionStatusResponses[keyof SetPluginVersionStatusResponses];
+
+export type DeletePluginVersionData = {
+    body?: never;
+    path: {
+        name: string;
+        version: string;
+    };
+    query?: never;
+    url: '/api/plugins/{name}/versions/{version}';
+};
+
+export type DeletePluginVersionErrors = {
+    /**
+     * 身份、归档、存储或提交失败
+     */
+    default: CenterErrorResponse;
+};
+
+export type DeletePluginVersionError = DeletePluginVersionErrors[keyof DeletePluginVersionErrors];
+
+export type DeletePluginVersionResponses = {
+    200: PluginDetail;
+};
+
+export type DeletePluginVersionResponse = DeletePluginVersionResponses[keyof DeletePluginVersionResponses];
+
+export type DownloadOrgPluginPackageData = {
+    body?: never;
+    headers: {
+        'If-Match': string;
+    };
+    path: {
+        name: string;
+        version: string;
+    };
+    query?: {
+        source?: 'shared' | 'organization';
+    };
+    url: '/api/plugins/{name}/versions/{version}/package';
+};
+
+export type DownloadOrgPluginPackageErrors = {
+    /**
+     * 身份、归档、存储或提交失败
+     */
+    default: CenterErrorResponse;
+};
+
+export type DownloadOrgPluginPackageError = DownloadOrgPluginPackageErrors[keyof DownloadOrgPluginPackageErrors];
+
+export type DownloadOrgPluginPackageResponses = {
+    200: unknown;
+};
+
 export type UploadPluginPackageData = {
     body: Blob | File;
     path?: never;
-    query?: never;
+    query?: {
+        /**
+         * 传 true 时校验通过后直接发布为 published
+         */
+        publish?: unknown;
+    };
     url: '/api/plugin-packages';
 };
 
@@ -2516,6 +3451,74 @@ export type GetCurrentPluginPackageResponses = {
 };
 
 export type GetCurrentPluginPackageResponse = GetCurrentPluginPackageResponses[keyof GetCurrentPluginPackageResponses];
+
+export type ListPluginPublishTokensData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/plugin-publish-tokens';
+};
+
+export type ListPluginPublishTokensErrors = {
+    /**
+     * 身份、归档、存储或提交失败
+     */
+    default: CenterErrorResponse;
+};
+
+export type ListPluginPublishTokensError = ListPluginPublishTokensErrors[keyof ListPluginPublishTokensErrors];
+
+export type ListPluginPublishTokensResponses = {
+    200: Array<PluginPublishTokenRecord>;
+};
+
+export type ListPluginPublishTokensResponse = ListPluginPublishTokensResponses[keyof ListPluginPublishTokensResponses];
+
+export type CreatePluginPublishTokenData = {
+    body: PluginPublishTokenCreateInput;
+    path?: never;
+    query?: never;
+    url: '/api/plugin-publish-tokens';
+};
+
+export type CreatePluginPublishTokenErrors = {
+    /**
+     * 身份、归档、存储或提交失败
+     */
+    default: CenterErrorResponse;
+};
+
+export type CreatePluginPublishTokenError = CreatePluginPublishTokenErrors[keyof CreatePluginPublishTokenErrors];
+
+export type CreatePluginPublishTokenResponses = {
+    201: PluginPublishTokenCreated;
+};
+
+export type CreatePluginPublishTokenResponse = CreatePluginPublishTokenResponses[keyof CreatePluginPublishTokenResponses];
+
+export type RevokePluginPublishTokenData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/plugin-publish-tokens/{id}';
+};
+
+export type RevokePluginPublishTokenErrors = {
+    /**
+     * 身份、归档、存储或提交失败
+     */
+    default: CenterErrorResponse;
+};
+
+export type RevokePluginPublishTokenError = RevokePluginPublishTokenErrors[keyof RevokePluginPublishTokenErrors];
+
+export type RevokePluginPublishTokenResponses = {
+    204: void;
+};
+
+export type RevokePluginPublishTokenResponse = RevokePluginPublishTokenResponses[keyof RevokePluginPublishTokenResponses];
 
 export type ListRuntimePluginsData = {
     body?: never;
@@ -2562,6 +3565,30 @@ export type GetRuntimePluginResponses = {
 };
 
 export type GetRuntimePluginResponse = GetRuntimePluginResponses[keyof GetRuntimePluginResponses];
+
+export type GetRuntimePluginIconData = {
+    body?: never;
+    path: {
+        name: string;
+    };
+    query?: {
+        sha?: unknown;
+    };
+    url: '/api/runtime/plugins/{name}/icon';
+};
+
+export type GetRuntimePluginIconErrors = {
+    /**
+     * 身份、归档、存储或提交失败
+     */
+    default: CenterErrorResponse;
+};
+
+export type GetRuntimePluginIconError = GetRuntimePluginIconErrors[keyof GetRuntimePluginIconErrors];
+
+export type GetRuntimePluginIconResponses = {
+    200: unknown;
+};
 
 export type ResolveRuntimePluginData = {
     body: PluginResolveInput;
