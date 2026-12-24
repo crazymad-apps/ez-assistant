@@ -629,3 +629,122 @@ fn center_and_host_agree_on_shared_archive_bytes() {
         }
     }
 }
+
+#[test]
+fn v3_manifest_and_icon_rules_match_shared_center_contract() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../packages/assistant-protocol/fixtures/plugin-manifest-v3.json"
+    ))
+    .unwrap();
+
+    for case in fixture["manifest_cases"].as_array().unwrap() {
+        let mut manifest = fixture["base"].clone();
+        for patch in case["patches"].as_array().unwrap() {
+            let path = patch["path"].as_str().unwrap();
+            let (parent, field) = path.rsplit_once('/').unwrap();
+            let object = manifest
+                .pointer_mut(parent)
+                .unwrap()
+                .as_object_mut()
+                .unwrap();
+            if patch["remove"] == true {
+                object.remove(field);
+            } else {
+                object.insert(field.into(), patch["value"].clone());
+            }
+        }
+        let result = super::PluginManifest::parse(&serde_json::to_vec(&manifest).unwrap());
+        assert_eq!(
+            result.is_ok(),
+            case["accept"].as_bool().unwrap(),
+            "manifest case: {}",
+            case["name"]
+        );
+    }
+
+    for case in fixture["icon_cases"].as_array().unwrap() {
+        let path = case["path"].as_str().unwrap();
+        let encoding = case["encoding"].as_str().unwrap();
+        let content = case["content"].as_str().unwrap();
+        let bytes = match encoding {
+            "base64" => STANDARD.decode(content).unwrap(),
+            "utf8" => content.as_bytes().to_vec(),
+            other => panic!("unexpected encoding: {other}"),
+        };
+        let result = super::icon::validate_icon(path, &bytes);
+        assert_eq!(
+            result.is_ok(),
+            case["accept"].as_bool().unwrap(),
+            "icon case: {}",
+            case["name"]
+        );
+    }
+
+    let mut oversized = vec![0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+    oversized.resize(super::icon::ICON_MAX_BYTES + 1, 0);
+    assert!(matches!(
+        super::icon::validate_icon("resources/big.png", &oversized),
+        Err(super::PackageError::TooLarge)
+    ));
+}
+
+#[test]
+fn v3_manifest_supports_host_version_boundary_and_entry_icon_validation() {
+    let manifest_json = serde_json::json!({
+        "format_version": 3,
+        "name": "brand-insights",
+        "display_name": "品牌洞察",
+        "description": "多平台声量分析",
+        "version": "1.0.0",
+        "platforms": [{"os": "macos", "arch": "arm64"}],
+        "min_host_version": "0.38.0",
+        "skills": ["brand-scan"],
+        "mcp": [],
+        "configuration": [],
+        "external_software": [],
+        "icon": "resources/icon.svg",
+        "category": "data",
+        "tags": ["voc", "brand"],
+        "release_notes": "首次发布",
+        "author": "Moki Team",
+        "homepage": "https://example.com/plugins/brand-insights"
+    });
+    let parsed =
+        super::PluginManifest::parse(&serde_json::to_vec(&manifest_json).unwrap()).unwrap();
+    assert!(!parsed.supports_host_version(&semver::Version::new(0, 37, 2)));
+    assert!(parsed.supports_host_version(&semver::Version::new(0, 38, 0)));
+    assert!(parsed.supports_host_version(&semver::Version::new(1, 0, 0)));
+
+    // 校验 validate_entries 对真实磁盘上 v3 图标文件的存在与安全检查。
+    let root = test_root();
+    fs::create_dir_all(root.path().join("skills/brand-scan")).unwrap();
+    fs::create_dir_all(root.path().join("resources")).unwrap();
+    let skill_bytes = b"---\nname: brand-scan\ndescription: Scan brand signals\n---\nBody";
+    fs::write(root.path().join("skills/brand-scan/SKILL.md"), skill_bytes).unwrap();
+    let valid_svg =
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><circle cx=\"12\" cy=\"12\" r=\"10\"/></svg>";
+    fs::write(root.path().join("resources/icon.svg"), valid_svg).unwrap();
+
+    let mut index = super::archive::EntryIndex::new();
+    index.insert(
+        "skills/brand-scan/SKILL.md".into(),
+        super::archive::EntryInfo::test_file(skill_bytes.len() as u64),
+    );
+    index.insert(
+        "resources/icon.svg".into(),
+        super::archive::EntryInfo::test_file(valid_svg.len() as u64),
+    );
+    assert!(parsed.validate_entries(root.path(), &index).is_ok());
+
+    // 替换为恶意 SVG 应被 validate_entries 拒绝。
+    let bad_svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>";
+    fs::write(root.path().join("resources/icon.svg"), bad_svg).unwrap();
+    index.get_mut("resources/icon.svg").unwrap().size = bad_svg.len() as u64;
+    assert!(parsed.validate_entries(root.path(), &index).is_err());
+
+    // 缺少图标条目应被 validate_entries 拒绝。
+    index.remove("resources/icon.svg");
+    assert!(parsed.validate_entries(root.path(), &index).is_err());
+}

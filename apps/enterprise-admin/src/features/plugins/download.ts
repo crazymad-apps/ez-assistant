@@ -1,4 +1,5 @@
 import { pluginApi } from '../../request/plugins';
+import type { PluginAdminScope } from '../../request/plugins';
 import type { PluginVersionSummary } from '../../request/openapi';
 
 type SaveWriter = { write(bytes: Uint8Array): Promise<void>; close(): Promise<void>; abort(): Promise<void> };
@@ -12,6 +13,8 @@ export async function downloadPackage(
   version: PluginVersionSummary,
   signal: AbortSignal,
   progress: (loaded: number, total: number) => void,
+  scope?: PluginAdminScope,
+  source?: 'shared' | 'organization',
 ): Promise<'saved' | 'browser'> {
   const extension = version.archive_format === 'zip' ? 'zip' : 'tar.gz';
   const filename = `${name}-${version.version}.${extension}`;
@@ -30,7 +33,19 @@ export async function downloadPackage(
   };
   resetIdle();
   try {
-    const response = await pluginApi.download(token, name, version.version, version.sha256, combined, Boolean(writer));
+    const response =
+      scope || source
+        ? await pluginApi.download(
+            token,
+            name,
+            version.version,
+            version.sha256,
+            combined,
+            Boolean(writer),
+            scope,
+            source,
+          )
+        : await pluginApi.download(token, name, version.version, version.sha256, combined, Boolean(writer));
     const length: unknown = response.headers['content-length'];
     const declared = typeof length === 'string' || typeof length === 'number' ? Number(length) : NaN;
     if (!Number.isSafeInteger(declared) || declared !== version.size_bytes)

@@ -89,11 +89,22 @@ export function adminRoutes(): RouteObject[] {
                   handle: { title, menu: '/agents' } satisfies RouteHeading,
                 })),
                 ...[
-                  { path: '/plugins', element: <PluginsRoute />, title: '插件管理' },
-                  { path: '/plugins/detail', element: <PluginDetailRoute />, title: '插件详情' },
+                  { path: '/plugins', element: <PluginsRoute scope="organization" />, title: '插件管理' },
+                  { path: '/plugins/detail', element: <PluginDetailRoute scope="organization" />, title: '插件详情' },
                 ].map(({ title, ...route }) => ({
                   ...route,
                   handle: { title, menu: '/plugins' } satisfies RouteHeading,
+                })),
+                ...[
+                  { path: '/system-plugins', element: <PluginsRoute scope="system" />, title: '共享插件库' },
+                  {
+                    path: '/system-plugins/detail',
+                    element: <PluginDetailRoute scope="system" />,
+                    title: '共享插件详情',
+                  },
+                ].map(({ title, ...route }) => ({
+                  ...route,
+                  handle: { title, menu: '/system-plugins' } satisfies RouteHeading,
                 })),
                 {
                   path: '/desktop-releases',

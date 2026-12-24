@@ -1,35 +1,43 @@
-/* 统一浮层动效只依赖 Presence 状态；业务清理由组件内 fallback 保证。 */
-[data-ez-dialog-backdrop] {
+/* 统一浮层动效只依赖 Presence 状态；GSAP 托管浮层跳过 CSS transition 避免双缓动冲突。 */
+[data-ez-dialog-backdrop]:not([data-gsap-dialog="true"]) {
   transition: opacity var(--ez-motion-dialog-backdrop-enter) var(--ez-ease-standard);
 }
 
-[data-ez-dialog-content] {
+[data-ez-dialog-content]:not([data-gsap-dialog="true"]) {
   transform-origin: center;
   transition:
     opacity var(--ez-motion-dialog-enter) var(--ez-ease-standard),
     transform var(--ez-motion-dialog-enter) var(--ez-ease-standard);
 }
 
-[data-ez-dialog-backdrop][data-presence="entering"],
-[data-ez-dialog-backdrop][data-presence="exiting"] {
+[data-ez-dialog-backdrop]:not([data-gsap-dialog="true"])[data-presence="entering"],
+[data-ez-dialog-backdrop]:not([data-gsap-dialog="true"])[data-presence="exiting"] {
   opacity: 0;
 }
 
-[data-ez-dialog-content][data-presence="entering"],
-[data-ez-dialog-content][data-presence="exiting"] {
+[data-ez-dialog-content]:not([data-gsap-dialog="true"])[data-presence="entering"],
+[data-ez-dialog-content]:not([data-gsap-dialog="true"])[data-presence="exiting"] {
   opacity: 0;
   transform: translateY(6px) scale(0.985);
 }
 
-[data-ez-dialog-backdrop][data-presence="exiting"] {
+[data-ez-dialog-backdrop]:not([data-gsap-dialog="true"])[data-presence="exiting"] {
   transition-duration: var(--ez-motion-dialog-backdrop-exit);
 }
 
-[data-ez-dialog-content][data-presence="exiting"] {
+[data-ez-dialog-content]:not([data-gsap-dialog="true"])[data-presence="exiting"] {
   transition-duration: var(--ez-motion-dialog-exit);
 }
 
+[data-gsap-dialog="true"] {
+  transform-origin: center;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  [data-gsap-dialog="true"][data-presence="exiting"] {
+    opacity: 0;
+  }
+
   *,
   *::before,
   *::after {

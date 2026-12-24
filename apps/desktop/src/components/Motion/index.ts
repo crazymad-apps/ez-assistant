@@ -1,24 +1,29 @@
 import gsap from "gsap";
 import { Flip } from "gsap/Flip";
 import { useGSAP } from "@gsap/react";
-import { useLayoutEffect, useRef, type RefObject } from "react";
+import { createElement, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
+import { usePresence } from "../Presence";
 
 // 在应用级模块顶层集中注册一次插件，避免在组件渲染周期内重复注册。
 gsap.registerPlugin(useGSAP, Flip);
 
 export { gsap, Flip, useGSAP };
 
-/** 与 styles/tokens.scss 的 --ez-motion-* 时长基线对齐，保持克制且无过冲。 */
+/** 与 styles/tokens.scss 的 --ez-motion-* 时长基线对齐，保持克制且流畅。 */
 export const MOTION_DURATION = {
   fast: 0.14,
   medium: 0.2,
   entrance: 0.26,
+  dialog_enter: 0.24,
+  dialog_exit: 0.16,
   ring: 0.36,
 } as const;
 
 export const MOTION_EASE = {
   enter: "power2.out",
   emphasis: "power3.out",
+  spring: "back.out(1.22)",
+  pop: "back.out(1.35)",
   exit: "power2.in",
 } as const;
 
@@ -146,4 +151,89 @@ export function useFlipIndicator(options: FlipIndicatorOptions): void {
       observer.disconnect();
     };
   }, [active_key, active_selector, container_ref, indicator_ref]);
+}
+
+/**
+ * 基于 GSAP 的平滑高度 + 透明度折叠容器；
+ * 展开结束后清理内联高度以免动态内容被裁切，关闭时保留内容播完退场动画再卸载。
+ */
+export function GsapCollapse(props: Readonly<{
+  children: ReactNode;
+  class_name?: string;
+  open: boolean;
+}>) {
+  const presence = usePresence(props.open, 180, { animate_initial: false });
+  const container_ref = useRef<HTMLDivElement>(null);
+  const retained_children_ref = useRef(props.children);
+  const mounted_open_ref = useRef(props.open);
+  const was_open_ref = useRef(props.open);
+
+  if (props.open) retained_children_ref.current = props.children;
+
+  useGSAP(
+    () => {
+      const node = container_ref.current;
+      if (!node) return;
+      const previous = was_open_ref.current;
+      was_open_ref.current = props.open;
+
+      // 首次挂载时本来就是展开状态，不补播入场动画。
+      if (mounted_open_ref.current && props.open) {
+        mounted_open_ref.current = false;
+        return;
+      }
+      mounted_open_ref.current = false;
+      if (previous === props.open) return;
+
+      return runMotion((reduced) => {
+        if (reduced) {
+          gsap.set(node, { clearProps: "height,opacity,overflow,transform" });
+          return;
+        }
+        if (props.open) {
+          const target_height = node.scrollHeight;
+          gsap.fromTo(
+            node,
+            { height: 0, opacity: 0, y: -4, overflow: "hidden" },
+            {
+              height: target_height,
+              opacity: 1,
+              y: 0,
+              duration: 0.22,
+              ease: MOTION_EASE.emphasis,
+              overwrite: "auto",
+              clearProps: "height,overflow,transform",
+            },
+          );
+        } else {
+          gsap.fromTo(
+            node,
+            { height: node.offsetHeight, opacity: 1, y: 0, overflow: "hidden" },
+            {
+              height: 0,
+              opacity: 0,
+              y: -4,
+              duration: 0.16,
+              ease: MOTION_EASE.exit,
+              overwrite: "auto",
+            },
+          );
+        }
+      }, container_ref);
+    },
+    { dependencies: [props.open, presence.mounted], scope: container_ref },
+  );
+
+  if (!presence.mounted) return null;
+
+  return createElement(
+    "div",
+    {
+      "aria-hidden": presence.state === "exiting" ? true : undefined,
+      className: props.class_name,
+      inert: presence.state === "exiting" ? true : undefined,
+      ref: container_ref,
+    },
+    props.open ? props.children : retained_children_ref.current,
+  );
 }

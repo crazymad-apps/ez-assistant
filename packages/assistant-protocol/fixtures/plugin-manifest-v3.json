@@ -1,0 +1,341 @@
+{
+  "base": {
+    "format_version": 3,
+    "name": "brand-insights",
+    "display_name": "品牌洞察",
+    "description": "多平台声量与评论分析插件",
+    "version": "1.0.0",
+    "platforms": [{ "os": "macos", "arch": "arm64" }],
+    "min_host_version": "0.38.0",
+    "skills": ["brand-scan"],
+    "mcp": [],
+    "configuration": [],
+    "external_software": [],
+    "icon": "resources/icon.svg",
+    "category": "analytics_placeholder",
+    "tags": ["voc", "brand"],
+    "release_notes": "首次发布\n支持多维度洞察",
+    "author": "Moki Team",
+    "homepage": "https://example.com/plugins/brand-insights"
+  },
+  "manifest_cases": [
+    {
+      "name": "v3 完整展示元数据（无 ui）合法",
+      "accept": true,
+      "patches": [{ "path": "/category", "value": "data" }]
+    },
+    {
+      "name": "v3 最小纯 skill 清单（省略所有可选展示字段）合法",
+      "accept": true,
+      "patches": [
+        { "path": "/icon", "remove": true },
+        { "path": "/category", "remove": true },
+        { "path": "/tags", "remove": true },
+        { "path": "/release_notes", "remove": true },
+        { "path": "/author", "remove": true },
+        { "path": "/homepage", "remove": true }
+      ]
+    },
+    {
+      "name": "v3 支持 png 与 webp 图标路径（扩展名不区分大小写）",
+      "accept": true,
+      "patches": [
+        { "path": "/category", "value": "design" },
+        { "path": "/icon", "value": "resources/Logo.PNG" }
+      ]
+    },
+    {
+      "name": "v3 接受 min_host_version >= 1.0.0",
+      "accept": true,
+      "patches": [
+        { "path": "/category", "value": "productivity" },
+        { "path": "/min_host_version", "value": "1.0.0" }
+      ]
+    },
+    {
+      "name": "v3 拒绝低于 0.38.0 的 min_host_version",
+      "accept": false,
+      "patches": [
+        { "path": "/category", "value": "data" },
+        { "path": "/min_host_version", "value": "0.37.9" }
+      ]
+    },
+    {
+      "name": "v3 拒绝 skills/mcp/ui 全为空",
+      "accept": false,
+      "patches": [
+        { "path": "/category", "value": "data" },
+        { "path": "/skills", "value": [] }
+      ]
+    },
+    {
+      "name": "v3 拒绝不支持的 icon 扩展名",
+      "accept": false,
+      "patches": [
+        { "path": "/category", "value": "data" },
+        { "path": "/icon", "value": "resources/icon.jpg" }
+      ]
+    },
+    {
+      "name": "v3 拒绝非 resources/ 目录下的 icon 路径",
+      "accept": false,
+      "patches": [
+        { "path": "/category", "value": "data" },
+        { "path": "/icon", "value": "assets/icon.png" }
+      ]
+    },
+    {
+      "name": "v3 拒绝路径穿越的 icon 路径",
+      "accept": false,
+      "patches": [
+        { "path": "/category", "value": "data" },
+        { "path": "/icon", "value": "resources/../icon.png" }
+      ]
+    },
+    {
+      "name": "v3 拒绝显式 null 的可选字段",
+      "accept": false,
+      "patches": [
+        { "path": "/category", "value": "data" },
+        { "path": "/icon", "value": null }
+      ]
+    },
+    {
+      "name": "v3 拒绝非法 category 枚举",
+      "accept": false,
+      "patches": [{ "path": "/category", "value": "unknown_cat" }]
+    },
+    {
+      "name": "v3 接受最多 6 个合法 tags",
+      "accept": true,
+      "patches": [
+        { "path": "/category", "value": "operations" },
+        { "path": "/tags", "value": ["a", "b", "c", "d", "e", "f"] }
+      ]
+    },
+    {
+      "name": "v3 拒绝超过 6 个 tags",
+      "accept": false,
+      "patches": [
+        { "path": "/category", "value": "operations" },
+        { "path": "/tags", "value": ["a", "b", "c", "d", "e", "f", "g"] }
+      ]
+    },
+    {
+      "name": "v3 拒绝大小写重复的 tags",
+      "accept": false,
+      "patches": [
+        { "path": "/category", "value": "data" },
+        { "path": "/tags", "value": ["Voc", "voc"] }
+      ]
+    },
+    {
+      "name": "v3 拒绝首尾带空白的 tag",
+      "accept": false,
+      "patches": [
+        { "path": "/category", "value": "data" },
+        { "path": "/tags", "value": [" voc"] }
+      ]
+    },
+    {
+      "name": "v3 允许空字符串 release_notes",
+      "accept": true,
+      "patches": [
+        { "path": "/category", "value": "data" },
+        { "path": "/release_notes", "value": "" }
+      ]
+    },
+    {
+      "name": "v3 拒绝含换行符的 author",
+      "accept": false,
+      "patches": [
+        { "path": "/category", "value": "data" },
+        { "path": "/author", "value": "Line1\nLine2" }
+      ]
+    },
+    {
+      "name": "v3 拒绝非 http/https 的 homepage",
+      "accept": false,
+      "patches": [
+        { "path": "/category", "value": "data" },
+        { "path": "/homepage", "value": "javascript:alert(1)" }
+      ]
+    },
+    {
+      "name": "v3 拒绝携带凭据的 homepage",
+      "accept": false,
+      "patches": [
+        { "path": "/category", "value": "data" },
+        { "path": "/homepage", "value": "https://user:pass@example.com/docs" }
+      ]
+    },
+    {
+      "name": "v3 拒绝未知顶层字段",
+      "accept": false,
+      "patches": [
+        { "path": "/category", "value": "data" },
+        { "path": "/extra_field", "value": "nope" }
+      ]
+    },
+    {
+      "name": "v1 拒绝 v3 专属字段",
+      "accept": false,
+      "patches": [
+        { "path": "/format_version", "value": 1 },
+        { "path": "/min_host_version", "value": "0.28.0" },
+        { "path": "/category", "value": "data" }
+      ]
+    },
+    {
+      "name": "v2 拒绝 v3 专属字段",
+      "accept": false,
+      "patches": [
+        { "path": "/format_version", "value": 2 },
+        { "path": "/min_host_version", "value": "0.33.0" },
+        { "path": "/category", "value": "data" }
+      ]
+    }
+  ],
+  "icon_cases": [
+    {
+      "name": "合法 PNG 魔数头通过",
+      "path": "resources/icon.png",
+      "encoding": "base64",
+      "content": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "accept": true
+    },
+    {
+      "name": "合法 WebP 魔数头通过",
+      "path": "resources/icon.webp",
+      "encoding": "base64",
+      "content": "UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=",
+      "accept": true
+    },
+    {
+      "name": "合法普通 SVG（含 xmlns 命名空间）通过",
+      "path": "resources/icon.svg",
+      "encoding": "utf8",
+      "content": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><path d=\"M12 2L2 22h20z\"/></svg>",
+      "accept": true
+    },
+    {
+      "name": "合法带 XML 声明、注释与内部锚点引用的 SVG 通过",
+      "path": "resources/icon.svg",
+      "encoding": "utf8",
+      "content": "\ufeff<?xml version=\"1.0\" encoding=\"UTF-8\"?><!-- icon --><svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><defs><linearGradient id=\"g1\"><stop offset=\"0%\" stop-color=\"#fff\"/></linearGradient></defs><rect fill=\"url(#g1)\" width=\"24\" height=\"24\"/><use href=\"#g1\"/></svg>",
+      "accept": true
+    },
+    {
+      "name": "伪造 PNG 魔数拒绝",
+      "path": "resources/fake.png",
+      "encoding": "utf8",
+      "content": "not really a png file",
+      "accept": false
+    },
+    {
+      "name": "伪造 WebP 魔数拒绝",
+      "path": "resources/fake.webp",
+      "encoding": "utf8",
+      "content": "RIFF1234AVI ",
+      "accept": false
+    },
+    {
+      "name": "空文件图标拒绝",
+      "path": "resources/empty.png",
+      "encoding": "utf8",
+      "content": "",
+      "accept": false
+    },
+    {
+      "name": "不支持的扩展名拒绝",
+      "path": "resources/icon.jpg",
+      "encoding": "base64",
+      "content": "/9j/4AAQSkZJRg==",
+      "accept": false
+    },
+    {
+      "name": "缺少 svg 根元素拒绝",
+      "path": "resources/not-svg.svg",
+      "encoding": "utf8",
+      "content": "<html><body>hi</body></html>",
+      "accept": false
+    },
+    {
+      "name": "含 DOCTYPE / ENTITY 的 SVG 拒绝",
+      "path": "resources/xxe.svg",
+      "encoding": "utf8",
+      "content": "<!DOCTYPE svg [<!ENTITY xxe SYSTEM \"file:///etc/passwd\">]><svg viewBox=\"0 0 10 10\"></svg>",
+      "accept": false
+    },
+    {
+      "name": "含 script 标签的 SVG 拒绝",
+      "path": "resources/xss-script.svg",
+      "encoding": "utf8",
+      "content": "<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>",
+      "accept": false
+    },
+    {
+      "name": "含带命名空间前缀 script 标签的 SVG 拒绝",
+      "path": "resources/xss-ns-script.svg",
+      "encoding": "utf8",
+      "content": "<svg xmlns=\"http://www.w3.org/2000/svg\"><svg:script>alert(1)</svg:script></svg>",
+      "accept": false
+    },
+    {
+      "name": "含 foreignObject 的 SVG 拒绝",
+      "path": "resources/xss-foreign.svg",
+      "encoding": "utf8",
+      "content": "<svg xmlns=\"http://www.w3.org/2000/svg\"><foreignObject><body></body></foreignObject></svg>",
+      "accept": false
+    },
+    {
+      "name": "含 onload 事件属性的 SVG 拒绝",
+      "path": "resources/xss-event.svg",
+      "encoding": "utf8",
+      "content": "<svg xmlns=\"http://www.w3.org/2000/svg\" onload=\"alert(1)\"><path d=\"M0 0\"/></svg>",
+      "accept": false
+    },
+    {
+      "name": "含实体编码 javascript 协议的 SVG 拒绝",
+      "path": "resources/xss-entity.svg",
+      "encoding": "utf8",
+      "content": "<svg xmlns=\"http://www.w3.org/2000/svg\"><a href=\"&#x6a;avascript:alert(1)\"><rect/></a></svg>",
+      "accept": false
+    },
+    {
+      "name": "含 data URI 的 SVG 拒绝",
+      "path": "resources/xss-data.svg",
+      "encoding": "utf8",
+      "content": "<svg xmlns=\"http://www.w3.org/2000/svg\"><image href=\"data:image/png;base64,AAAA\"/></svg>",
+      "accept": false
+    },
+    {
+      "name": "含外部 https href 引用的 SVG 拒绝",
+      "path": "resources/ext-href.svg",
+      "encoding": "utf8",
+      "content": "<svg xmlns=\"http://www.w3.org/2000/svg\"><image href=\"https://evil.example/track.png\"/></svg>",
+      "accept": false
+    },
+    {
+      "name": "含外部 url(...) 引用的 SVG 拒绝",
+      "path": "resources/ext-url.svg",
+      "encoding": "utf8",
+      "content": "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect style=\"fill:url(https://evil.example/a.svg#g)\"/></svg>",
+      "accept": false
+    },
+    {
+      "name": "含 CSS @import 的 SVG 拒绝",
+      "path": "resources/ext-import.svg",
+      "encoding": "utf8",
+      "content": "<svg xmlns=\"http://www.w3.org/2000/svg\"><style>@import url(\"#x\");</style></svg>",
+      "accept": false
+    },
+    {
+      "name": "含 animate 元素的 SVG 拒绝",
+      "path": "resources/xss-animate.svg",
+      "encoding": "utf8",
+      "content": "<svg xmlns=\"http://www.w3.org/2000/svg\"><animate attributeName=\"href\" to=\"#x\"/></svg>",
+      "accept": false
+    }
+  ]
+}

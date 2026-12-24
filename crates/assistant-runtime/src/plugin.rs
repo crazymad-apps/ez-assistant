@@ -1610,6 +1610,66 @@ fn project_plugin(
             })
         })
         .collect();
+    let ui: Option<assistant_protocol::PluginUi> = manifest
+        .as_ref()
+        .and_then(|manifest| manifest.get("ui"))
+        .and_then(|ui| serde_json::from_value(ui.clone()).ok());
+    let icon_path = manifest
+        .as_ref()
+        .and_then(|manifest| manifest.get("icon"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned)
+        .or_else(|| {
+            let supported_icon = |path: &str| {
+                let lower = path.to_ascii_lowercase();
+                lower.ends_with(".png") || lower.ends_with(".webp") || lower.ends_with(".svg")
+            };
+            ui.as_ref().and_then(|u| {
+                u.entries
+                    .iter()
+                    .find(|e| {
+                        e.kind == assistant_protocol::PluginUiEntryKind::App
+                            && e.icon.as_deref().is_some_and(supported_icon)
+                    })
+                    .or_else(|| {
+                        u.entries
+                            .iter()
+                            .find(|e| e.icon.as_deref().is_some_and(supported_icon))
+                    })
+                    .and_then(|e| e.icon.clone())
+            })
+        });
+    let category = manifest
+        .as_ref()
+        .and_then(|manifest| manifest.get("category"))
+        .and_then(|v| serde_json::from_value::<assistant_protocol::PluginCategory>(v.clone()).ok());
+    let tags = manifest
+        .as_ref()
+        .and_then(|manifest| manifest.get("tags"))
+        .and_then(serde_json::Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .filter(|items| !items.is_empty());
+    let release_notes = manifest
+        .as_ref()
+        .and_then(|manifest| manifest.get("release_notes"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+    let author = manifest
+        .as_ref()
+        .and_then(|manifest| manifest.get("author"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+    let homepage = manifest
+        .as_ref()
+        .and_then(|manifest| manifest.get("homepage"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
     InstalledPluginSnapshot {
         name: plugin.name.clone(),
         display_name: manifest
@@ -1634,10 +1694,13 @@ fn project_plugin(
         external_software,
         skills: declared_names(manifest.as_ref(), "skills"),
         mcp: declared_names(manifest.as_ref(), "mcp"),
-        ui: manifest
-            .as_ref()
-            .and_then(|manifest| manifest.get("ui"))
-            .and_then(|ui| serde_json::from_value(ui.clone()).ok()),
+        ui,
+        icon_path,
+        category,
+        tags,
+        release_notes,
+        author,
+        homepage,
     }
 }
 

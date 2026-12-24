@@ -1884,7 +1884,11 @@ skills: Array<string>, mcp: Array<string>,
 /**
  * 当前包声明的 UI 入口；不包含 HTML，声明不授予页面能力。
  */
-ui?: PluginUi, };
+ui?: PluginUi,
+/**
+ * 包内相对图标路径（v3 顶层 icon 或 v2 UI 入口回退）。
+ */
+icon_path?: string, category?: PluginCategory, tags?: Array<string>, release_notes?: string, author?: string, homepage?: string, };
 
 /**
  * 一段内部上下文；`kind` 为 Runtime 的来源类别（如 `controller_delivery`），普通文字为 `text`。
@@ -2528,6 +2532,8 @@ export type PinnedMemorySnapshot = { id: string, category: string, content: stri
 
 export type PluginArchiveFormat = "zip" | "tar_gzip";
 
+export type PluginCategory = "productivity" | "development" | "data" | "design" | "marketing" | "operations" | "communication" | "other";
+
 export type PluginConfigFileSnapshot = { path: string, revision: string, size_bytes: number, };
 
 export type PluginConfigFilesSnapshot = { files: Array<PluginConfigFileSnapshot>, };
@@ -2536,11 +2542,13 @@ export type PluginConfigurationFieldSnapshot = { name: string, label: string, re
 
 export type PluginListSnapshot = { plugins: Array<InstalledPluginSnapshot>, cleanup_blocked: boolean, operations: Array<PluginOperationSnapshot>, };
 
-export type PluginMarketEntry = { name: string, display_name: string, description: string, versions: Array<PluginMarketVersion>, };
+export type PluginMarketEntry = { name: string, display_name: string, description: string, versions: Array<PluginMarketVersion>, source?: PluginMarketSource, category?: PluginCategory, tags?: Array<string>, featured?: boolean, sort_order?: number, icon_sha256?: string, icon_mime?: string, author?: string, homepage?: string, pinned_version?: string, };
 
 export type PluginMarketSnapshot = { plugins: Array<PluginMarketEntry>, };
 
-export type PluginMarketVersion = { version: string, sha256: string, size_bytes: number, archive_format: PluginArchiveFormat, platforms?: Array<PluginPlatform>, min_host_version?: string, skills: Array<string>, mcp: Array<string>, };
+export type PluginMarketSource = "shared" | "organization";
+
+export type PluginMarketVersion = { version: string, sha256: string, size_bytes: number, archive_format: PluginArchiveFormat, platforms?: Array<PluginPlatform>, min_host_version?: string, skills: Array<string>, mcp: Array<string>, ui_summary?: PluginUiSummary, category?: PluginCategory, tags?: Array<string>, release_notes?: string, author?: string, homepage?: string, icon_sha256?: string, icon_mime?: string, };
 
 export type PluginOperationKind = "install" | "update" | "uninstall";
 
@@ -2580,7 +2588,11 @@ export type PluginUiEntry = { id: string, title: string, kind: PluginUiEntryKind
 
 export type PluginUiEntryKind = "card" | "app";
 
+export type PluginUiEntrySummary = { id: string, title: string, kind: PluginUiEntryKind, };
+
 export type PluginUiResource = { "type": "package", path: string, } | { "type": "mcp", server: string, uri: string, };
+
+export type PluginUiSummary = { app_count: number, card_count: number, entries: Array<PluginUiEntrySummary>, };
 
 export type PollAssistantChannelRegistrationResult = { "state": "pending", "payload": { interval_ms: number, } } | { "state": "connected", "payload": ListAssistantChannelsResult };
 

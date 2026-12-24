@@ -4,13 +4,16 @@ mod archive;
 mod capabilities;
 pub(crate) mod config_files;
 mod files;
+mod icon;
 mod manifest;
 mod paths;
 
 pub(crate) use archive::{ArchiveFormat, prepare_archive_with_cancel};
 pub(crate) use files::HostPluginFiles;
 
+pub(crate) use icon::validate_icon as validate_icon_bytes;
 pub(crate) use manifest::{PluginManifest, plugin_name};
+pub(crate) use paths::PluginPaths;
 
 use thiserror::Error;
 

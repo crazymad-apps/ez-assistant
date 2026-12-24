@@ -1,4 +1,4 @@
-//! 插件 v1／v2 清单及入口静态准入；此阶段不启动包内程序。
+//! 插件 v1／v2／v3 清单及入口静态准入；此阶段不启动包内程序。
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -12,7 +12,28 @@ use serde_json::Value;
 use super::{
     PackageError, Result,
     archive::{EntryIndex, EntryKind},
+    icon,
 };
+
+const PLUGIN_CATEGORIES: &[&str] = &[
+    "productivity",
+    "development",
+    "data",
+    "design",
+    "marketing",
+    "operations",
+    "communication",
+    "other",
+];
+
+const V3_ONLY_FIELDS: &[&str] = &[
+    "icon",
+    "category",
+    "tags",
+    "release_notes",
+    "author",
+    "homepage",
+];
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -61,6 +82,12 @@ pub(crate) struct PluginManifest {
     pub(crate) configuration: Vec<Configuration>,
     pub(crate) external_software: Vec<ExternalSoftware>,
     pub(crate) ui: Option<assistant_protocol::PluginUi>,
+    pub(crate) icon: Option<String>,
+    pub(crate) category: Option<String>,
+    pub(crate) tags: Option<Vec<String>>,
+    pub(crate) release_notes: Option<String>,
+    pub(crate) author: Option<String>,
+    pub(crate) homepage: Option<String>,
 }
 
 fn valid_text(value: &str, max: usize, allow_empty: bool, multiline: bool) -> bool {
@@ -111,20 +138,75 @@ fn unique<'a>(items: impl IntoIterator<Item = &'a String>) -> bool {
     items.into_iter().all(|item| seen.insert(item))
 }
 
+fn valid_resource_path(path: &str) -> bool {
+    valid_text(path, 1024, false, false)
+        && path.len() <= 1024
+        && path.starts_with("resources/")
+        && !path.contains('\\')
+        && !path.chars().any(|ch| {
+            let code = ch as u32;
+            code <= 0x1f || (0x7f..=0x9f).contains(&code)
+        })
+        && !path
+            .split('/')
+            .any(|part| part.is_empty() || matches!(part, "." | ".."))
+}
+
+fn valid_tags(tags: &[String]) -> bool {
+    if tags.len() > 6 {
+        return false;
+    }
+    let mut seen = BTreeSet::new();
+    for tag in tags {
+        if !valid_text(tag, 32, false, false) || tag != tag.trim() {
+            return false;
+        }
+        if !seen.insert(tag.to_lowercase()) {
+            return false;
+        }
+    }
+    true
+}
+
+fn valid_homepage(url: &str) -> bool {
+    valid_text(url, 2048, false, false)
+        && url::Url::parse(url).is_ok_and(|parsed| {
+            matches!(parsed.scheme(), "http" | "https")
+                && parsed.username().is_empty()
+                && parsed.password().is_none()
+        })
+}
+
 impl PluginManifest {
     pub(crate) fn parse(bytes: &[u8]) -> Result<Self> {
         if bytes.len() > 1024 * 1024 {
             return Err(PackageError::TooLarge);
         }
         let raw: Value = serde_json::from_slice(bytes).map_err(|_| PackageError::Invalid)?;
-        let has_ui = raw.get("ui").is_some();
+        let raw_object = raw.as_object().ok_or(PackageError::Invalid)?;
+        let has_ui = raw_object.contains_key("ui");
+        let has_v3_field = V3_ONLY_FIELDS
+            .iter()
+            .any(|key| raw_object.contains_key(*key));
+        // 显式 null 不等同于省略字段，与企业中心严格白名单解析保持一致。
+        if has_ui && raw_object.get("ui").is_some_and(Value::is_null)
+            || V3_ONLY_FIELDS
+                .iter()
+                .any(|key| raw_object.get(*key).is_some_and(Value::is_null))
+        {
+            return Err(PackageError::Invalid);
+        }
         let manifest: Self = serde_json::from_value(raw).map_err(|_| PackageError::Invalid)?;
-        if !matches!(manifest.format_version, 1 | 2)
-            || (manifest.format_version == 1 && has_ui)
+        if !matches!(manifest.format_version, 1..=3)
+            || (manifest.format_version == 1 && (has_ui || has_v3_field))
             || (manifest.format_version == 2
-                && (manifest.ui.is_none()
+                && (has_v3_field
+                    || manifest.ui.is_none()
                     || Version::parse(&manifest.min_host_version)
                         .is_ok_and(|v| v < Version::new(0, 33, 0))))
+            || (manifest.format_version == 3
+                && Version::parse(&manifest.min_host_version)
+                    .is_ok_and(|v| v < Version::new(0, 38, 0)))
             || !valid_text(&manifest.name, 64, false, false)
             || !plugin_name(&manifest.name)
             || !valid_text(&manifest.display_name, 128, false, false)
@@ -159,6 +241,30 @@ impl PluginManifest {
             || manifest.external_software.len() > 128
             || !unique(manifest.configuration.iter().map(|c| &c.name))
             || !unique(manifest.external_software.iter().map(|s| &s.name))
+            || manifest
+                .icon
+                .as_deref()
+                .is_some_and(|path| !valid_resource_path(path) || icon::icon_format(path).is_none())
+            || manifest
+                .category
+                .as_deref()
+                .is_some_and(|cat| !PLUGIN_CATEGORIES.contains(&cat))
+            || manifest
+                .tags
+                .as_deref()
+                .is_some_and(|tags| !valid_tags(tags))
+            || manifest
+                .release_notes
+                .as_deref()
+                .is_some_and(|notes| !valid_text(notes, 4096, true, true))
+            || manifest
+                .author
+                .as_deref()
+                .is_some_and(|author| !valid_text(author, 128, false, false))
+            || manifest
+                .homepage
+                .as_deref()
+                .is_some_and(|url| !valid_homepage(url))
         {
             return Err(PackageError::Invalid);
         }
@@ -201,10 +307,15 @@ impl PluginManifest {
     }
 
     pub(super) fn supports_host(&self) -> bool {
+        Version::parse(env!("CARGO_PKG_VERSION"))
+            .is_ok_and(|current| self.supports_host_version(&current))
+    }
+
+    pub(super) fn supports_host_version(&self, current: &Version) -> bool {
         let Ok(required) = Version::parse(&self.min_host_version) else {
             return false;
         };
-        Version::parse(env!("CARGO_PKG_VERSION")).is_ok_and(|current| current >= required)
+        current >= &required
     }
 
     /// 完整索引建立后统一检查声明与实际入口；任何平台缺项均拒绝整个包。
@@ -268,6 +379,10 @@ impl PluginManifest {
             let path = format!("skills/{name}/SKILL.md");
             let bytes = read_descriptor(root, index, &path, 256 * 1024)?;
             validate_skill(&bytes, name)?;
+        }
+        if let Some(icon_path) = &self.icon {
+            let bytes = read_descriptor(root, index, icon_path, icon::ICON_MAX_BYTES)?;
+            icon::validate_icon(icon_path, &bytes)?;
         }
         if let Some(ui) = &self.ui {
             for entry in &ui.entries {

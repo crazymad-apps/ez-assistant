@@ -252,7 +252,7 @@ export const SettingsDialog = observer(function SettingsDialog() {
             )}
             {settings.page === "skills" && <SkillSettingsPage />}
             {settings.page === "mcp" && <McpSettingsPage onDirtyChange={setFormDirty} />}
-            {settings.page === "plugins" && <PluginSettingsPage onDirtyChange={setFormDirty} />}
+            {settings.page === "plugins" && <PluginSettingsPage mode="settings" onDirtyChange={setFormDirty} />}
             {settings.page === "agents" && <AgentSettingsPage onDirtyChange={setFormDirty} />}
             {settings.page === "about" && <AboutSettingsPage onNavigate={selectPage} />}
           </div>

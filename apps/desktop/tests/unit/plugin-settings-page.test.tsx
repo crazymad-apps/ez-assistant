@@ -261,3 +261,251 @@ it("marks unsupported-platform market plugins clearly and disables installation"
   expect(screen.getByRole("button", { name: "安装插件" })).toBeDisabled();
   expect(command).not.toHaveBeenCalledWith(expect.objectContaining({ type: "resolve_plugin_package" }));
 });
+
+it("renders Antigravity-style featured hero, segmented tabs, embedded filter chips, and rich skill detail in workspace mode", async () => {
+  const workbench_plugin: InstalledPluginSnapshot = {
+    name: "hibrush-studio",
+    display_name: "Hibrush 灵感画廊",
+    description: "AI 灵感瀑布流与提示词工作台",
+    origin: { type: "upload" },
+    version: "1.2.0",
+    sha256: "d".repeat(64),
+    enabled: true,
+    package_state: "available",
+    settings_revision: "rev-hb",
+    configuration: [],
+    external_software: [],
+    skills: ["hibrush-prompt", "hibrush-gallery"],
+    mcp: ["hibrush"],
+    ui: {
+      entries: [{
+        id: "studio",
+        title: "Hibrush 工作台",
+        kind: "app",
+        resource: { type: "package", path: "ui/studio.html" },
+        input_schema: {},
+        capabilities: ["set-composer-draft"],
+        csp: { connectDomains: [], resourceDomains: [], frameDomains: [], baseUriDomains: [] },
+        readable_snapshot_schemas: [],
+      }],
+    },
+  };
+  const market_only: PluginMarketEntry = {
+    name: "weather-radar",
+    display_name: "天气查询",
+    description: "按地名查询实时天气与分时预报",
+    versions: [{
+      version: "0.4.0",
+      sha256: "e".repeat(64),
+      size_bytes: 5120,
+      archive_format: "zip",
+      skills: ["weather-lookup"],
+      mcp: [],
+    }],
+  };
+
+  const command = vi.fn(async (request: { type: string }) => {
+    if (request.type === "list_plugins") return { payload: { plugins: [workbench_plugin], operations: [], cleanup_blocked: false } };
+    if (request.type === "list_plugin_market") return { payload: { plugins: [market_only] } };
+    if (request.type === "list_skills") {
+      return {
+        payload: {
+          snapshot: {
+            available: true,
+            diagnostics: [],
+            skills: [
+              {
+                name: "hibrush-prompt",
+                plugin_name: "hibrush-studio",
+                description: "根据主题生成结构化生图提示词并预填到工作台",
+                source: "plugin",
+                model_invocable: true,
+                user_invocable: true,
+                enabled: true,
+                health: "ready",
+              },
+              {
+                name: "hibrush-gallery",
+                plugin_name: "hibrush-studio",
+                description: "按风格筛选线上灵感画廊素材",
+                source: "plugin",
+                model_invocable: true,
+                user_invocable: true,
+                enabled: true,
+                health: "ready",
+              },
+            ],
+          },
+        },
+      };
+    }
+    throw new Error(`Unexpected command: ${request.type}`);
+  });
+
+  const runtime = { command, listPluginConfigFiles: vi.fn(async () => ({ files: [] })) } as unknown as RuntimeClient;
+  const store = {
+    settings: { mcp: new McpSettingsStore(() => runtime) },
+    local_runtime_client: runtime,
+    local_connection: { capabilities: { mode: "enterprise" } },
+    local_projection: { application: null, is_stale: true },
+  } as unknown as RootStore;
+
+  render(
+    <AppMessageProvider>
+      <RootStoreProvider store={store}>
+        <PluginSettingsPage mode="workspace" onDirtyChange={vi.fn()} sidebar_open />
+      </RootStoreProvider>
+    </AppMessageProvider>,
+  );
+
+  // Featured Hero Banner 展示多个可切换图标卡片
+  expect(await screen.findByRole("region", { name: "精选推荐插件" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "预览精选插件 Hibrush 灵感画廊" }));
+  expect(screen.getByRole("heading", { level: 2, name: "Hibrush 灵感画廊" })).toBeVisible();
+
+  // 使用筛选器添加内嵌 Chip，Hero 自动收起并展示扁平结果流
+  fireEvent.click(screen.getByRole("button", { name: "筛选插件" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /含工作台/ }));
+  expect(screen.getByRole("button", { name: "移除筛选 含工作台" })).toBeVisible();
+  expect(screen.queryByRole("region", { name: "精选推荐插件" })).not.toBeInTheDocument();
+  expect(screen.getByText("共找到 1 个匹配插件")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "查看 天气查询 详情" })).not.toBeInTheDocument();
+
+  // 清空筛选并切换到「已安装」Tab
+  fireEvent.click(screen.getByRole("button", { name: "清空搜索和筛选" }));
+  fireEvent.click(screen.getByRole("tab", { name: /已安装/ }));
+  expect(screen.queryByRole("button", { name: "查看 天气查询 详情" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "查看 Hibrush 灵感画廊 详情" })).toBeVisible();
+
+  // 进入详情页，验证面包屑、实时技能描述、就绪度明细与分区切换
+  fireEvent.click(screen.getByRole("button", { name: "查看 Hibrush 灵感画廊 详情" }));
+  expect(screen.getByRole("navigation", { name: "插件导航" })).toHaveTextContent("插件/hibrush-studio");
+  expect(await screen.findByText("根据主题生成结构化生图提示词并预填到工作台")).toBeVisible();
+  expect(screen.getByText("/hibrush-prompt")).toBeVisible();
+  expect(screen.getByText("右侧工作台 · Hibrush 工作台")).toBeVisible();
+
+  fireEvent.click(screen.getByRole("button", { name: /查看 .* 项明细/ }));
+  expect(screen.getByText("MCP · hibrush")).toBeVisible();
+
+  fireEvent.click(screen.getByRole("tab", { name: "配置与文件" }));
+  expect(screen.getByText(/配置项已收敛至插件右侧工作台/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "卸载插件" })).toBeVisible();
+
+  // 点击面包屑返回插件列表
+  fireEvent.click(screen.getByRole("navigation", { name: "插件导航" }).querySelector("button")!);
+  expect(screen.getByRole("heading", { level: 1, name: "插件" })).toBeVisible();
+});
+
+it("loads plugin icons, filters by category and market ui_summary, and shows v3 metadata in detail", async () => {
+  const create_object_url = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:plugin-icon-test");
+  const fetchPluginIconBlob = vi.fn(async () => new Blob(["<svg/>"], { type: "image/svg+xml" }));
+
+  const shared_market: PluginMarketEntry = {
+    name: "design-studio",
+    display_name: "灵感画板",
+    description: "可视化设计工作台",
+    source: "shared",
+    category: "design",
+    tags: ["ui", "canvas"],
+    icon_sha256: "f".repeat(64),
+    icon_mime: "image/svg+xml",
+    featured: true,
+    sort_order: 20,
+    versions: [{
+      version: "2.1.0",
+      sha256: "1".repeat(64),
+      size_bytes: 4096,
+      archive_format: "zip",
+      skills: ["sketch-brief"],
+      mcp: ["design-mcp"],
+      ui_summary: {
+        app_count: 1,
+        card_count: 1,
+        entries: [
+          { id: "canvas", title: "画板工作台", kind: "app" },
+          { id: "preview", title: "设计预览卡", kind: "card" },
+        ],
+      },
+      release_notes: "新增 SVG 导出与深色模式适配。",
+      author: "Moki Design",
+      homepage: "https://example.com/design-studio",
+      icon_sha256: "f".repeat(64),
+      icon_mime: "image/svg+xml",
+    }],
+  };
+  const dev_market: PluginMarketEntry = {
+    name: "repo-helper",
+    display_name: "仓库助手",
+    description: "研发代码检索工具",
+    source: "organization",
+    category: "development",
+    tags: ["git"],
+    versions: [{
+      version: "1.0.0",
+      sha256: "2".repeat(64),
+      size_bytes: 2048,
+      archive_format: "zip",
+      skills: ["repo-search"],
+      mcp: [],
+    }],
+  };
+
+  const command = vi.fn(async (request: { type: string }) => {
+    if (request.type === "list_plugins") return { payload: { plugins: [], operations: [], cleanup_blocked: false } };
+    if (request.type === "list_plugin_market") return { payload: { plugins: [dev_market, shared_market] } };
+    throw new Error(`Unexpected command: ${request.type}`);
+  });
+
+  const runtime = {
+    instance_id: "inst-v3",
+    command,
+    listPluginConfigFiles: vi.fn(async () => ({ files: [] })),
+    fetchPluginIconBlob,
+  } as unknown as RuntimeClient;
+  const store = {
+    settings: { mcp: new McpSettingsStore(() => runtime) },
+    local_runtime_client: runtime,
+    local_connection: { capabilities: { mode: "enterprise" } },
+    local_projection: { application: null, is_stale: true },
+  } as unknown as RootStore;
+
+  render(
+    <AppMessageProvider>
+      <RootStoreProvider store={store}>
+        <PluginSettingsPage onDirtyChange={vi.fn()} />
+      </RootStoreProvider>
+    </AppMessageProvider>,
+  );
+
+  // Featured=true 插件自动成为默认 Hero 标题，并拉取真实图标；市场列表按 Antigravity 分类货架分组展示
+  expect(await screen.findByRole("heading", { level: 2, name: "灵感画板" })).toBeVisible();
+  expect(screen.getByRole("heading", { level: 2, name: "设计创意" })).toBeVisible();
+  expect(screen.getByRole("heading", { level: 2, name: "研发工程" })).toBeVisible();
+  await waitFor(() => expect(fetchPluginIconBlob).toHaveBeenCalledWith("design-studio", { sha: "f".repeat(64) }));
+  expect(create_object_url).toHaveBeenCalled();
+
+  // 通过圆形筛选器按分类筛选（在搜索栏插入内嵌 Chip）
+  fireEvent.click(screen.getByRole("button", { name: "筛选插件" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /设计创意/ }));
+  expect(screen.getByRole("button", { name: "移除筛选 设计创意" })).toBeVisible();
+  expect(screen.getByText("共找到 1 个匹配插件")).toBeVisible();
+
+  // 清空后用「含工作台」筛选未安装的市场插件（依赖 ui_summary）
+  fireEvent.click(screen.getByRole("menuitem", { name: "清除全部筛选" }));
+  fireEvent.click(screen.getByRole("button", { name: "筛选插件" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /含工作台/ }));
+  expect(screen.getByText("共找到 1 个匹配插件")).toBeVisible();
+  expect(screen.getByRole("button", { name: "查看 灵感画板 详情" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "查看 仓库助手 详情" })).not.toBeInTheDocument();
+
+  // 打开未安装的市场详情，验证来源、分类、标签、作者、主页、ui_summary 与版本说明
+  fireEvent.click(screen.getByRole("button", { name: "查看 灵感画板 详情" }));
+  expect(screen.getByText("设计创意")).toBeVisible();
+  expect(screen.getAllByText("平台共享").length).toBeGreaterThanOrEqual(1);
+  expect(screen.getByText("#canvas")).toBeVisible();
+  expect(screen.getByText("作者：Moki Design")).toBeVisible();
+  expect(screen.getByRole("link", { name: "主页 ↗" })).toHaveAttribute("href", "https://example.com/design-studio");
+  expect(screen.getByText("右侧工作台 · 画板工作台")).toBeVisible();
+  expect(screen.getByText("消息卡片 · 设计预览卡")).toBeVisible();
+  expect(screen.getByText("新增 SVG 导出与深色模式适配。")).toBeVisible();
+});

@@ -15,6 +15,13 @@ pub(crate) struct PluginPaths {
 }
 
 impl PluginPaths {
+    /// 只读场景构造插件目录路径，不尝试创建目录或修改权限。
+    pub(crate) fn read_only(user_root: &Path) -> Self {
+        Self {
+            root: user_root.join("plugins"),
+        }
+    }
+
     pub(crate) fn root(&self) -> &Path {
         &self.root
     }

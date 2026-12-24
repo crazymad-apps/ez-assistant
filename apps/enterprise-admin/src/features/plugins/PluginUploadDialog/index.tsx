@@ -1,36 +1,44 @@
 import { useRef, useState } from 'react';
-import { Alert, App, Button, Modal, Progress, Space, Typography } from 'antd';
+import { Alert, App, Button, Checkbox, Modal, Progress, Space, Tag, Typography } from 'antd';
 import type { PackageUploadResult } from '../../../request/openapi';
+import { failure } from '../../../request/api';
+import type { DiagnosticItem } from '../../../request/api';
 import { pluginApi } from '../../../request/plugins';
+import type { PluginAdminScope } from '../../../request/plugins';
 import adminStore from '../../../stores/AdminStore';
+import { versionStatusLabel } from '../model';
 import styles from './index.module.scss';
 
 type Phase = 'selected' | 'sending' | 'checking' | 'success' | 'unknown' | 'failed';
 type Props = Readonly<{
   open: boolean;
+  scope?: PluginAdminScope;
   onClose: () => void;
   onUploaded: (result: PackageUploadResult) => void;
   onInspect: (name?: string) => void;
   previousShaFor: (name: string, version: string) => string | undefined;
 }>;
 
-/** 传输字节、中心校验和发布结果分开呈现；取消不能推断事务已回滚。 */
+/** 传输字节、中心校验和发布结果分开呈现；校验失败时展示字段与路径级结构化诊断。 */
 export function PluginUploadDialog(props: Props) {
+  const scope = props.scope ?? 'organization';
   const { modal } = App.useApp();
   const input = useRef<HTMLInputElement>(null);
   const request = useRef<AbortController | undefined>(undefined);
   const completed = useRef(false);
   const [file, setFile] = useState<File>();
+  const [autoPublish, setAutoPublish] = useState(false);
   const [phase, setPhase] = useState<Phase>('selected');
   const [sent, setSent] = useState(0);
   const [error, setError] = useState('');
+  const [diagnostics, setDiagnostics] = useState<readonly DiagnosticItem[]>([]);
   const [result, setResult] = useState<PackageUploadResult>();
   const [previousSha, setPreviousSha] = useState<string>();
 
   function select(next?: File) {
     if (!next) return;
-    if (!/\.(zip|tar\.gz)$/i.test(next.name) || next.size === 0 || next.size > 2 * 1024 * 1024 * 1024) {
-      setError('请选择不超过 2 GiB 的 .zip 或 .tar.gz 完整包。');
+    if (!/\.(zip|tar\.gz|tgz)$/i.test(next.name) || next.size === 0 || next.size > 2 * 1024 * 1024 * 1024) {
+      setError('请选择不超过 2 GiB 的 .zip、.tar.gz 或 .tgz 完整包。');
       return;
     }
     setFile(next);
@@ -39,6 +47,7 @@ export function PluginUploadDialog(props: Props) {
     setPreviousSha(undefined);
     setSent(0);
     setError('');
+    setDiagnostics([]);
   }
 
   async function upload() {
@@ -48,14 +57,29 @@ export function PluginUploadDialog(props: Props) {
     completed.current = false;
     setSent(0);
     setError('');
+    setDiagnostics([]);
     setPhase('sending');
     let unknownResult = false;
+    let capturedDiagnostics: DiagnosticItem[] = [];
     const problem = await adminStore.manage(
-      (token) =>
-        pluginApi.upload(token, file, controller.signal, (loaded) => {
-          setSent(loaded);
-          if (loaded >= file.size) setPhase('checking');
-        }),
+      async (token) => {
+        try {
+          return await pluginApi.upload(
+            token,
+            file,
+            controller.signal,
+            (loaded) => {
+              setSent(loaded);
+              if (loaded >= file.size) setPhase('checking');
+            },
+            scope,
+            autoPublish,
+          );
+        } catch (err) {
+          capturedDiagnostics = failure(err, true).diagnostics;
+          throw err;
+        }
+      },
       (value) => {
         completed.current = true;
         setPreviousSha(props.previousShaFor(value.name, value.version));
@@ -69,6 +93,7 @@ export function PluginUploadDialog(props: Props) {
     );
     if (problem && !controller.signal.aborted) {
       setError(problem);
+      setDiagnostics(capturedDiagnostics);
       setPhase(unknownResult ? 'unknown' : 'failed');
     }
     if (controller.signal.aborted && !completed.current) setPhase('unknown');
@@ -77,9 +102,11 @@ export function PluginUploadDialog(props: Props) {
 
   function resetAndClose() {
     setFile(undefined);
+    setAutoPublish(false);
     setResult(undefined);
     setPreviousSha(undefined);
     setError('');
+    setDiagnostics([]);
     setSent(0);
     setPhase('selected');
     props.onClose();
@@ -107,7 +134,7 @@ export function PluginUploadDialog(props: Props) {
   return (
     <Modal
       open={props.open}
-      title="上传插件包"
+      title={scope === 'system' ? '上传平台共享插件包' : '上传本组织私有插件包'}
       width={680}
       onCancel={cancel}
       closable={!active}
@@ -156,26 +183,31 @@ export function PluginUploadDialog(props: Props) {
           <input
             ref={input}
             type="file"
-            accept=".zip,.tar.gz,application/zip,application/gzip"
+            accept=".zip,.tar.gz,.tgz,application/zip,application/gzip"
             hidden
             onChange={(event) => {
               select(event.target.files?.[0]);
               event.target.value = '';
             }}
           />
-          {file ? `${file.name} · ${(file.size / 1024 / 1024).toFixed(1)} MiB` : '选择或拖放 .zip / .tar.gz 插件包'}
+          {file
+            ? `${file.name} · ${(file.size / 1024 / 1024).toFixed(1)} MiB`
+            : '选择或拖放 .zip / .tar.gz / .tgz 插件包'}
         </div>
         <Typography.Text type="secondary">
-          包需包含声明的运行环境和依赖；Blender 等外部软件在包中声明。支持平台由中心解析包内清单，不在此勾选。
+          支持 Manifest v1 / v2 / v3（推荐 v3，可在 plugin.json 内声明图标、分类、标签与更新日志）。
         </Typography.Text>
+        <Checkbox checked={autoPublish} disabled={active} onChange={(event) => setAutoPublish(event.target.checked)}>
+          校验通过后直接发布为正式版（不勾选则保存为草稿，验证后再发布）
+        </Checkbox>
         {file && phase !== 'success' && (
-          <Alert type="warning" title="同名同版本的不同内容将替换中心当前包；已安装客户端不会收到同版本更新。" />
+          <Alert type="info" title="已发布或已撤回的版本禁止同版本号覆盖；仅草稿版本允许覆盖更新。" />
         )}
         {active && (
           <>
             <Progress percent={file ? Math.min(100, Math.round((sent / file.size) * 100)) : 0} />
             <Typography.Text>
-              {phase === 'checking' ? '字节已发送，中心正在校验和保存；尚未确认发布结果。' : '正在上传原始包字节。'}
+              {phase === 'checking' ? '字节已发送，中心正在校验清单、图标与归档结构。' : '正在上传原始包字节。'}
             </Typography.Text>
           </>
         )}
@@ -184,9 +216,9 @@ export function PluginUploadDialog(props: Props) {
             type="success"
             title={
               result.result === 'created'
-                ? '插件包已上传'
+                ? `插件包已上传（${versionStatusLabel(result.status)}）`
                 : result.result === 'replaced'
-                  ? `已替换版本 ${result.version} 的中心当前包`
+                  ? `已替换草稿版本 ${result.version} 的中心包`
                   : '该插件包已存在，中心内容未变化'
             }
             description={
@@ -194,9 +226,9 @@ export function PluginUploadDialog(props: Props) {
                 <span>
                   {result.name} · {result.version} · {result.platforms.map((p) => `${p.os}-${p.arch}`).join('、')}
                 </span>
+                {result.icon_sha256 && <span>已自动提取插件图标（SHA：{result.icon_sha256.slice(0, 12)}…）</span>}
                 {result.result === 'replaced' && previousSha && <span>旧 SHA：{previousSha}</span>}
                 <span>当前 SHA：{result.sha256}</span>
-                {result.result === 'replaced' && <span>客户端不会收到同版本更新。</span>}
               </Space>
             }
           />
@@ -204,7 +236,24 @@ export function PluginUploadDialog(props: Props) {
         {phase === 'unknown' && (
           <Alert type="warning" title="上传结果未确认，请按名称、版本和当前 SHA 核对中心记录。不要自动重传。" />
         )}
-        {error && <Alert type="error" title={error} />}
+        {error && (
+          <Alert
+            type="error"
+            title={error}
+            description={
+              diagnostics.length > 0 ? (
+                <Space orientation="vertical" size={4}>
+                  {diagnostics.map((item, idx) => (
+                    <div key={`${item.code}-${idx}`}>
+                      <Tag color="error">{item.code}</Tag>
+                      {item.path && <Typography.Text code>{item.path}</Typography.Text>} {item.message}
+                    </div>
+                  ))}
+                </Space>
+              ) : undefined
+            }
+          />
+        )}
       </div>
     </Modal>
   );

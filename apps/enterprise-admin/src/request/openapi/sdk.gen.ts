@@ -2,7 +2,7 @@
 
 import { type Client, type ClientMeta, formDataBodySerializer, type Options as Options2, type RequestResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { AddSystemOrganizationMemberData, AddSystemOrganizationMemberErrors, AddSystemOrganizationMemberResponses, ApplyHostDeviceData, ApplyHostDeviceErrors, ApplyHostDeviceResponses, ChangeOwnPasswordData, ChangeOwnPasswordErrors, ChangeOwnPasswordResponses, CreateAgentData, CreateAgentErrors, CreateAgentResponses, CreateModelProviderData, CreateModelProviderErrors, CreateModelProviderResponses, CreateOrganizationData, CreateOrganizationErrors, CreateOrganizationResponses, CreateUserData, CreateUserErrors, CreateUserResponses, DeleteAgentData, DeleteAgentErrors, DeleteAgentResponses, DeleteModelProviderData, DeleteModelProviderErrors, DeleteModelProviderResponses, DeleteUserData, DeleteUserErrors, DeleteUserResponses, DiscoverDesktopUpdateData, DiscoverDesktopUpdateErrors, DiscoverDesktopUpdateResponses, DownloadDesktopReleaseData, DownloadDesktopReleaseErrors, DownloadDesktopReleaseResponses, DownloadRuntimePluginPackageData, DownloadRuntimePluginPackageErrors, DownloadRuntimePluginPackageResponses, EndHostRegistrationData, EndHostRegistrationErrors, EndHostRegistrationResponses, ExchangeAccessScopeData, ExchangeAccessScopeErrors, ExchangeAccessScopeResponses, FindOrganizationMemberCandidateData, FindOrganizationMemberCandidateErrors, FindOrganizationMemberCandidateResponses, GetAdminFeedbackData, GetAdminFeedbackErrors, GetAdminFeedbackResponses, GetAgentData, GetAgentErrors, GetAgentResponses, GetCenterInfoData, GetCenterInfoErrors, GetCenterInfoResponses, GetCurrentIdentityData, GetCurrentIdentityErrors, GetCurrentIdentityResponses, GetCurrentPluginPackageData, GetCurrentPluginPackageErrors, GetCurrentPluginPackageResponses, GetDesktopReleaseData, GetDesktopReleaseErrors, GetDesktopReleaseResponses, GetHostDeviceData, GetHostDeviceErrors, GetHostDeviceResponses, GetHostRegistrationData, GetHostRegistrationErrors, GetHostRegistrationResponses, GetLlmCallData, GetLlmCallErrors, GetLlmCallResponses, GetLlmRecordingSettingsData, GetLlmRecordingSettingsErrors, GetLlmRecordingSettingsResponses, GetLlmSnapshotData, GetLlmSnapshotErrors, GetLlmSnapshotResponses, GetLlmUsageData, GetLlmUsageErrors, GetLlmUsageResponses, GetModelCatalogData, GetModelCatalogErrors, GetModelCatalogResponses, GetModelProviderData, GetModelProviderErrors, GetModelProviderResponses, GetModelProviderUsageData, GetModelProviderUsageErrors, GetModelProviderUsageResponses, GetModelSettingsData, GetModelSettingsErrors, GetModelSettingsResponses, GetModelTemplateStatusData, GetModelTemplateStatusErrors, GetModelTemplateStatusResponses, GetOwnFeedbackData, GetOwnFeedbackErrors, GetOwnFeedbackResponses, GetPluginData, GetPluginErrors, GetPluginResponses, GetPublishedDesktopReleaseData, GetPublishedDesktopReleaseErrors, GetPublishedDesktopReleaseResponses, GetRuntimeModelConfigurationData, GetRuntimeModelConfigurationErrors, GetRuntimeModelConfigurationResponses, GetRuntimePluginData, GetRuntimePluginErrors, GetRuntimePluginResponses, GetSiteChangelogData, GetSiteChangelogErrors, GetSiteChangelogResponses, GetSiteDownloadsData, GetSiteDownloadsErrors, GetSiteDownloadsResponses, HandleFeedbackData, HandleFeedbackErrors, HandleFeedbackResponses, ListAccessScopesData, ListAccessScopesErrors, ListAccessScopesResponses, ListAdminFeedbackData, ListAdminFeedbackErrors, ListAdminFeedbackResponses, ListAgentsData, ListAgentsErrors, ListAgentsResponses, ListDesktopReleasesData, ListDesktopReleasesErrors, ListDesktopReleasesResponses, ListFixedModelConfigurationsData, ListFixedModelConfigurationsErrors, ListFixedModelConfigurationsResponses, ListHostDevicesData, ListHostDevicesErrors, ListHostDevicesResponses, ListLlmCallsData, ListLlmCallsErrors, ListLlmCallsResponses, ListLlmUsageModelsData, ListLlmUsageModelsErrors, ListLlmUsageModelsResponses, ListManagementAuditData, ListManagementAuditErrors, ListManagementAuditResponses, ListModelProvidersData, ListModelProvidersErrors, ListModelProvidersResponses, ListOrganizationMembersData, ListOrganizationMembersErrors, ListOrganizationMembersResponses, ListOrganizationsData, ListOrganizationsErrors, ListOrganizationsResponses, ListOwnFeedbackData, ListOwnFeedbackErrors, ListOwnFeedbackResponses, ListPluginsData, ListPluginsErrors, ListPluginsResponses, ListRuntimeAgentsData, ListRuntimeAgentsErrors, ListRuntimeAgentsResponses, ListRuntimePluginsData, ListRuntimePluginsErrors, ListRuntimePluginsResponses, ListUsersData, ListUsersErrors, ListUsersResponses, LoginData, LoginErrors, LoginResponses, LogoutData, LogoutErrors, LogoutResponses, ManageHostDeviceData, ManageHostDeviceErrors, ManageHostDeviceResponses, PreviewDesktopReleaseNotesData, PreviewDesktopReleaseNotesErrors, PreviewDesktopReleaseNotesResponses, QueryModelConfigurationData, QueryModelConfigurationErrors, QueryModelConfigurationResponses, RefreshModelCatalogData, RefreshModelCatalogErrors, RefreshModelCatalogResponses, ReloadModelTemplatesData, ReloadModelTemplatesErrors, ReloadModelTemplatesResponses, RemoveOrganizationMemberData, RemoveOrganizationMemberErrors, RemoveOrganizationMemberResponses, RemoveSystemOrganizationMemberData, RemoveSystemOrganizationMemberErrors, RemoveSystemOrganizationMemberResponses, ResetModelConfigurationData, ResetModelConfigurationErrors, ResetModelConfigurationResponses, ResetUserPasswordData, ResetUserPasswordErrors, ResetUserPasswordResponses, ResolveRuntimePluginData, ResolveRuntimePluginErrors, ResolveRuntimePluginResponses, SaveLlmRecordingSettingsData, SaveLlmRecordingSettingsErrors, SaveLlmRecordingSettingsResponses, SaveModelConfigurationData, SaveModelConfigurationErrors, SaveModelConfigurationResponses, SaveModelSettingsData, SaveModelSettingsErrors, SaveModelSettingsResponses, SaveOrganizationMemberData, SaveOrganizationMemberErrors, SaveOrganizationMemberResponses, SetDesktopReleasePublicationData, SetDesktopReleasePublicationErrors, SetDesktopReleasePublicationResponses, SetPluginPublicationData, SetPluginPublicationErrors, SetPluginPublicationResponses, SubmitFeedbackData, SubmitFeedbackErrors, SubmitFeedbackResponses, TestModelConfigurationData, TestModelConfigurationErrors, TestModelConfigurationResponses, UpdateAgentData, UpdateAgentErrors, UpdateAgentResponses, UpdateDesktopReleaseNotesData, UpdateDesktopReleaseNotesErrors, UpdateDesktopReleaseNotesResponses, UpdateModelProviderData, UpdateModelProviderErrors, UpdateModelProviderResponses, UpdateOrganizationData, UpdateOrganizationErrors, UpdateOrganizationResponses, UpdatePluginData, UpdatePluginErrors, UpdatePluginResponses, UpdateSystemOrganizationMemberData, UpdateSystemOrganizationMemberErrors, UpdateSystemOrganizationMemberResponses, UpdateUserData, UpdateUserErrors, UpdateUserResponses, UploadDesktopReleaseData, UploadDesktopReleaseErrors, UploadDesktopReleaseResponses, UploadPluginPackageData, UploadPluginPackageErrors, UploadPluginPackageResponses } from './types.gen';
+import type { AddSystemOrganizationMemberData, AddSystemOrganizationMemberErrors, AddSystemOrganizationMemberResponses, ApplyHostDeviceData, ApplyHostDeviceErrors, ApplyHostDeviceResponses, ChangeOwnPasswordData, ChangeOwnPasswordErrors, ChangeOwnPasswordResponses, CreateAgentData, CreateAgentErrors, CreateAgentResponses, CreateModelProviderData, CreateModelProviderErrors, CreateModelProviderResponses, CreateOrganizationData, CreateOrganizationErrors, CreateOrganizationResponses, CreatePluginPublishTokenData, CreatePluginPublishTokenErrors, CreatePluginPublishTokenResponses, CreateSystemPluginPublishTokenData, CreateSystemPluginPublishTokenErrors, CreateSystemPluginPublishTokenResponses, CreateUserData, CreateUserErrors, CreateUserResponses, DeleteAgentData, DeleteAgentErrors, DeleteAgentResponses, DeleteModelProviderData, DeleteModelProviderErrors, DeleteModelProviderResponses, DeletePluginData, DeletePluginErrors, DeletePluginResponses, DeletePluginVersionData, DeletePluginVersionErrors, DeletePluginVersionResponses, DeleteSystemPluginData, DeleteSystemPluginErrors, DeleteSystemPluginResponses, DeleteSystemPluginVersionData, DeleteSystemPluginVersionErrors, DeleteSystemPluginVersionResponses, DeleteUserData, DeleteUserErrors, DeleteUserResponses, DiscoverDesktopUpdateData, DiscoverDesktopUpdateErrors, DiscoverDesktopUpdateResponses, DownloadDesktopReleaseData, DownloadDesktopReleaseErrors, DownloadDesktopReleaseResponses, DownloadOrgPluginPackageData, DownloadOrgPluginPackageErrors, DownloadOrgPluginPackageResponses, DownloadRuntimePluginPackageData, DownloadRuntimePluginPackageErrors, DownloadRuntimePluginPackageResponses, DownloadSystemPluginPackageData, DownloadSystemPluginPackageErrors, DownloadSystemPluginPackageResponses, EndHostRegistrationData, EndHostRegistrationErrors, EndHostRegistrationResponses, ExchangeAccessScopeData, ExchangeAccessScopeErrors, ExchangeAccessScopeResponses, FindOrganizationMemberCandidateData, FindOrganizationMemberCandidateErrors, FindOrganizationMemberCandidateResponses, GarbageCollectPluginsData, GarbageCollectPluginsErrors, GarbageCollectPluginsResponses, GetAdminFeedbackData, GetAdminFeedbackErrors, GetAdminFeedbackResponses, GetAgentData, GetAgentErrors, GetAgentResponses, GetCenterInfoData, GetCenterInfoErrors, GetCenterInfoResponses, GetCurrentIdentityData, GetCurrentIdentityErrors, GetCurrentIdentityResponses, GetCurrentPluginPackageData, GetCurrentPluginPackageErrors, GetCurrentPluginPackageResponses, GetCurrentSystemPluginPackageData, GetCurrentSystemPluginPackageErrors, GetCurrentSystemPluginPackageResponses, GetDesktopReleaseData, GetDesktopReleaseErrors, GetDesktopReleaseResponses, GetHostDeviceData, GetHostDeviceErrors, GetHostDeviceResponses, GetHostRegistrationData, GetHostRegistrationErrors, GetHostRegistrationResponses, GetLlmCallData, GetLlmCallErrors, GetLlmCallResponses, GetLlmRecordingSettingsData, GetLlmRecordingSettingsErrors, GetLlmRecordingSettingsResponses, GetLlmSnapshotData, GetLlmSnapshotErrors, GetLlmSnapshotResponses, GetLlmUsageData, GetLlmUsageErrors, GetLlmUsageResponses, GetModelCatalogData, GetModelCatalogErrors, GetModelCatalogResponses, GetModelProviderData, GetModelProviderErrors, GetModelProviderResponses, GetModelProviderUsageData, GetModelProviderUsageErrors, GetModelProviderUsageResponses, GetModelSettingsData, GetModelSettingsErrors, GetModelSettingsResponses, GetModelTemplateStatusData, GetModelTemplateStatusErrors, GetModelTemplateStatusResponses, GetOwnFeedbackData, GetOwnFeedbackErrors, GetOwnFeedbackResponses, GetPluginData, GetPluginErrors, GetPluginIconData, GetPluginIconErrors, GetPluginIconResponses, GetPluginResponses, GetPublishedDesktopReleaseData, GetPublishedDesktopReleaseErrors, GetPublishedDesktopReleaseResponses, GetRuntimeModelConfigurationData, GetRuntimeModelConfigurationErrors, GetRuntimeModelConfigurationResponses, GetRuntimePluginData, GetRuntimePluginErrors, GetRuntimePluginIconData, GetRuntimePluginIconErrors, GetRuntimePluginIconResponses, GetRuntimePluginResponses, GetSiteChangelogData, GetSiteChangelogErrors, GetSiteChangelogResponses, GetSiteDownloadsData, GetSiteDownloadsErrors, GetSiteDownloadsResponses, GetSystemPluginData, GetSystemPluginErrors, GetSystemPluginIconData, GetSystemPluginIconErrors, GetSystemPluginIconResponses, GetSystemPluginResponses, HandleFeedbackData, HandleFeedbackErrors, HandleFeedbackResponses, ListAccessScopesData, ListAccessScopesErrors, ListAccessScopesResponses, ListAdminFeedbackData, ListAdminFeedbackErrors, ListAdminFeedbackResponses, ListAgentsData, ListAgentsErrors, ListAgentsResponses, ListDesktopReleasesData, ListDesktopReleasesErrors, ListDesktopReleasesResponses, ListFixedModelConfigurationsData, ListFixedModelConfigurationsErrors, ListFixedModelConfigurationsResponses, ListHostDevicesData, ListHostDevicesErrors, ListHostDevicesResponses, ListLlmCallsData, ListLlmCallsErrors, ListLlmCallsResponses, ListLlmUsageModelsData, ListLlmUsageModelsErrors, ListLlmUsageModelsResponses, ListManagementAuditData, ListManagementAuditErrors, ListManagementAuditResponses, ListModelProvidersData, ListModelProvidersErrors, ListModelProvidersResponses, ListOrganizationMembersData, ListOrganizationMembersErrors, ListOrganizationMembersResponses, ListOrganizationsData, ListOrganizationsErrors, ListOrganizationsResponses, ListOwnFeedbackData, ListOwnFeedbackErrors, ListOwnFeedbackResponses, ListPluginPublishTokensData, ListPluginPublishTokensErrors, ListPluginPublishTokensResponses, ListPluginsData, ListPluginsErrors, ListPluginsResponses, ListRuntimeAgentsData, ListRuntimeAgentsErrors, ListRuntimeAgentsResponses, ListRuntimePluginsData, ListRuntimePluginsErrors, ListRuntimePluginsResponses, ListSystemPluginPublishTokensData, ListSystemPluginPublishTokensErrors, ListSystemPluginPublishTokensResponses, ListSystemPluginsData, ListSystemPluginsErrors, ListSystemPluginsResponses, ListUsersData, ListUsersErrors, ListUsersResponses, LoginData, LoginErrors, LoginResponses, LogoutData, LogoutErrors, LogoutResponses, ManageHostDeviceData, ManageHostDeviceErrors, ManageHostDeviceResponses, PreflightPluginVersionData, PreflightPluginVersionErrors, PreflightPluginVersionResponses, PreflightSystemPluginVersionData, PreflightSystemPluginVersionErrors, PreflightSystemPluginVersionResponses, PreviewDesktopReleaseNotesData, PreviewDesktopReleaseNotesErrors, PreviewDesktopReleaseNotesResponses, QueryModelConfigurationData, QueryModelConfigurationErrors, QueryModelConfigurationResponses, RefreshModelCatalogData, RefreshModelCatalogErrors, RefreshModelCatalogResponses, ReloadModelTemplatesData, ReloadModelTemplatesErrors, ReloadModelTemplatesResponses, RemoveOrganizationMemberData, RemoveOrganizationMemberErrors, RemoveOrganizationMemberResponses, RemoveSystemOrganizationMemberData, RemoveSystemOrganizationMemberErrors, RemoveSystemOrganizationMemberResponses, ResetModelConfigurationData, ResetModelConfigurationErrors, ResetModelConfigurationResponses, ResetUserPasswordData, ResetUserPasswordErrors, ResetUserPasswordResponses, ResolveRuntimePluginData, ResolveRuntimePluginErrors, ResolveRuntimePluginResponses, RevokePluginPublishTokenData, RevokePluginPublishTokenErrors, RevokePluginPublishTokenResponses, RevokeSystemPluginPublishTokenData, RevokeSystemPluginPublishTokenErrors, RevokeSystemPluginPublishTokenResponses, SaveLlmRecordingSettingsData, SaveLlmRecordingSettingsErrors, SaveLlmRecordingSettingsResponses, SaveModelConfigurationData, SaveModelConfigurationErrors, SaveModelConfigurationResponses, SaveModelSettingsData, SaveModelSettingsErrors, SaveModelSettingsResponses, SaveOrganizationMemberData, SaveOrganizationMemberErrors, SaveOrganizationMemberResponses, SetDesktopReleasePublicationData, SetDesktopReleasePublicationErrors, SetDesktopReleasePublicationResponses, SetPluginPublicationData, SetPluginPublicationErrors, SetPluginPublicationResponses, SetPluginVersionStatusData, SetPluginVersionStatusErrors, SetPluginVersionStatusResponses, SetSystemPluginDistributionData, SetSystemPluginDistributionErrors, SetSystemPluginDistributionResponses, SetSystemPluginPublicationData, SetSystemPluginPublicationErrors, SetSystemPluginPublicationResponses, SetSystemPluginVersionStatusData, SetSystemPluginVersionStatusErrors, SetSystemPluginVersionStatusResponses, SubmitFeedbackData, SubmitFeedbackErrors, SubmitFeedbackResponses, TestModelConfigurationData, TestModelConfigurationErrors, TestModelConfigurationResponses, UpdateAgentData, UpdateAgentErrors, UpdateAgentResponses, UpdateDesktopReleaseNotesData, UpdateDesktopReleaseNotesErrors, UpdateDesktopReleaseNotesResponses, UpdateModelProviderData, UpdateModelProviderErrors, UpdateModelProviderResponses, UpdateOrganizationData, UpdateOrganizationErrors, UpdateOrganizationResponses, UpdatePluginData, UpdatePluginErrors, UpdatePluginResponses, UpdatePluginSubscriptionData, UpdatePluginSubscriptionErrors, UpdatePluginSubscriptionResponses, UpdateSystemOrganizationMemberData, UpdateSystemOrganizationMemberErrors, UpdateSystemOrganizationMemberResponses, UpdateSystemPluginData, UpdateSystemPluginErrors, UpdateSystemPluginResponses, UpdateUserData, UpdateUserErrors, UpdateUserResponses, UploadDesktopReleaseData, UploadDesktopReleaseErrors, UploadDesktopReleaseResponses, UploadPluginIconData, UploadPluginIconErrors, UploadPluginIconResponses, UploadPluginPackageData, UploadPluginPackageErrors, UploadPluginPackageResponses, UploadPluginSubscriptionIconData, UploadPluginSubscriptionIconErrors, UploadPluginSubscriptionIconResponses, UploadSystemPluginIconData, UploadSystemPluginIconErrors, UploadSystemPluginIconResponses, UploadSystemPluginPackageData, UploadSystemPluginPackageErrors, UploadSystemPluginPackageResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -474,12 +474,227 @@ export const testModelConfiguration = <ThrowOnError extends boolean = false>(opt
 });
 
 /**
- * 管理员读取全部插件及当前版本
+ * 系统管理员读取平台共享插件库
+ */
+export const listSystemPlugins = <ThrowOnError extends boolean = false>(options?: Options<ListSystemPluginsData, ThrowOnError>): RequestResult<ListSystemPluginsResponses, ListSystemPluginsErrors, ThrowOnError> => (options?.client ?? client).get<ListSystemPluginsResponses, ListSystemPluginsErrors, ThrowOnError>({
+    responseType: 'json',
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/system/plugins',
+    ...options
+});
+
+/**
+ * 删除无引用的共享插件
+ */
+export const deleteSystemPlugin = <ThrowOnError extends boolean = false>(options: Options<DeleteSystemPluginData, ThrowOnError>): RequestResult<DeleteSystemPluginResponses, DeleteSystemPluginErrors, ThrowOnError> => (options.client ?? client).delete<DeleteSystemPluginResponses, DeleteSystemPluginErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/system/plugins/{name}',
+    ...options
+});
+
+/**
+ * 系统管理员读取共享插件详情与 ETag
+ */
+export const getSystemPlugin = <ThrowOnError extends boolean = false>(options: Options<GetSystemPluginData, ThrowOnError>): RequestResult<GetSystemPluginResponses, GetSystemPluginErrors, ThrowOnError> => (options.client ?? client).get<GetSystemPluginResponses, GetSystemPluginErrors, ThrowOnError>({
+    responseType: 'json',
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/system/plugins/{name}',
+    ...options
+});
+
+/**
+ * 以 If-Match 修改共享插件轻运营覆写
+ */
+export const updateSystemPlugin = <ThrowOnError extends boolean = false>(options: Options<UpdateSystemPluginData, ThrowOnError>): RequestResult<UpdateSystemPluginResponses, UpdateSystemPluginErrors, ThrowOnError> => (options.client ?? client).put<UpdateSystemPluginResponses, UpdateSystemPluginErrors, ThrowOnError>({
+    responseType: 'json',
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/system/plugins/{name}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * 读取共享插件图标
+ */
+export const getSystemPluginIcon = <ThrowOnError extends boolean = false>(options: Options<GetSystemPluginIconData, ThrowOnError>): RequestResult<GetSystemPluginIconResponses, GetSystemPluginIconErrors, ThrowOnError> => (options.client ?? client).get<GetSystemPluginIconResponses, GetSystemPluginIconErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/system/plugins/{name}/icon',
+    ...options
+});
+
+/**
+ * 上传或替换共享插件覆写图标
+ */
+export const uploadSystemPluginIcon = <ThrowOnError extends boolean = false>(options: Options<UploadSystemPluginIconData, ThrowOnError>): RequestResult<UploadSystemPluginIconResponses, UploadSystemPluginIconErrors, ThrowOnError> => (options.client ?? client).put<UploadSystemPluginIconResponses, UploadSystemPluginIconErrors, ThrowOnError>({
+    bodySerializer: null,
+    responseType: 'json',
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/system/plugins/{name}/icon',
+    ...options,
+    headers: {
+        'Content-Type': 'image/png',
+        ...options.headers
+    }
+});
+
+/**
+ * 设置共享插件的多组织分发策略
+ */
+export const setSystemPluginDistribution = <ThrowOnError extends boolean = false>(options: Options<SetSystemPluginDistributionData, ThrowOnError>): RequestResult<SetSystemPluginDistributionResponses, SetSystemPluginDistributionErrors, ThrowOnError> => (options.client ?? client).put<SetSystemPluginDistributionResponses, SetSystemPluginDistributionErrors, ThrowOnError>({
+    responseType: 'json',
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/system/plugins/{name}/distribution',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * 上架或下架平台共享插件
+ */
+export const setSystemPluginPublication = <ThrowOnError extends boolean = false>(options: Options<SetSystemPluginPublicationData, ThrowOnError>): RequestResult<SetSystemPluginPublicationResponses, SetSystemPluginPublicationErrors, ThrowOnError> => (options.client ?? client).put<SetSystemPluginPublicationResponses, SetSystemPluginPublicationErrors, ThrowOnError>({
+    responseType: 'json',
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/system/plugins/{name}/publication',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * 共享插件版本发布前体检（缺平台与 Agent 影响）
+ */
+export const preflightSystemPluginVersion = <ThrowOnError extends boolean = false>(options: Options<PreflightSystemPluginVersionData, ThrowOnError>): RequestResult<PreflightSystemPluginVersionResponses, PreflightSystemPluginVersionErrors, ThrowOnError> => (options.client ?? client).get<PreflightSystemPluginVersionResponses, PreflightSystemPluginVersionErrors, ThrowOnError>({
+    responseType: 'json',
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/system/plugins/{name}/versions/{version}/preflight',
+    ...options
+});
+
+/**
+ * 发布草稿或撤回共享插件版本
+ */
+export const setSystemPluginVersionStatus = <ThrowOnError extends boolean = false>(options: Options<SetSystemPluginVersionStatusData, ThrowOnError>): RequestResult<SetSystemPluginVersionStatusResponses, SetSystemPluginVersionStatusErrors, ThrowOnError> => (options.client ?? client).put<SetSystemPluginVersionStatusResponses, SetSystemPluginVersionStatusErrors, ThrowOnError>({
+    responseType: 'json',
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/system/plugins/{name}/versions/{version}/status',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * 删除未发布或已撤回且无锁定的共享插件版本
+ */
+export const deleteSystemPluginVersion = <ThrowOnError extends boolean = false>(options: Options<DeleteSystemPluginVersionData, ThrowOnError>): RequestResult<DeleteSystemPluginVersionResponses, DeleteSystemPluginVersionErrors, ThrowOnError> => (options.client ?? client).delete<DeleteSystemPluginVersionResponses, DeleteSystemPluginVersionErrors, ThrowOnError>({
+    responseType: 'json',
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/system/plugins/{name}/versions/{version}',
+    ...options
+});
+
+/**
+ * 触发受控孤儿包与孤儿图标存储清理
+ */
+export const garbageCollectPlugins = <ThrowOnError extends boolean = false>(options?: Options<GarbageCollectPluginsData, ThrowOnError>): RequestResult<GarbageCollectPluginsResponses, GarbageCollectPluginsErrors, ThrowOnError> => (options?.client ?? client).post<GarbageCollectPluginsResponses, GarbageCollectPluginsErrors, ThrowOnError>({
+    responseType: 'json',
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/system/plugins/gc',
+    ...options
+});
+
+/**
+ * 上传平台共享插件包（支持管理员与发布凭据）
+ */
+export const uploadSystemPluginPackage = <ThrowOnError extends boolean = false>(options: Options<UploadSystemPluginPackageData, ThrowOnError>): RequestResult<UploadSystemPluginPackageResponses, UploadSystemPluginPackageErrors, ThrowOnError> => (options.client ?? client).post<UploadSystemPluginPackageResponses, UploadSystemPluginPackageErrors, ThrowOnError>({
+    bodySerializer: null,
+    responseType: 'json',
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/system/plugin-packages',
+    ...options,
+    headers: {
+        'Content-Type': 'application/zip',
+        ...options.headers
+    }
+});
+
+/**
+ * 核对共享插件某版本当前完整包
+ */
+export const getCurrentSystemPluginPackage = <ThrowOnError extends boolean = false>(options: Options<GetCurrentSystemPluginPackageData, ThrowOnError>): RequestResult<GetCurrentSystemPluginPackageResponses, GetCurrentSystemPluginPackageErrors, ThrowOnError> => (options.client ?? client).get<GetCurrentSystemPluginPackageResponses, GetCurrentSystemPluginPackageErrors, ThrowOnError>({
+    responseType: 'json',
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/system/plugin-packages/{name}/versions/{version}',
+    ...options
+});
+
+/**
+ * 系统管理员下载任意状态（含草稿）共享插件包验证
+ */
+export const downloadSystemPluginPackage = <ThrowOnError extends boolean = false>(options: Options<DownloadSystemPluginPackageData, ThrowOnError>): RequestResult<DownloadSystemPluginPackageResponses, DownloadSystemPluginPackageErrors, ThrowOnError> => (options.client ?? client).get<DownloadSystemPluginPackageResponses, DownloadSystemPluginPackageErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/system/plugins/{name}/versions/{version}/package',
+    ...options
+});
+
+/**
+ * 查询系统级插件发布凭据列表
+ */
+export const listSystemPluginPublishTokens = <ThrowOnError extends boolean = false>(options?: Options<ListSystemPluginPublishTokensData, ThrowOnError>): RequestResult<ListSystemPluginPublishTokensResponses, ListSystemPluginPublishTokensErrors, ThrowOnError> => (options?.client ?? client).get<ListSystemPluginPublishTokensResponses, ListSystemPluginPublishTokensErrors, ThrowOnError>({
+    responseType: 'json',
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/system/plugin-publish-tokens',
+    ...options
+});
+
+/**
+ * 创建系统级受限插件发布凭据
+ */
+export const createSystemPluginPublishToken = <ThrowOnError extends boolean = false>(options: Options<CreateSystemPluginPublishTokenData, ThrowOnError>): RequestResult<CreateSystemPluginPublishTokenResponses, CreateSystemPluginPublishTokenErrors, ThrowOnError> => (options.client ?? client).post<CreateSystemPluginPublishTokenResponses, CreateSystemPluginPublishTokenErrors, ThrowOnError>({
+    responseType: 'json',
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/system/plugin-publish-tokens',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * 吊销系统级插件发布凭据
+ */
+export const revokeSystemPluginPublishToken = <ThrowOnError extends boolean = false>(options: Options<RevokeSystemPluginPublishTokenData, ThrowOnError>): RequestResult<RevokeSystemPluginPublishTokenResponses, RevokeSystemPluginPublishTokenErrors, ThrowOnError> => (options.client ?? client).delete<RevokeSystemPluginPublishTokenResponses, RevokeSystemPluginPublishTokenErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/system/plugin-publish-tokens/{id}',
+    ...options
+});
+
+/**
+ * 管理员读取本组织私有插件与已授权共享插件
  */
 export const listPlugins = <ThrowOnError extends boolean = false>(options?: Options<ListPluginsData, ThrowOnError>): RequestResult<ListPluginsResponses, ListPluginsErrors, ThrowOnError> => (options?.client ?? client).get<ListPluginsResponses, ListPluginsErrors, ThrowOnError>({
     responseType: 'json',
     security: [{ scheme: 'bearer', type: 'http' }],
     url: '/api/plugins',
+    ...options
+});
+
+/**
+ * 删除本组织私有插件
+ */
+export const deletePlugin = <ThrowOnError extends boolean = false>(options: Options<DeletePluginData, ThrowOnError>): RequestResult<DeletePluginResponses, DeletePluginErrors, ThrowOnError> => (options.client ?? client).delete<DeletePluginResponses, DeletePluginErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/plugins/{name}',
     ...options
 });
 
@@ -494,7 +709,7 @@ export const getPlugin = <ThrowOnError extends boolean = false>(options: Options
 });
 
 /**
- * 以 If-Match 修改插件说明
+ * 以 If-Match 修改本组织私有插件说明与轻运营覆写
  */
 export const updatePlugin = <ThrowOnError extends boolean = false>(options: Options<UpdatePluginData, ThrowOnError>): RequestResult<UpdatePluginResponses, UpdatePluginErrors, ThrowOnError> => (options.client ?? client).put<UpdatePluginResponses, UpdatePluginErrors, ThrowOnError>({
     responseType: 'json',
@@ -508,7 +723,60 @@ export const updatePlugin = <ThrowOnError extends boolean = false>(options: Opti
 });
 
 /**
- * 以 If-Match 上架或下架插件
+ * 组织管理员读取插件图标
+ */
+export const getPluginIcon = <ThrowOnError extends boolean = false>(options: Options<GetPluginIconData, ThrowOnError>): RequestResult<GetPluginIconResponses, GetPluginIconErrors, ThrowOnError> => (options.client ?? client).get<GetPluginIconResponses, GetPluginIconErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/plugins/{name}/icon',
+    ...options
+});
+
+/**
+ * 上传或替换本组织私有插件覆写图标
+ */
+export const uploadPluginIcon = <ThrowOnError extends boolean = false>(options: Options<UploadPluginIconData, ThrowOnError>): RequestResult<UploadPluginIconResponses, UploadPluginIconErrors, ThrowOnError> => (options.client ?? client).put<UploadPluginIconResponses, UploadPluginIconErrors, ThrowOnError>({
+    bodySerializer: null,
+    responseType: 'json',
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/plugins/{name}/icon',
+    ...options,
+    headers: {
+        'Content-Type': 'image/png',
+        ...options.headers
+    }
+});
+
+/**
+ * 组织管理员配置共享插件的启停、版本锁定与轻运营项
+ */
+export const updatePluginSubscription = <ThrowOnError extends boolean = false>(options: Options<UpdatePluginSubscriptionData, ThrowOnError>): RequestResult<UpdatePluginSubscriptionResponses, UpdatePluginSubscriptionErrors, ThrowOnError> => (options.client ?? client).put<UpdatePluginSubscriptionResponses, UpdatePluginSubscriptionErrors, ThrowOnError>({
+    responseType: 'json',
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/plugins/{name}/subscription',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * 组织管理员上传共享插件的本组织覆写图标
+ */
+export const uploadPluginSubscriptionIcon = <ThrowOnError extends boolean = false>(options: Options<UploadPluginSubscriptionIconData, ThrowOnError>): RequestResult<UploadPluginSubscriptionIconResponses, UploadPluginSubscriptionIconErrors, ThrowOnError> => (options.client ?? client).put<UploadPluginSubscriptionIconResponses, UploadPluginSubscriptionIconErrors, ThrowOnError>({
+    bodySerializer: null,
+    responseType: 'json',
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/plugins/{name}/subscription/icon',
+    ...options,
+    headers: {
+        'Content-Type': 'image/png',
+        ...options.headers
+    }
+});
+
+/**
+ * 以 If-Match 上架或下架本组织私有插件
  */
 export const setPluginPublication = <ThrowOnError extends boolean = false>(options: Options<SetPluginPublicationData, ThrowOnError>): RequestResult<SetPluginPublicationResponses, SetPluginPublicationErrors, ThrowOnError> => (options.client ?? client).put<SetPluginPublicationResponses, SetPluginPublicationErrors, ThrowOnError>({
     responseType: 'json',
@@ -522,7 +790,50 @@ export const setPluginPublication = <ThrowOnError extends boolean = false>(optio
 });
 
 /**
- * 上传或替换一个完整插件版本包
+ * 本组织私有插件版本发布前体检
+ */
+export const preflightPluginVersion = <ThrowOnError extends boolean = false>(options: Options<PreflightPluginVersionData, ThrowOnError>): RequestResult<PreflightPluginVersionResponses, PreflightPluginVersionErrors, ThrowOnError> => (options.client ?? client).get<PreflightPluginVersionResponses, PreflightPluginVersionErrors, ThrowOnError>({
+    responseType: 'json',
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/plugins/{name}/versions/{version}/preflight',
+    ...options
+});
+
+/**
+ * 发布草稿或撤回本组织私有插件版本
+ */
+export const setPluginVersionStatus = <ThrowOnError extends boolean = false>(options: Options<SetPluginVersionStatusData, ThrowOnError>): RequestResult<SetPluginVersionStatusResponses, SetPluginVersionStatusErrors, ThrowOnError> => (options.client ?? client).put<SetPluginVersionStatusResponses, SetPluginVersionStatusErrors, ThrowOnError>({
+    responseType: 'json',
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/plugins/{name}/versions/{version}/status',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * 删除未发布或已撤回的本组织私有插件版本
+ */
+export const deletePluginVersion = <ThrowOnError extends boolean = false>(options: Options<DeletePluginVersionData, ThrowOnError>): RequestResult<DeletePluginVersionResponses, DeletePluginVersionErrors, ThrowOnError> => (options.client ?? client).delete<DeletePluginVersionResponses, DeletePluginVersionErrors, ThrowOnError>({
+    responseType: 'json',
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/plugins/{name}/versions/{version}',
+    ...options
+});
+
+/**
+ * 组织管理员下载本组织私有包或已授权共享包验证
+ */
+export const downloadOrgPluginPackage = <ThrowOnError extends boolean = false>(options: Options<DownloadOrgPluginPackageData, ThrowOnError>): RequestResult<DownloadOrgPluginPackageResponses, DownloadOrgPluginPackageErrors, ThrowOnError> => (options.client ?? client).get<DownloadOrgPluginPackageResponses, DownloadOrgPluginPackageErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/plugins/{name}/versions/{version}/package',
+    ...options
+});
+
+/**
+ * 上传或替换一个本组织私有插件版本包
  */
 export const uploadPluginPackage = <ThrowOnError extends boolean = false>(options: Options<UploadPluginPackageData, ThrowOnError>): RequestResult<UploadPluginPackageResponses, UploadPluginPackageErrors, ThrowOnError> => (options.client ?? client).post<UploadPluginPackageResponses, UploadPluginPackageErrors, ThrowOnError>({
     bodySerializer: null,
@@ -547,7 +858,40 @@ export const getCurrentPluginPackage = <ThrowOnError extends boolean = false>(op
 });
 
 /**
- * 读取在架插件目录
+ * 查询本组织插件发布凭据列表
+ */
+export const listPluginPublishTokens = <ThrowOnError extends boolean = false>(options?: Options<ListPluginPublishTokensData, ThrowOnError>): RequestResult<ListPluginPublishTokensResponses, ListPluginPublishTokensErrors, ThrowOnError> => (options?.client ?? client).get<ListPluginPublishTokensResponses, ListPluginPublishTokensErrors, ThrowOnError>({
+    responseType: 'json',
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/plugin-publish-tokens',
+    ...options
+});
+
+/**
+ * 创建本组织受限插件发布凭据
+ */
+export const createPluginPublishToken = <ThrowOnError extends boolean = false>(options: Options<CreatePluginPublishTokenData, ThrowOnError>): RequestResult<CreatePluginPublishTokenResponses, CreatePluginPublishTokenErrors, ThrowOnError> => (options.client ?? client).post<CreatePluginPublishTokenResponses, CreatePluginPublishTokenErrors, ThrowOnError>({
+    responseType: 'json',
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/plugin-publish-tokens',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * 吊销本组织插件发布凭据
+ */
+export const revokePluginPublishToken = <ThrowOnError extends boolean = false>(options: Options<RevokePluginPublishTokenData, ThrowOnError>): RequestResult<RevokePluginPublishTokenResponses, RevokePluginPublishTokenErrors, ThrowOnError> => (options.client ?? client).delete<RevokePluginPublishTokenResponses, RevokePluginPublishTokenErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/plugin-publish-tokens/{id}',
+    ...options
+});
+
+/**
+ * 读取当前组织合并后的在架插件目录
  */
 export const listRuntimePlugins = <ThrowOnError extends boolean = false>(options?: Options<ListRuntimePluginsData, ThrowOnError>): RequestResult<ListRuntimePluginsResponses, ListRuntimePluginsErrors, ThrowOnError> => (options?.client ?? client).get<ListRuntimePluginsResponses, ListRuntimePluginsErrors, ThrowOnError>({
     responseType: 'json',
@@ -563,6 +907,15 @@ export const getRuntimePlugin = <ThrowOnError extends boolean = false>(options: 
     responseType: 'json',
     security: [{ scheme: 'bearer', type: 'http' }],
     url: '/api/runtime/plugins/{name}',
+    ...options
+});
+
+/**
+ * 读取当前组织在架插件图标
+ */
+export const getRuntimePluginIcon = <ThrowOnError extends boolean = false>(options: Options<GetRuntimePluginIconData, ThrowOnError>): RequestResult<GetRuntimePluginIconResponses, GetRuntimePluginIconErrors, ThrowOnError> => (options.client ?? client).get<GetRuntimePluginIconResponses, GetRuntimePluginIconErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/runtime/plugins/{name}/icon',
     ...options
 });
 

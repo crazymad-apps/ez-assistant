@@ -17,6 +17,7 @@ import {
 } from "../../../components/DropdownMenu";
 import { Button } from "../../../components/Button";
 import { Icon, type IconName } from "../../../components/Icon";
+import { PresenceBoundary } from "../../../components/Presence";
 import { ContextPanel } from "../../context-panel/ContextPanel";
 import { PendingNotifications } from "../../notifications";
 import { SessionNavigation } from "../../sessions/SessionNavigation";
@@ -412,7 +413,9 @@ export const ResourceWorkspace = observer(function ResourceWorkspace(props: Read
           </section>;
         })}
       </div>}
-      {app_picker && <ApplicationPicker workspace={store} group={owner} on_close={() => setAppPicker(false)} />}
+      <PresenceBoundary exit_duration_ms={180} present={app_picker}>
+        {app_picker && <ApplicationPicker workspace={store} group={owner} on_close={() => setAppPicker(false)} />}
+      </PresenceBoundary>
       {closing_terminal && <CloseTerminalDialog title={store.terminals.get(closing_terminal)?.title ?? "终端"}
         on_cancel={() => setClosingTerminal(null)} on_confirm={() => closeTerminal(closing_terminal)} />}
 

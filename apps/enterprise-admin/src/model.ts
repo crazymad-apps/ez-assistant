@@ -67,6 +67,15 @@ export const actionLabels: Record<string, string> = {
   plugin_updated: '修改插件说明',
   plugin_publication_changed: '更改插件上架状态',
   plugin_package_uploaded: '上传插件包',
+  plugin_distribution_changed: '修改共享插件分发策略',
+  plugin_icon_updated: '更新插件覆写图标',
+  plugin_subscription_updated: '修改组织插件消费配置',
+  plugin_version_status_changed: '变更插件版本发布状态',
+  plugin_version_deleted: '删除插件版本',
+  plugin_deleted: '删除插件',
+  plugin_storage_gc: '清理插件孤儿存储',
+  plugin_publish_token_created: '创建插件发布凭据',
+  plugin_publish_token_revoked: '吊销插件发布凭据',
 };
 
 export function userView(user: IdentityUser | UserRecord): UserView {
@@ -113,7 +122,15 @@ export function auditView(record: AuditRecord): AuditView {
   if (details.provider_instance_id) changes.push(`服务商：${details.provider_instance_id}`);
   if (details.model_id) changes.push(`模型：${details.model_id}`);
   if (details.model_count !== undefined) changes.push(`在线模型数：${details.model_count}`);
-  if (details.count !== undefined) changes.push(`模板条目数：${details.count}`);
+  if (details.count !== undefined) {
+    const countLabel =
+      record.action === 'plugin_distribution_changed'
+        ? '白名单组织数'
+        : record.action === 'plugin_storage_gc'
+          ? '清理孤儿文件数'
+          : '模板条目数';
+    changes.push(`${countLabel}：${details.count}`);
+  }
   if (details.default_model !== undefined)
     changes.push(
       details.default_model
@@ -126,7 +143,8 @@ export function auditView(record: AuditRecord): AuditView {
   if (details.name) {
     let subject = '插件';
     if (record.action.startsWith('agent_')) subject = '智能体';
-    if (record.action.startsWith('organization_')) subject = '组织';
+    else if (record.action.startsWith('organization_')) subject = '组织';
+    else if (record.action.startsWith('plugin_publish_token_')) subject = '发布凭据';
     changes.push(`${subject}：${details.name}`);
   }
   if (details.version) changes.push(`版本：${details.version}`);
@@ -138,6 +156,12 @@ export function auditView(record: AuditRecord): AuditView {
     );
   if (details.publication)
     changes.push(`上架状态：${{ unpublished: '未上架', listed: '在架', deprecated: '已下架' }[details.publication]}`);
+  if (details.distribution_mode)
+    changes.push(`分发策略：${{ disabled: '未共享', all: '全组织', selected: '指定组织' }[details.distribution_mode]}`);
+  if (details.version_status)
+    changes.push(`版本状态：${{ draft: '草稿', published: '已发布', yanked: '已撤回' }[details.version_status]}`);
+  if (details.enabled !== undefined && record.action.startsWith('plugin_'))
+    changes.push(`组织启用状态：${details.enabled ? '已启用' : '已停用'}`);
   if (details.sha256) changes.push(`SHA-256：${details.sha256}`);
   if (details.previous_sha256) changes.push(`原 SHA-256：${details.previous_sha256}`);
   if (details.skill_count !== undefined || details.mcp_count !== undefined)

@@ -2365,6 +2365,921 @@
         ]
       }
     },
+    "/api/system/plugins": {
+      "get": {
+        "operationId": "listSystemPlugins",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PluginRecord"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "身份、归档、存储或提交失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CenterErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "系统管理员读取平台共享插件库",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/system/plugins/{name}": {
+      "get": {
+        "operationId": "getSystemPlugin",
+        "parameters": [
+          {
+            "name": "name",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "headers": {
+              "ETag": {
+                "description": "当前元数据与分发事实的条件写标识",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginDetail"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "身份、归档、存储或提交失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CenterErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "系统管理员读取共享插件详情与 ETag",
+        "tags": [
+          "plugins"
+        ]
+      },
+      "put": {
+        "operationId": "updateSystemPlugin",
+        "parameters": [
+          {
+            "name": "name",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginDescriptionInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginDetail"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "身份、归档、存储或提交失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CenterErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "以 If-Match 修改共享插件轻运营覆写",
+        "tags": [
+          "plugins"
+        ]
+      },
+      "delete": {
+        "operationId": "deleteSystemPlugin",
+        "parameters": [
+          {
+            "name": "name",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "default": {
+            "description": "身份、归档、存储或提交失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CenterErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "删除无引用的共享插件",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/system/plugins/{name}/icon": {
+      "put": {
+        "operationId": "uploadSystemPluginIcon",
+        "parameters": [
+          {
+            "name": "name",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "image/png": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "image/webp": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "image/svg+xml": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginDetail"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "身份、归档、存储或提交失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CenterErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "上传或替换共享插件覆写图标",
+        "tags": [
+          "plugins"
+        ]
+      },
+      "get": {
+        "operationId": "getSystemPluginIcon",
+        "parameters": [
+          {
+            "name": "name",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sha",
+            "required": false,
+            "in": "query",
+            "schema": {}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "default": {
+            "description": "身份、归档、存储或提交失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CenterErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "读取共享插件图标",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/system/plugins/{name}/distribution": {
+      "put": {
+        "operationId": "setSystemPluginDistribution",
+        "parameters": [
+          {
+            "name": "name",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginDistributionInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginDetail"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "身份、归档、存储或提交失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CenterErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "设置共享插件的多组织分发策略",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/system/plugins/{name}/publication": {
+      "put": {
+        "operationId": "setSystemPluginPublication",
+        "parameters": [
+          {
+            "name": "name",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginPublicationInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginDetail"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "身份、归档、存储或提交失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CenterErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "上架或下架平台共享插件",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/system/plugins/{name}/versions/{version}/preflight": {
+      "get": {
+        "operationId": "preflightSystemPluginVersion",
+        "parameters": [
+          {
+            "name": "name",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginPreflightReport"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "身份、归档、存储或提交失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CenterErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "共享插件版本发布前体检（缺平台与 Agent 影响）",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/system/plugins/{name}/versions/{version}/status": {
+      "put": {
+        "operationId": "setSystemPluginVersionStatus",
+        "parameters": [
+          {
+            "name": "name",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginVersionStatusInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginDetail"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "身份、归档、存储或提交失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CenterErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "发布草稿或撤回共享插件版本",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/system/plugins/{name}/versions/{version}": {
+      "delete": {
+        "operationId": "deleteSystemPluginVersion",
+        "parameters": [
+          {
+            "name": "name",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginDetail"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "身份、归档、存储或提交失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CenterErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "删除未发布或已撤回且无锁定的共享插件版本",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/system/plugins/gc": {
+      "post": {
+        "operationId": "garbageCollectPlugins",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginGcResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "身份、归档、存储或提交失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CenterErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "触发受控孤儿包与孤儿图标存储清理",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/system/plugin-packages": {
+      "post": {
+        "operationId": "uploadSystemPluginPackage",
+        "parameters": [
+          {
+            "name": "publish",
+            "required": false,
+            "in": "query",
+            "description": "传 true 时校验通过后直接发布为 published",
+            "schema": {}
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/zip": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "application/gzip": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackageUploadResult"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackageUploadResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "身份、归档、存储或提交失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CenterErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "上传平台共享插件包（支持管理员与发布凭据）",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/system/plugin-packages/{name}/versions/{version}": {
+      "get": {
+        "operationId": "getCurrentSystemPluginPackage",
+        "parameters": [
+          {
+            "name": "name",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackageCurrent"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "身份、归档、存储或提交失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CenterErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "核对共享插件某版本当前完整包",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/system/plugins/{name}/versions/{version}/package": {
+      "get": {
+        "operationId": "downloadSystemPluginPackage",
+        "parameters": [
+          {
+            "name": "name",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "default": {
+            "description": "身份、归档、存储或提交失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CenterErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "系统管理员下载任意状态（含草稿）共享插件包验证",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/system/plugin-publish-tokens": {
+      "get": {
+        "operationId": "listSystemPluginPublishTokens",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PluginPublishTokenRecord"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "身份、归档、存储或提交失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CenterErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "查询系统级插件发布凭据列表",
+        "tags": [
+          "plugins"
+        ]
+      },
+      "post": {
+        "operationId": "createSystemPluginPublishToken",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginPublishTokenCreateInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginPublishTokenCreated"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "身份、归档、存储或提交失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CenterErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "创建系统级受限插件发布凭据",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/system/plugin-publish-tokens/{id}": {
+      "delete": {
+        "operationId": "revokeSystemPluginPublishToken",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "default": {
+            "description": "身份、归档、存储或提交失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CenterErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "吊销系统级插件发布凭据",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
     "/api/plugins": {
       "get": {
         "operationId": "listPlugins",
@@ -2394,7 +3309,7 @@
             }
           }
         },
-        "summary": "管理员读取全部插件及当前版本",
+        "summary": "管理员读取本组织私有插件与已授权共享插件",
         "tags": [
           "plugins"
         ]
@@ -2409,6 +3324,18 @@
             "required": true,
             "in": "path",
             "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "source",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "shared",
+                "organization"
+              ],
               "type": "string"
             }
           }
@@ -2509,7 +3436,321 @@
             }
           }
         },
-        "summary": "以 If-Match 修改插件说明",
+        "summary": "以 If-Match 修改本组织私有插件说明与轻运营覆写",
+        "tags": [
+          "plugins"
+        ]
+      },
+      "delete": {
+        "operationId": "deletePlugin",
+        "parameters": [
+          {
+            "name": "name",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "default": {
+            "description": "身份、归档、存储或提交失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CenterErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "删除本组织私有插件",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/plugins/{name}/icon": {
+      "put": {
+        "operationId": "uploadPluginIcon",
+        "parameters": [
+          {
+            "name": "name",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "image/png": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "image/webp": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "image/svg+xml": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginDetail"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "身份、归档、存储或提交失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CenterErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "上传或替换本组织私有插件覆写图标",
+        "tags": [
+          "plugins"
+        ]
+      },
+      "get": {
+        "operationId": "getPluginIcon",
+        "parameters": [
+          {
+            "name": "name",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "source",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "shared",
+                "organization"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "sha",
+            "required": false,
+            "in": "query",
+            "schema": {}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "default": {
+            "description": "身份、归档、存储或提交失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CenterErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "组织管理员读取插件图标",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/plugins/{name}/subscription": {
+      "put": {
+        "operationId": "updatePluginSubscription",
+        "parameters": [
+          {
+            "name": "name",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginSubscriptionInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginDetail"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "身份、归档、存储或提交失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CenterErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "组织管理员配置共享插件的启停、版本锁定与轻运营项",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/plugins/{name}/subscription/icon": {
+      "put": {
+        "operationId": "uploadPluginSubscriptionIcon",
+        "parameters": [
+          {
+            "name": "name",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "image/png": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "image/webp": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "image/svg+xml": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginDetail"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "身份、归档、存储或提交失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CenterErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "组织管理员上传共享插件的本组织覆写图标",
         "tags": [
           "plugins"
         ]
@@ -2577,7 +3818,240 @@
             }
           }
         },
-        "summary": "以 If-Match 上架或下架插件",
+        "summary": "以 If-Match 上架或下架本组织私有插件",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/plugins/{name}/versions/{version}/preflight": {
+      "get": {
+        "operationId": "preflightPluginVersion",
+        "parameters": [
+          {
+            "name": "name",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginPreflightReport"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "身份、归档、存储或提交失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CenterErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "本组织私有插件版本发布前体检",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/plugins/{name}/versions/{version}/status": {
+      "put": {
+        "operationId": "setPluginVersionStatus",
+        "parameters": [
+          {
+            "name": "name",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginVersionStatusInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginDetail"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "身份、归档、存储或提交失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CenterErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "发布草稿或撤回本组织私有插件版本",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/plugins/{name}/versions/{version}": {
+      "delete": {
+        "operationId": "deletePluginVersion",
+        "parameters": [
+          {
+            "name": "name",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginDetail"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "身份、归档、存储或提交失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CenterErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "删除未发布或已撤回的本组织私有插件版本",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/plugins/{name}/versions/{version}/package": {
+      "get": {
+        "operationId": "downloadOrgPluginPackage",
+        "parameters": [
+          {
+            "name": "name",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "source",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "shared",
+                "organization"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "default": {
+            "description": "身份、归档、存储或提交失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CenterErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "组织管理员下载本组织私有包或已授权共享包验证",
         "tags": [
           "plugins"
         ]
@@ -2586,7 +4060,15 @@
     "/api/plugin-packages": {
       "post": {
         "operationId": "uploadPluginPackage",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "publish",
+            "required": false,
+            "in": "query",
+            "description": "传 true 时校验通过后直接发布为 published",
+            "schema": {}
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -2636,7 +4118,7 @@
             }
           }
         },
-        "summary": "上传或替换一个完整插件版本包",
+        "summary": "上传或替换一个本组织私有插件版本包",
         "tags": [
           "plugins"
         ]
@@ -2691,6 +4173,115 @@
         ]
       }
     },
+    "/api/plugin-publish-tokens": {
+      "get": {
+        "operationId": "listPluginPublishTokens",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PluginPublishTokenRecord"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "身份、归档、存储或提交失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CenterErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "查询本组织插件发布凭据列表",
+        "tags": [
+          "plugins"
+        ]
+      },
+      "post": {
+        "operationId": "createPluginPublishToken",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginPublishTokenCreateInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginPublishTokenCreated"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "身份、归档、存储或提交失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CenterErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "创建本组织受限插件发布凭据",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/plugin-publish-tokens/{id}": {
+      "delete": {
+        "operationId": "revokePluginPublishToken",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "default": {
+            "description": "身份、归档、存储或提交失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CenterErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "吊销本组织插件发布凭据",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
     "/api/runtime/plugins": {
       "get": {
         "operationId": "listRuntimePlugins",
@@ -2720,7 +4311,7 @@
             }
           }
         },
-        "summary": "读取在架插件目录",
+        "summary": "读取当前组织合并后的在架插件目录",
         "tags": [
           "plugins"
         ]
@@ -2762,6 +4353,46 @@
           }
         },
         "summary": "读取插件发布状态与在架版本",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/runtime/plugins/{name}/icon": {
+      "get": {
+        "operationId": "getRuntimePluginIcon",
+        "parameters": [
+          {
+            "name": "name",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sha",
+            "required": false,
+            "in": "query",
+            "schema": {}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "default": {
+            "description": "身份、归档、存储或提交失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CenterErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "读取当前组织在架插件图标",
         "tags": [
           "plugins"
         ]
@@ -4503,6 +6134,29 @@
           "min_protocol_version"
         ]
       },
+      "PackageDiagnostic": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "稳定诊断码",
+            "example": "MANIFEST_FIELD_INVALID"
+          },
+          "path": {
+            "type": "string",
+            "description": "包内文件路径或清单字段路径",
+            "example": "plugin.json#/icon"
+          },
+          "message": {
+            "type": "string",
+            "description": "面向开发者的中文可读说明"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ]
+      },
       "CenterErrorDetail": {
         "type": "object",
         "properties": {
@@ -4519,6 +6173,13 @@
             "type": "string",
             "format": "uuid",
             "description": "服务端生成的请求关联标识"
+          },
+          "diagnostics": {
+            "description": "插件包校验失败时的结构化诊断列表（最多 20 条）",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PackageDiagnostic"
+            }
           }
         },
         "required": [
@@ -5260,6 +6921,22 @@
               "unpublished",
               "listed",
               "deprecated"
+            ]
+          },
+          "distribution_mode": {
+            "type": "string",
+            "enum": [
+              "disabled",
+              "all",
+              "selected"
+            ]
+          },
+          "version_status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "published",
+              "yanked"
             ]
           },
           "sha256": {
@@ -7093,6 +8770,51 @@
           "reason"
         ]
       },
+      "PluginUiEntrySummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "card",
+              "app"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "kind"
+        ]
+      },
+      "PluginUiSummary": {
+        "type": "object",
+        "properties": {
+          "app_count": {
+            "type": "number"
+          },
+          "card_count": {
+            "type": "number"
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PluginUiEntrySummary"
+            }
+          }
+        },
+        "required": [
+          "app_count",
+          "card_count",
+          "entries"
+        ]
+      },
       "PluginVersionSummary": {
         "type": "object",
         "properties": {
@@ -7132,6 +8854,57 @@
           },
           "size_bytes": {
             "type": "number"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "published",
+              "yanked"
+            ]
+          },
+          "published_at": {
+            "type": "string"
+          },
+          "yanked_at": {
+            "type": "string"
+          },
+          "ui_summary": {
+            "$ref": "#/components/schemas/PluginUiSummary"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "productivity",
+              "development",
+              "data",
+              "design",
+              "marketing",
+              "operations",
+              "communication",
+              "other"
+            ]
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "release_notes": {
+            "type": "string"
+          },
+          "author": {
+            "type": "string"
+          },
+          "homepage": {
+            "type": "string"
+          },
+          "icon_sha256": {
+            "type": "string"
+          },
+          "icon_mime": {
+            "type": "string"
           }
         },
         "required": [
@@ -7142,7 +8915,8 @@
           "mcp",
           "archive_format",
           "sha256",
-          "size_bytes"
+          "size_bytes",
+          "status"
         ]
       },
       "PluginRecord": {
@@ -7165,6 +8939,77 @@
               "deprecated"
             ]
           },
+          "source": {
+            "type": "string",
+            "enum": [
+              "shared",
+              "organization"
+            ]
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "productivity",
+              "development",
+              "data",
+              "design",
+              "marketing",
+              "operations",
+              "communication",
+              "other"
+            ]
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "featured": {
+            "type": "boolean"
+          },
+          "sort_order": {
+            "type": "number"
+          },
+          "icon_sha256": {
+            "type": "string"
+          },
+          "icon_mime": {
+            "type": "string"
+          },
+          "author": {
+            "type": "string"
+          },
+          "homepage": {
+            "type": "string"
+          },
+          "distribution_mode": {
+            "type": "string",
+            "enum": [
+              "disabled",
+              "all",
+              "selected"
+            ]
+          },
+          "authorized_organization_count": {
+            "type": "number"
+          },
+          "org_enabled": {
+            "type": "boolean"
+          },
+          "pinned_version": {
+            "type": "string",
+            "nullable": true
+          },
+          "pinned_version_unavailable": {
+            "type": "boolean"
+          },
+          "conflict_with_shared": {
+            "type": "boolean"
+          },
+          "updated_at": {
+            "type": "string"
+          },
           "versions": {
             "type": "array",
             "items": {
@@ -7177,6 +9022,11 @@
           "display_name",
           "description",
           "publication",
+          "source",
+          "tags",
+          "featured",
+          "sort_order",
+          "updated_at",
           "versions"
         ]
       },
@@ -7231,6 +9081,39 @@
           "instructions"
         ]
       },
+      "PluginUiEntryDetail": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "card",
+              "app"
+            ]
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "icon": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "kind",
+          "capabilities"
+        ]
+      },
       "PluginVersionDetail": {
         "type": "object",
         "properties": {
@@ -7271,6 +9154,57 @@
           "size_bytes": {
             "type": "number"
           },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "published",
+              "yanked"
+            ]
+          },
+          "published_at": {
+            "type": "string"
+          },
+          "yanked_at": {
+            "type": "string"
+          },
+          "ui_summary": {
+            "$ref": "#/components/schemas/PluginUiSummary"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "productivity",
+              "development",
+              "data",
+              "design",
+              "marketing",
+              "operations",
+              "communication",
+              "other"
+            ]
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "release_notes": {
+            "type": "string"
+          },
+          "author": {
+            "type": "string"
+          },
+          "homepage": {
+            "type": "string"
+          },
+          "icon_sha256": {
+            "type": "string"
+          },
+          "icon_mime": {
+            "type": "string"
+          },
           "updated_at": {
             "type": "string"
           },
@@ -7285,6 +9219,12 @@
             "items": {
               "$ref": "#/components/schemas/PluginExternalSoftwareRequirement"
             }
+          },
+          "ui_entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PluginUiEntryDetail"
+            }
           }
         },
         "required": [
@@ -7296,9 +9236,192 @@
           "archive_format",
           "sha256",
           "size_bytes",
+          "status",
           "updated_at",
           "configuration",
-          "external_software"
+          "external_software",
+          "ui_entries"
+        ]
+      },
+      "PluginSourceMetadata": {
+        "type": "object",
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "productivity",
+              "development",
+              "data",
+              "design",
+              "marketing",
+              "operations",
+              "communication",
+              "other"
+            ]
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "author": {
+            "type": "string"
+          },
+          "homepage": {
+            "type": "string"
+          },
+          "icon_sha256": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "display_name",
+          "description",
+          "tags"
+        ]
+      },
+      "PluginMetadataOverrides": {
+        "type": "object",
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "productivity",
+              "development",
+              "data",
+              "design",
+              "marketing",
+              "operations",
+              "communication",
+              "other"
+            ],
+            "nullable": true
+          },
+          "tags": {
+            "nullable": true,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "icon_sha256": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "PluginOrganizationGrant": {
+        "type": "object",
+        "properties": {
+          "organization_id": {
+            "type": "string"
+          },
+          "organization_name": {
+            "type": "string"
+          },
+          "authorized": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "pinned_version": {
+            "type": "string",
+            "nullable": true
+          },
+          "has_private_conflict": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "organization_id",
+          "organization_name",
+          "authorized",
+          "enabled",
+          "has_private_conflict"
+        ]
+      },
+      "PluginSubscriptionView": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "pinned_version": {
+            "type": "string",
+            "nullable": true
+          },
+          "featured": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "sort_order": {
+            "type": "number",
+            "nullable": true
+          },
+          "override_display_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "override_description": {
+            "type": "string",
+            "nullable": true
+          },
+          "override_category": {
+            "type": "string",
+            "enum": [
+              "productivity",
+              "development",
+              "data",
+              "design",
+              "marketing",
+              "operations",
+              "communication",
+              "other"
+            ],
+            "nullable": true
+          },
+          "override_tags": {
+            "nullable": true,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "override_icon_sha256": {
+            "type": "string",
+            "nullable": true
+          },
+          "platform_featured": {
+            "type": "boolean"
+          },
+          "platform_sort_order": {
+            "type": "number"
+          },
+          "pinned_version_unavailable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "platform_featured",
+          "platform_sort_order",
+          "pinned_version_unavailable"
         ]
       },
       "PluginDetail": {
@@ -7321,6 +9444,77 @@
               "deprecated"
             ]
           },
+          "source": {
+            "type": "string",
+            "enum": [
+              "shared",
+              "organization"
+            ]
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "productivity",
+              "development",
+              "data",
+              "design",
+              "marketing",
+              "operations",
+              "communication",
+              "other"
+            ]
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "featured": {
+            "type": "boolean"
+          },
+          "sort_order": {
+            "type": "number"
+          },
+          "icon_sha256": {
+            "type": "string"
+          },
+          "icon_mime": {
+            "type": "string"
+          },
+          "author": {
+            "type": "string"
+          },
+          "homepage": {
+            "type": "string"
+          },
+          "distribution_mode": {
+            "type": "string",
+            "enum": [
+              "disabled",
+              "all",
+              "selected"
+            ]
+          },
+          "authorized_organization_count": {
+            "type": "number"
+          },
+          "org_enabled": {
+            "type": "boolean"
+          },
+          "pinned_version": {
+            "type": "string",
+            "nullable": true
+          },
+          "pinned_version_unavailable": {
+            "type": "boolean"
+          },
+          "conflict_with_shared": {
+            "type": "boolean"
+          },
+          "updated_at": {
+            "type": "string"
+          },
           "versions": {
             "type": "array",
             "items": {
@@ -7332,6 +9526,21 @@
             "items": {
               "type": "string"
             }
+          },
+          "source_metadata": {
+            "$ref": "#/components/schemas/PluginSourceMetadata"
+          },
+          "overrides": {
+            "$ref": "#/components/schemas/PluginMetadataOverrides"
+          },
+          "organizations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PluginOrganizationGrant"
+            }
+          },
+          "subscription": {
+            "$ref": "#/components/schemas/PluginSubscriptionView"
           }
         },
         "required": [
@@ -7339,23 +9548,80 @@
           "display_name",
           "description",
           "publication",
+          "source",
+          "tags",
+          "featured",
+          "sort_order",
+          "updated_at",
           "versions",
-          "dependent_agents"
+          "dependent_agents",
+          "source_metadata",
+          "overrides"
         ]
       },
       "PluginDescriptionInput": {
         "type": "object",
         "properties": {
           "display_name": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "description": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "productivity",
+              "development",
+              "data",
+              "design",
+              "marketing",
+              "operations",
+              "communication",
+              "other"
+            ],
+            "nullable": true
+          },
+          "tags": {
+            "nullable": true,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "featured": {
+            "type": "boolean"
+          },
+          "sort_order": {
+            "type": "number"
+          },
+          "clear_icon_override": {
+            "type": "boolean"
+          }
+        }
+      },
+      "PluginDistributionInput": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "disabled",
+              "all",
+              "selected"
+            ]
+          },
+          "organization_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [
-          "display_name",
-          "description"
+          "mode"
         ]
       },
       "PluginPublicationInput": {
@@ -7367,6 +9633,100 @@
         },
         "required": [
           "listed"
+        ]
+      },
+      "PluginPreflightAgentImpact": {
+        "type": "object",
+        "properties": {
+          "agent_name": {
+            "type": "string"
+          },
+          "organization_name": {
+            "type": "string"
+          },
+          "missing_skills": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "missing_mcp": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "agent_name",
+          "missing_skills",
+          "missing_mcp"
+        ]
+      },
+      "PluginPreflightReport": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string"
+          },
+          "previous_published_version": {
+            "type": "string"
+          },
+          "dropped_platforms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PluginPlatform"
+            }
+          },
+          "impacted_agents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PluginPreflightAgentImpact"
+            }
+          },
+          "has_warnings": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "version",
+          "dropped_platforms",
+          "impacted_agents",
+          "has_warnings"
+        ]
+      },
+      "PluginVersionStatusInput": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "published",
+              "yanked"
+            ]
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "PluginGcResult": {
+        "type": "object",
+        "properties": {
+          "removed_packages": {
+            "type": "number"
+          },
+          "removed_icons": {
+            "type": "number"
+          },
+          "freed_bytes": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "removed_packages",
+          "removed_icons",
+          "freed_bytes"
         ]
       },
       "PackageUploadResult": {
@@ -7404,6 +9764,17 @@
               "replaced",
               "unchanged"
             ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "published",
+              "yanked"
+            ]
+          },
+          "icon_sha256": {
+            "type": "string"
           }
         },
         "required": [
@@ -7413,7 +9784,8 @@
           "archive_format",
           "sha256",
           "size_bytes",
-          "result"
+          "result",
+          "status"
         ]
       },
       "PackageCurrent": {
@@ -7443,6 +9815,14 @@
           },
           "size_bytes": {
             "type": "number"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "published",
+              "yanked"
+            ]
           }
         },
         "required": [
@@ -7451,7 +9831,202 @@
           "platforms",
           "archive_format",
           "sha256",
-          "size_bytes"
+          "size_bytes",
+          "status"
+        ]
+      },
+      "PluginPublishTokenRecord": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "system",
+              "organization"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "token_prefix": {
+            "type": "string"
+          },
+          "allowed_plugins": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "allow_publish": {
+            "type": "boolean"
+          },
+          "expires_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "revoked_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "last_used_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "created_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "scope",
+          "name",
+          "token_prefix",
+          "allowed_plugins",
+          "allow_publish",
+          "created_at"
+        ]
+      },
+      "PluginPublishTokenCreateInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "allowed_plugins": {
+            "default": [],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "allow_publish": {
+            "type": "boolean",
+            "default": false
+          },
+          "expires_in_days": {
+            "type": "number",
+            "description": "有效天数（1~365，省略表示不过期）"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "PluginPublishTokenCreated": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "system",
+              "organization"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "token_prefix": {
+            "type": "string"
+          },
+          "allowed_plugins": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "allow_publish": {
+            "type": "boolean"
+          },
+          "expires_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "revoked_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "last_used_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string",
+            "description": "明文发布凭据，仅创建时返回一次"
+          }
+        },
+        "required": [
+          "id",
+          "scope",
+          "name",
+          "token_prefix",
+          "allowed_plugins",
+          "allow_publish",
+          "created_at",
+          "token"
+        ]
+      },
+      "PluginSubscriptionInput": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "pinned_version": {
+            "type": "string",
+            "nullable": true
+          },
+          "featured": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "sort_order": {
+            "type": "number",
+            "nullable": true
+          },
+          "override_display_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "override_description": {
+            "type": "string",
+            "nullable": true
+          },
+          "override_category": {
+            "type": "string",
+            "enum": [
+              "productivity",
+              "development",
+              "data",
+              "design",
+              "marketing",
+              "operations",
+              "communication",
+              "other"
+            ],
+            "nullable": true
+          },
+          "override_tags": {
+            "nullable": true,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "clear_icon_override": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
         ]
       },
       "PluginResolveInput": {
@@ -7539,6 +10114,57 @@
           "size_bytes": {
             "type": "number"
           },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "published",
+              "yanked"
+            ]
+          },
+          "published_at": {
+            "type": "string"
+          },
+          "yanked_at": {
+            "type": "string"
+          },
+          "ui_summary": {
+            "$ref": "#/components/schemas/PluginUiSummary"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "productivity",
+              "development",
+              "data",
+              "design",
+              "marketing",
+              "operations",
+              "communication",
+              "other"
+            ]
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "release_notes": {
+            "type": "string"
+          },
+          "author": {
+            "type": "string"
+          },
+          "homepage": {
+            "type": "string"
+          },
+          "icon_sha256": {
+            "type": "string"
+          },
+          "icon_mime": {
+            "type": "string"
+          },
           "name": {
             "type": "string"
           }
@@ -7552,6 +10178,7 @@
           "archive_format",
           "sha256",
           "size_bytes",
+          "status",
           "name"
         ]
       },

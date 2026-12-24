@@ -24,6 +24,22 @@ body {
   font-size: var(--ez-font-base);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+// 输入框、代码/预格式化文本、告警提示及内嵌编辑器/终端保持可自由划词复制。
+input,
+textarea,
+pre,
+code,
+[contenteditable],
+[contenteditable="true"],
+[role="alert"],
+.monaco-editor .view-lines,
+.xterm-rows {
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 // 首次读取配色前不绘制默认白底；原生窗口先用保存主题的背景承接空 WebView。

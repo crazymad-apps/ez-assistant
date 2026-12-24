@@ -29,7 +29,14 @@ export const LoginRoute = observer(function LoginRoute() {
   );
 });
 
-const systemMenus = new Set(['/organizations', '/users', '/desktop-releases', '/platform-settings', '/audit']);
+const systemMenus = new Set([
+  '/organizations',
+  '/users',
+  '/system-plugins',
+  '/desktop-releases',
+  '/platform-settings',
+  '/audit',
+]);
 
 const organizationMenus = new Set([
   '/members',

@@ -4,8 +4,10 @@ import { constants } from 'node:fs';
 import { lstat, link, mkdir, open, readdir, realpath, unlink } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Readable } from 'node:stream';
-import { invalidPackage, oversizedPackage, PluginError } from './errors.js';
-import { scanArchive } from './archive.js';
+import { invalidAt, oversizedPackage, PluginError } from './errors.js';
+import { scanArchiveAssets } from './archive.js';
+import type { ExtractedIcon } from './archive.js';
+import type { IconExt, IconMime } from './icons.js';
 import type { PluginManifest } from './manifest.js';
 
 const compressedLimit = 2 * 1024 * 1024 * 1024;
@@ -15,13 +17,21 @@ export type PreparedPackage = {
   sha256: string;
   size: number;
   staged: string;
+  icon?: ExtractedIcon;
+};
+
+export type StoredIconRef = {
+  sha256: string;
+  ext: IconExt;
+  mime: IconMime;
+  size: number;
 };
 
 function hasCode(error: unknown, code: string): boolean {
   return error instanceof Error && 'code' in error && error.code === code;
 }
 
-/** 文件 owner 只管理压缩包字节和请求生命周期；数据库当前引用由服务短事务持有。 */
+/** 文件 owner 管理压缩包与图标内容寻址字节及请求生命周期；数据库当前引用由服务短事务持有。 */
 export class PluginFiles {
   private readonly active = new Set<AbortController>();
   private readonly pending = new Set<Promise<unknown>>();
@@ -32,6 +42,7 @@ export class PluginFiles {
 
   private get staging(): string { return join(this.root!, 'staging'); }
   private get packages(): string { return join(this.root!, 'packages'); }
+  private get icons(): string { return join(this.root!, 'icons'); }
 
   /** 启动时先确认私有目录不经符号链接落入公开资源，再清理上次中断留下的暂存文件。 */
   async initialize(): Promise<void> {
@@ -45,7 +56,7 @@ export class PluginFiles {
       if (!item.isDirectory() || item.isSymbolicLink())
         throw new PluginError(503, 'PACKAGE_STORAGE_UNAVAILABLE');
     }
-    for (const child of [this.staging, this.packages]) {
+    for (const child of [this.staging, this.packages, this.icons]) {
       try { await mkdir(child, { mode: 0o700 }); }
       catch (error) { if (!hasCode(error, 'EEXIST')) throw error; }
       const item = await lstat(child);
@@ -81,9 +92,12 @@ export class PluginFiles {
     await Promise.allSettled(downloads.map(item => item.done));
   }
 
-  /** 只取消仍在传输的该插件下载；已经结束的字节不能撤回，也不删除旧 SHA 文件。 */
-  cancelDownloads(name: string): void {
-    for (const item of this.downloads) if (item.name === name) item.stream.destroy();
+  /** 只取消仍在传输的匹配插件下载（支持精确键或 `system:<name>` 前缀取消全部组织下载）。 */
+  cancelDownloads(key: string): void {
+    const prefix = `${key}:`;
+    for (const item of this.downloads) {
+      if (item.name === key || item.name.startsWith(prefix)) item.stream.destroy();
+    }
   }
 
   /** 并发名额覆盖接收、扫描和短事务；关闭或客户端取消通过同一信号停止未提交工作。 */
@@ -124,12 +138,12 @@ export class PluginFiles {
         idle = setTimeout(() => body.destroy(new PluginError(408, 'PACKAGE_TIMEOUT')), 60 * 1000);
         if (signal.aborted) throw signal.reason;
         size += chunk.length;
-        if (size > compressedLimit) throw oversizedPackage();
+        if (size > compressedLimit) throw oversizedPackage([{ code: 'ARCHIVE_TOO_LARGE', message: '插件包大小不能超过 2 GiB。' }]);
         hash.update(chunk);
         await file.writeFile(chunk);
       }
       // 半包断流不能作为有效归档，扫描超时也独立于接收超时计算。
-      if (!body.readableEnded || !size) throw invalidPackage();
+      if (!body.readableEnded || !size) throw invalidAt('ARCHIVE_CORRUPT', '插件包为空或上传流未完整结束。');
       clearTimeout(receivedBy);
       clearTimeout(idle);
       await file.sync();
@@ -139,10 +153,17 @@ export class PluginFiles {
       signal.addEventListener('abort', cancelScan, { once: true });
       if (signal.aborted) cancelScan();
       const scanDeadline = setTimeout(() => scan.abort(new PluginError(408, 'PACKAGE_TIMEOUT')), 5 * 60 * 1000);
-      let manifest: PluginManifest;
-      try { manifest = await scanArchive(staged, format, scan.signal); }
+      let scanned: { manifest: PluginManifest; icon?: ExtractedIcon };
+      try { scanned = await scanArchiveAssets(staged, format, scan.signal); }
       finally { clearTimeout(scanDeadline); signal.removeEventListener('abort', cancelScan); }
-      return { manifest, format, sha256: hash.digest('hex'), size, staged };
+      return {
+        manifest: scanned.manifest,
+        format,
+        sha256: hash.digest('hex'),
+        size,
+        staged,
+        ...(scanned.icon ? { icon: scanned.icon } : {}),
+      };
     } catch (error) {
       await file.close().catch(() => undefined);
       await unlink(staged).catch(() => undefined);
@@ -152,7 +173,38 @@ export class PluginFiles {
     } finally { clearTimeout(receivedBy); clearTimeout(idle); signal.removeEventListener('abort', abort); }
   }
 
-  /** 硬链接以不覆盖方式发布原始字节；同 SHA 已存在时核对完整散列后才复用。 */
+  /** 以内容寻址方式原子发布图标字节（支持从归档提取与后台覆写上传共用）。 */
+  async publishIcon(icon: Pick<ExtractedIcon, 'sha256' | 'ext' | 'mime' | 'size' | 'bytes'>): Promise<StoredIconRef> {
+    if (!this.root) throw new PluginError(503, 'PACKAGE_STORAGE_UNAVAILABLE');
+    const destination = this.iconPath(icon.sha256, icon.ext);
+    const staged = join(this.staging, `${randomUUID()}.part`);
+    const file = await open(staged, 'wx', 0o600);
+    try {
+      await file.writeFile(icon.bytes);
+      await file.sync();
+      await file.close();
+      try {
+        await link(staged, destination);
+        const directory = await open(this.icons, 'r');
+        try { await directory.sync(); } finally { await directory.close(); }
+      } catch (error) {
+        if (!hasCode(error, 'EEXIST')) throw new PluginError(503, 'PACKAGE_STORAGE_UNAVAILABLE');
+        const existing = await lstat(destination);
+        if (!existing.isFile() || existing.isSymbolicLink() || existing.size !== icon.size) {
+          throw new PluginError(503, 'PACKAGE_STORAGE_UNAVAILABLE');
+        }
+        const digest = createHash('sha256');
+        for await (const chunk of createReadStream(destination)) digest.update(chunk);
+        if (digest.digest('hex') !== icon.sha256) throw new PluginError(503, 'PACKAGE_STORAGE_UNAVAILABLE');
+      }
+    } finally {
+      await file.close().catch(() => undefined);
+      await unlink(staged).catch(() => undefined);
+    }
+    return { sha256: icon.sha256, ext: icon.ext, mime: icon.mime, size: icon.size };
+  }
+
+  /** 硬链接以不覆盖方式发布原始字节；同 SHA 已存在时核对完整散列后才复用；如有图标则同步发布。 */
   async publish(packageData: PreparedPackage): Promise<void> {
     const destination = this.packagePath(packageData.sha256, packageData.format);
     try {
@@ -169,11 +221,74 @@ export class PluginFiles {
       if (digest.digest('hex') !== packageData.sha256)
         throw new PluginError(503, 'PACKAGE_STORAGE_UNAVAILABLE');
     } finally { await unlink(packageData.staged).catch(() => undefined); }
+
+    if (packageData.icon) {
+      await this.publishIcon(packageData.icon);
+    }
   }
 
   packagePath(sha256: string, format: PreparedPackage['format']): string {
     if (!this.root || !/^[0-9a-f]{64}$/.test(sha256)) throw new PluginError(503, 'PACKAGE_STORAGE_UNAVAILABLE');
     return join(this.packages, `${sha256}.${format === 'zip' ? 'zip' : 'tar.gz'}`);
+  }
+
+  iconPath(sha256: string, ext: IconExt): string {
+    if (!this.root || !/^[0-9a-f]{64}$/.test(sha256)) throw new PluginError(503, 'PACKAGE_STORAGE_UNAVAILABLE');
+    return join(this.icons, `${sha256}.${ext}`);
+  }
+
+  async checkIcon(sha256: string, ext: IconExt): Promise<boolean> {
+    try {
+      const file = await open(this.iconPath(sha256, ext), constants.O_RDONLY | constants.O_NOFOLLOW);
+      try { const info = await file.stat(); return info.isFile() && info.size > 0; }
+      finally { await file.close(); }
+    } catch { return false; }
+  }
+
+  async readIcon(sha256: string, ext: IconExt): Promise<Buffer> {
+    const file = await open(this.iconPath(sha256, ext), constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const info = await file.stat();
+      if (!info.isFile() || info.size === 0 || info.size > 256 * 1024) {
+        throw new PluginError(404, 'PLUGIN_ICON_NOT_FOUND');
+      }
+      return await file.readFile();
+    } catch (error) {
+      if (error instanceof PluginError) throw error;
+      if (hasCode(error, 'ENOENT')) throw new PluginError(404, 'PLUGIN_ICON_NOT_FOUND');
+      throw new PluginError(503, 'PACKAGE_STORAGE_UNAVAILABLE');
+    } finally {
+      await file.close();
+    }
+  }
+
+  /** 清理超过宽限期且不再被数据库引用的孤儿压缩包与图标文件（跳过活跃上传期间）。 */
+  async garbageCollect(
+    referencedPackageFiles: ReadonlySet<string>,
+    referencedIconFiles: ReadonlySet<string>,
+    gracePeriodMs = 24 * 60 * 60 * 1000,
+  ): Promise<{ removedPackages: number; removedIcons: number; freedBytes: number }> {
+    if (!this.root || this.closing) throw new PluginError(503, 'PACKAGE_STORAGE_UNAVAILABLE');
+    if (this.active.size > 0 || this.downloads.size > 0) throw new PluginError(429, 'PACKAGE_BUSY');
+    const cutoff = Date.now() - gracePeriodMs;
+    let removedPackages = 0;
+    let removedIcons = 0;
+    let freedBytes = 0;
+    const sweep = async (dir: string, referenced: ReadonlySet<string>, pattern: RegExp, onRemoved: () => void) => {
+      for (const entry of await readdir(dir, { withFileTypes: true })) {
+        if (!entry.isFile() || entry.isSymbolicLink() || !pattern.test(entry.name)) continue;
+        if (referenced.has(entry.name)) continue;
+        const full = join(dir, entry.name);
+        const stat = await lstat(full);
+        if (stat.mtimeMs > cutoff) continue;
+        await unlink(full);
+        freedBytes += stat.size;
+        onRemoved();
+      }
+    };
+    await sweep(this.packages, referencedPackageFiles, /^[0-9a-f]{64}\.(?:zip|tar\.gz)$/, () => { removedPackages++; });
+    await sweep(this.icons, referencedIconFiles, /^[0-9a-f]{64}\.(?:png|webp|svg)$/, () => { removedIcons++; });
+    return { removedPackages, removedIcons, freedBytes };
   }
 
   /** 常规读取只核对类型和长度；完整散列留给备份恢复及实际传输校验。 */

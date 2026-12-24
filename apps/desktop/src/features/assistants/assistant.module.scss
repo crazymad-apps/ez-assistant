@@ -317,6 +317,8 @@
   background: var(--ez-surface-muted);
   overflow-wrap: anywhere;
   font-size: var(--ez-font-base);
+  -webkit-user-select: text;
+  user-select: text;
 }
 .message[data-owner='true'] .bubble {
   background: color-mix(in srgb, var(--ez-primary) 12%, var(--ez-surface));

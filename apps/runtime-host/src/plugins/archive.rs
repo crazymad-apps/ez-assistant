@@ -44,6 +44,18 @@ pub(super) struct EntryInfo {
     link: Option<String>,
 }
 
+#[cfg(test)]
+impl EntryInfo {
+    pub(super) fn test_file(size: u64) -> Self {
+        Self {
+            kind: EntryKind::File,
+            mode: 0o644,
+            size,
+            link: None,
+        }
+    }
+}
+
 pub(super) type EntryIndex = BTreeMap<String, EntryInfo>;
 
 /// 准入完成的暂存包；调用方必须在 DB 发布成功后才可移动内容到生效目录。

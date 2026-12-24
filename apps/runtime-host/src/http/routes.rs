@@ -15,7 +15,8 @@ use axum::{
 use super::{
     HttpState, MAX_COMMAND_BYTES, attachments, auth, capabilities, commands, compatibility,
     desktop, desktop_update_context, device_console, ensure_ready, events, health, login,
-    materializations, plugin_config, plugin_upload, resources, subscriptions, terminals, web,
+    materializations, plugin_config, plugin_icon, plugin_upload, resources, subscriptions,
+    terminals, web,
 };
 
 pub(crate) fn router(state: HttpState) -> Router {
@@ -65,6 +66,7 @@ pub(crate) fn router(state: HttpState) -> Router {
             "/plugins/operations/{key}/package",
             post(plugin_upload::upload_plugin_package).layer(DefaultBodyLimit::disable()),
         )
+        .route("/plugins/{name}/icon", get(plugin_icon::get_icon))
         .route(
             "/plugins/{name}/config-files",
             get(plugin_config::list_files),

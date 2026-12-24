@@ -208,6 +208,15 @@ export class RuntimeClient {
       { method: "GET" }, (response) => response.json() as Promise<PluginConfigFilesSnapshot>);
   }
 
+  fetchPluginIconBlob(name: string, options?: Readonly<{ sha?: string; signal?: AbortSignal }>): Promise<Blob> {
+    const query = options?.sha ? `?sha=${encodeURIComponent(options.sha)}` : "";
+    return this.resource(
+      `/plugins/${encodeURIComponent(name)}/icon${query}`,
+      { method: "GET", signal: options?.signal },
+      (response) => response.blob(),
+    );
+  }
+
   uploadPluginConfigFile(name: string, sha256: string, relative: string, revision: string, file: File): Promise<PluginConfigFileSnapshot> {
     const path = relative.split("/").map(encodeURIComponent).join("/");
     return this.resource(`/plugins/${encodeURIComponent(name)}/config-files/${path}`, {

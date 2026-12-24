@@ -97,8 +97,11 @@ test("侧栏快捷入口直达智能体和插件管理", async ({ page }, testIn
   await page.getByRole("button", { name: "关闭设置" }).click();
 
   await page.getByRole("button", { name: "插件管理" }).click();
-  await expect(page.getByRole("navigation", { name: "设置页面" }).getByRole("button", { name: "插件" })).toHaveAttribute("aria-current", "page");
-  await page.getByRole("button", { name: "关闭设置" }).click();
+  await expect(page.getByRole("button", { name: "插件管理" })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("region", { name: "插件管理" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "插件", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "新建会话" }).click();
+  await expect(page.getByRole("region", { name: "插件管理" })).not.toBeVisible();
 });
 
 test("普通 token fragment 快速登录后立即移除，并在失效时回到密码页", async ({ page }) => {

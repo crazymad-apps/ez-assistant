@@ -68,6 +68,10 @@ export function auditDetails(value: unknown): AuditDetails {
     result.result = source.result;
   if (source.publication === 'unpublished' || source.publication === 'listed' || source.publication === 'deprecated')
     result.publication = source.publication;
+  if (source.distribution_mode === 'disabled' || source.distribution_mode === 'all' || source.distribution_mode === 'selected')
+    result.distribution_mode = source.distribution_mode;
+  if (source.version_status === 'draft' || source.version_status === 'published' || source.version_status === 'yanked')
+    result.version_status = source.version_status;
   for (const key of ['sha256', 'previous_sha256'] as const)
     if (typeof source[key] === 'string' && /^[0-9a-f]{64}$/.test(source[key])) result[key] = source[key];
   for (const key of ['skill_count', 'mcp_count'] as const)

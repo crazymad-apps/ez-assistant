@@ -237,12 +237,13 @@ pub use permission::{
 };
 pub use plugin::{
     BeginPluginInstallRequest, InstalledPluginSnapshot, MutatePluginSettingsRequest,
-    MutatePluginSettingsResult, PluginArchiveFormat, PluginConfigFileSnapshot,
+    MutatePluginSettingsResult, PluginArchiveFormat, PluginCategory, PluginConfigFileSnapshot,
     PluginConfigFilesSnapshot, PluginConfigurationFieldSnapshot, PluginListSnapshot,
-    PluginMarketEntry, PluginMarketSnapshot, PluginMarketVersion, PluginOperationKind,
-    PluginOperationRequest, PluginOperationSnapshot, PluginOperationStatus, PluginPackageOrigin,
-    PluginPackageSelection, PluginPackageState, PluginPlatform, PluginSettingsMutation,
-    PluginSoftwareFieldSnapshot, ResolvePluginPackageRequest, UninstallPluginRequest,
+    PluginMarketEntry, PluginMarketSnapshot, PluginMarketSource, PluginMarketVersion,
+    PluginOperationKind, PluginOperationRequest, PluginOperationSnapshot, PluginOperationStatus,
+    PluginPackageOrigin, PluginPackageSelection, PluginPackageState, PluginPlatform,
+    PluginSettingsMutation, PluginSoftwareFieldSnapshot, PluginUiEntrySummary, PluginUiSummary,
+    ResolvePluginPackageRequest, UninstallPluginRequest,
 };
 pub use product::{
     ApplicationCapabilities, ApplicationSnapshot, ApprovalQueueSnapshot, AssistantMessageSnapshot,

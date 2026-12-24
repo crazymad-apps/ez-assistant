@@ -35,12 +35,15 @@ export type IconName =
   | "expand-all"
   | "external-link"
   | "file"
+  | "filter"
   | "folder"
   | "fork"
   | "globe"
+  | "grid"
   | "grip-vertical"
   | "image"
   | "info"
+  | "list"
   | "logout"
   | "maximize-pane"
   | "menu"
@@ -50,6 +53,7 @@ export type IconName =
   | "model"
   | "moon"
   | "more"
+  | "more-vertical"
   | "organization"
   | "paperclip"
   | "palette"
@@ -71,6 +75,7 @@ export type IconName =
   | "swap-horizontal"
   | "terminal"
   | "trash"
+  | "upload"
   | "user"
   | "users"
   | "thumb-down"
@@ -128,9 +133,11 @@ const paths: Record<IconName, ReactNode> = {
   "expand-all": <><path d="m7 9 5-5 5 5" /><path d="m7 15 5 5 5-5" /></>,
   "external-link": <><path d="M14 4h6v6M20 4l-9 9" /><path d="M18 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h6" /></>,
   file: <><path d="M6 3h8l4 4v14H6z" /><path d="M14 3v5h4" /></>,
+  filter: <><path d="M4 7h16" /><path d="M7 12h10" /><path d="M10 17h4" /></>,
   folder: <path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7A2.5 2.5 0 0 1 18.5 19h-13A2.5 2.5 0 0 1 3 16.5z" />,
   fork: <><circle cx="6" cy="5" r="2" /><circle cx="18" cy="5" r="2" /><circle cx="12" cy="19" r="2" /><path d="M6 7v2c0 3 2 4 6 4s6-1 6-4V7M12 13v4" /></>,
   globe: <><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" /></>,
+  grid: <><rect x="3.5" y="3.5" width="7" height="7" rx="1.5" /><rect x="13.5" y="3.5" width="7" height="7" rx="1.5" /><rect x="3.5" y="13.5" width="7" height="7" rx="1.5" /><rect x="13.5" y="13.5" width="7" height="7" rx="1.5" /></>,
   "grip-vertical": (
     <g fill="currentColor" stroke="none">
       <circle cx="9" cy="6" r="1.25" />
@@ -143,6 +150,7 @@ const paths: Record<IconName, ReactNode> = {
   ),
   image: <><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="8.5" cy="9" r="1.5" /><path d="m4 17 5-5 3 3 2-2 6 6" /></>,
   info: <><circle cx="12" cy="12" r="9" /><path d="M12 16v-4.5" /><circle cx="12" cy="8.25" r="0.6" fill="currentColor" stroke="none" /></>,
+  list: <><path d="M8.5 6h12M8.5 12h12M8.5 18h12" /><circle cx="4.5" cy="6" r="1" fill="currentColor" stroke="none" /><circle cx="4.5" cy="12" r="1" fill="currentColor" stroke="none" /><circle cx="4.5" cy="18" r="1" fill="currentColor" stroke="none" /></>,
   logout: <><path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M14 7l5 5-5 5M19 12H9" /></>,
   "maximize-pane": <><path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5" /></>,
   menu: <><path d="M4 7h16M4 12h16M4 17h16" /></>,
@@ -152,6 +160,7 @@ const paths: Record<IconName, ReactNode> = {
   model: <><path d="m12 3 9 4.5-9 4.5-9-4.5L12 3Z" /><path d="m3 12 9 4.5 9-4.5M3 16.5 12 21l9-4.5" /></>,
   moon: <path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z" />,
   more: <><circle cx="5" cy="12" r="1" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none" /><circle cx="19" cy="12" r="1" fill="currentColor" stroke="none" /></>,
+  "more-vertical": <><circle cx="12" cy="5.5" r="1.25" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="1.25" fill="currentColor" stroke="none" /><circle cx="12" cy="18.5" r="1.25" fill="currentColor" stroke="none" /></>,
   organization: <><rect x="5" y="3.5" width="14" height="17" rx="2" /><path d="M9 8h.01M15 8h.01M9 12h.01M15 12h.01M10 20.5V16h4v4.5" /></>,
   paperclip: <path d="m20 11-8.5 8.5a5 5 0 0 1-7-7L14 3a3.5 3.5 0 0 1 5 5l-9.5 9.5a2 2 0 0 1-3-3L15 6" />,
   pin: (
@@ -194,6 +203,7 @@ const paths: Record<IconName, ReactNode> = {
   "swap-horizontal": <><path d="M4 8h16m-4-4 4 4-4 4M20 16H4m4-4-4 4 4 4" /></>,
   terminal: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="m7 9 3 3-3 3M13 15h4" /></>,
   trash: <><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v5M14 11v5" /></>,
+  upload: <><path d="M12 15V4M7 9l5-5 5 5M5 20h14" /></>,
   user: <><circle cx="12" cy="8" r="3.5" /><path d="M5 20a7 7 0 0 1 14 0" /></>,
   users: <><circle cx="9" cy="8" r="3.5" /><path d="M2 20a7 7 0 0 1 14 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a7 7 0 0 1 4 6" /></>,
   at: <><circle cx="12" cy="12" r="4" /><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8" /></>,

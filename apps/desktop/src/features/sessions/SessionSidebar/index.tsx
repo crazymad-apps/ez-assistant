@@ -26,12 +26,14 @@ import { SessionNavigation } from "../SessionNavigation";
 import { RemovedWorkspacesDialog } from "../../workspaces/RemovedWorkspacesDialog";
 import styles from "./index.module.scss";
 
-export const SessionSidebar = observer(function SessionSidebar({ hidden = false, on_search, on_toggle, schedules_open, on_schedules, on_conversation }: Readonly<{
+export const SessionSidebar = observer(function SessionSidebar({ hidden = false, on_search, on_toggle, schedules_open, on_schedules, plugins_open, on_plugins, on_conversation }: Readonly<{
   hidden?: boolean;
   on_search: () => void;
   on_toggle: () => void;
   schedules_open?: boolean;
   on_schedules?: () => void;
+  plugins_open?: boolean;
+  on_plugins?: () => void;
   on_conversation?: () => void;
 }>) {
   const store = useRootStore();
@@ -69,7 +71,7 @@ export const SessionSidebar = observer(function SessionSidebar({ hidden = false,
       data-shell-sidebar="left"
       onClickCapture={(event) => {
         if (event.target instanceof Element && event.target.closest(
-          "[data-navigation-action]:not([data-schedule-navigation])",
+          "[data-navigation-action]:not([data-schedule-navigation]):not([data-plugin-navigation])",
         )) on_conversation?.();
       }}
       inert={hidden}
@@ -102,7 +104,7 @@ export const SessionSidebar = observer(function SessionSidebar({ hidden = false,
       <div className={styles.primary_actions}>
         {assistant_mode ? <button className={styles.quick_action} disabled={!store.assistants.client} onClick={() => store.assistants.openDialog({kind: "create"})} type="button"><Icon name="plus" size={17} />新建助理</button> : <button
           aria-label="新建会话"
-          aria-current={!schedules_open && store.navigation.selected_draft_key === draftKeyForWorkspace(null) ? "page" : undefined}
+          aria-current={!schedules_open && !plugins_open && store.navigation.selected_draft_key === draftKeyForWorkspace(null) ? "page" : undefined}
           className={styles.quick_action}
           data-navigation-action
           disabled={store.local_connection.state !== "connected" || store.pending_session_action || store.pending_workspace_action}
@@ -127,10 +129,11 @@ export const SessionSidebar = observer(function SessionSidebar({ hidden = false,
           <Icon name="bot" size={17} /><span>智能体管理</span>
         </button>
         <button
-          aria-current={store.settings.is_open && store.settings.page === "plugins" ? "page" : undefined}
+          aria-current={plugins_open || (store.settings.is_open && store.settings.page === "plugins") ? "page" : undefined}
           className={styles.quick_action}
           data-navigation-action
-          onClick={() => store.settings.open("plugins")}
+          data-plugin-navigation
+          onClick={() => (on_plugins ? on_plugins() : store.settings.open("plugins"))}
           type="button"
         >
           <Icon name="plugin" size={17} /><span>插件管理</span>
