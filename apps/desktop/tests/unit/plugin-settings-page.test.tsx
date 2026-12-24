@@ -477,18 +477,21 @@ it("loads plugin icons, filters by category and market ui_summary, and shows v3 
     </AppMessageProvider>,
   );
 
-  // Featured=true 插件自动成为默认 Hero 标题，并拉取真实图标
+  // Featured=true 插件自动成为默认 Hero 标题，并拉取真实图标；市场列表按 Antigravity 分类货架分组展示
   expect(await screen.findByRole("heading", { level: 2, name: "灵感画板" })).toBeVisible();
+  expect(screen.getByRole("heading", { level: 2, name: "设计创意" })).toBeVisible();
+  expect(screen.getByRole("heading", { level: 2, name: "研发工程" })).toBeVisible();
   await waitFor(() => expect(fetchPluginIconBlob).toHaveBeenCalledWith("design-studio", { sha: "f".repeat(64) }));
   expect(create_object_url).toHaveBeenCalled();
 
-  // 分类快捷筛选
-  const category_group = screen.getByRole("group", { name: "按分类筛选插件" });
-  fireEvent.click(category_group.querySelector('button[aria-pressed="false"]')!);
+  // 通过圆形筛选器按分类筛选（在搜索栏插入内嵌 Chip）
+  fireEvent.click(screen.getByRole("button", { name: "筛选插件" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /设计创意/ }));
+  expect(screen.getByRole("button", { name: "移除筛选 设计创意" })).toBeVisible();
   expect(screen.getByText("共找到 1 个匹配插件")).toBeVisible();
 
   // 清空后用「含工作台」筛选未安装的市场插件（依赖 ui_summary）
-  fireEvent.click(screen.getByRole("button", { name: "清空搜索和筛选" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "清除全部筛选" }));
   fireEvent.click(screen.getByRole("button", { name: "筛选插件" }));
   fireEvent.click(screen.getByRole("menuitem", { name: /含工作台/ }));
   expect(screen.getByText("共找到 1 个匹配插件")).toBeVisible();
@@ -497,7 +500,7 @@ it("loads plugin icons, filters by category and market ui_summary, and shows v3 
 
   // 打开未安装的市场详情，验证来源、分类、标签、作者、主页、ui_summary 与版本说明
   fireEvent.click(screen.getByRole("button", { name: "查看 灵感画板 详情" }));
-  expect(screen.getByText("创意设计")).toBeVisible();
+  expect(screen.getByText("设计创意")).toBeVisible();
   expect(screen.getAllByText("平台共享").length).toBeGreaterThanOrEqual(1);
   expect(screen.getByText("#canvas")).toBeVisible();
   expect(screen.getByText("作者：Moki Design")).toBeVisible();

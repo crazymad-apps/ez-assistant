@@ -10,15 +10,61 @@ import type {
 } from "@ez-assistant/protocol";
 
 export const PLUGIN_CATEGORY_LABELS: Readonly<Record<PluginCategory, string>> = {
-  productivity: "办公效率",
-  development: "研发工具",
+  productivity: "效率工具",
+  development: "研发工程",
   data: "数据分析",
-  design: "创意设计",
-  marketing: "市场营销",
-  operations: "运营增长",
+  design: "设计创意",
+  marketing: "营销增长",
+  operations: "运营电商",
   communication: "沟通协作",
   other: "其他",
 };
+
+export const PLUGIN_CATEGORY_SHELVES: Readonly<Record<PluginCategory, Readonly<{ title: string; subtitle: string }>>> = {
+  productivity: {
+    title: "效率工具",
+    subtitle: "文档处理、方案报价、知识检索与日常办公效率扩展。",
+  },
+  development: {
+    title: "研发工程",
+    subtitle: "代码辅助、工程构建、接口联调与研发自动化工具。",
+  },
+  data: {
+    title: "数据分析",
+    subtitle: "报表统计、SQL 查询、指标分析与数据可视化能力。",
+  },
+  design: {
+    title: "设计创意",
+    subtitle: "CAD 绘图、三维预览、视觉设计与创意工作台。",
+  },
+  marketing: {
+    title: "营销增长",
+    subtitle: "市场洞察、内容创作、社媒投放与获客增长扩展。",
+  },
+  operations: {
+    title: "运营电商",
+    subtitle: "流程协同、商品运营、履约监控与企业日常运营工具。",
+  },
+  communication: {
+    title: "沟通协作",
+    subtitle: "外部渠道接待、团队消息协同与通知触达扩展。",
+  },
+  other: {
+    title: "更多插件",
+    subtitle: "探索更多专业领域与自定义工作流扩展。",
+  },
+};
+
+const CATEGORY_SHELF_ORDER: readonly PluginCategory[] = [
+  "productivity",
+  "development",
+  "data",
+  "design",
+  "marketing",
+  "operations",
+  "communication",
+  "other",
+];
 
 export type PluginCatalogTab = "marketplace" | "installed";
 
@@ -449,67 +495,43 @@ export function buildPluginShelves(
     ].filter((shelf) => shelf.entries.length > 0);
   }
 
-  const enabled_center: PluginCatalogEntry[] = [];
-  const enabled_upload: PluginCatalogEntry[] = [];
-  const available_market: PluginCatalogEntry[] = [];
-  const attention_or_disabled: PluginCatalogEntry[] = [];
+  const grouped = new Map<PluginCategory, PluginCatalogEntry[]>();
+  for (const key of CATEGORY_SHELF_ORDER) grouped.set(key, []);
 
   for (const item of entries) {
-    const installed = item.installed;
-    if (!installed || !installed.sha256) {
-      available_market.push(item);
-      continue;
-    }
-    if (installed.package_state !== "available" || !installed.enabled) {
-      attention_or_disabled.push(item);
-      continue;
-    }
-    if (installed.origin.type === "upload") {
-      enabled_upload.push(item);
-    } else {
-      enabled_center.push(item);
-    }
+    const category = pluginCategory(item) ?? "other";
+    grouped.get(category)!.push(item);
   }
 
-  // 未安装的可安装项里，兼容当前平台、平台精选与高排序权重优先。
-  available_market.sort((left, right) => {
-    const left_compat = left.market ? marketCompatibility(left.market, capabilities).compatible : true;
-    const right_compat = right.market ? marketCompatibility(right.market, capabilities).compatible : true;
-    if (left_compat !== right_compat) return left_compat ? -1 : 1;
+  const compareMarketplaceEntry = (left: PluginCatalogEntry, right: PluginCatalogEntry): number => {
     const left_featured = left.market?.featured ? 1 : 0;
     const right_featured = right.market?.featured ? 1 : 0;
     if (left_featured !== right_featured) return right_featured - left_featured;
     const left_sort = left.market?.sort_order ?? 0;
     const right_sort = right.market?.sort_order ?? 0;
-    return right_sort - left_sort;
-  });
+    if (left_sort !== right_sort) return right_sort - left_sort;
+    const left_compat = left.market ? marketCompatibility(left.market, capabilities).compatible : true;
+    const right_compat = right.market ? marketCompatibility(right.market, capabilities).compatible : true;
+    if (left_compat !== right_compat) return left_compat ? -1 : 1;
+    const left_healthy = !left.installed || (Boolean(left.installed.sha256) && left.installed.package_state === "available" && left.installed.enabled);
+    const right_healthy = !right.installed || (Boolean(right.installed.sha256) && right.installed.package_state === "available" && right.installed.enabled);
+    if (left_healthy !== right_healthy) return left_healthy ? -1 : 1;
+    return left.display_name.localeCompare(right.display_name, "zh-Hans-CN");
+  };
 
-  return [
-    {
-      id: "market-available",
-      title: "企业插件市场",
-      subtitle: "探索企业插件中心提供的官方与团队扩展，点击右侧 + 即可一键安装。",
-      entries: available_market,
-    },
-    {
-      id: "enabled-center",
-      title: "已启用 · 企业扩展",
-      subtitle: "已安装并启用的企业中心插件，自动检查中心版本更新。",
-      entries: enabled_center,
-    },
-    {
-      id: "enabled-upload",
-      title: "已启用 · 本地与工作台插件",
-      subtitle: "通过本地插件包安装的自定义扩展与交互工作台。",
-      entries: enabled_upload,
-    },
-    {
-      id: "disabled-or-broken",
-      title: "已停用与待处理",
-      subtitle: "已暂时停用或插件包需要检查修复的项目。",
-      entries: attention_or_disabled,
-    },
-  ].filter((shelf) => shelf.entries.length > 0);
+  return CATEGORY_SHELF_ORDER
+    .map((category) => {
+      const shelf_entries = grouped.get(category) ?? [];
+      shelf_entries.sort(compareMarketplaceEntry);
+      const meta = PLUGIN_CATEGORY_SHELVES[category];
+      return {
+        id: `category-${category}`,
+        title: meta.title,
+        subtitle: meta.subtitle,
+        entries: shelf_entries,
+      };
+    })
+    .filter((shelf) => shelf.entries.length > 0);
 }
 
 export function pickFeaturedCandidates(

@@ -1978,10 +1978,11 @@ export const PluginSettingsPage = observer(function PluginSettingsPage(props: Pl
         ? null
         : market === null
           ? "正在同步企业插件市场…"
-          : "已连接企业插件市场，已安装的中心插件会自动检查更新。"
+          : null
       : "当前为本地扩展模式，可上传 .zip / .tar.gz / .tgz 插件包进行安装。";
 
     const filter_groups: readonly ("来源" | "能力" | "状态")[] = ["来源", "能力", "状态"];
+    const has_active_filter = active_filters.length > 0 || active_category !== null;
 
     return (
       <div className={styles.catalog}>
@@ -2040,6 +2041,19 @@ export const PluginSettingsPage = observer(function PluginSettingsPage(props: Pl
         <div className={styles.search_row}>
           <div className={styles.search_pill} ref={search_pill_ref}>
             <Icon className={styles.search_icon} name="search" size={16} />
+            {active_category && (
+              <span className={styles.filter_chip} data-filter-chip={`category:${active_category}`}>
+                <span>{PLUGIN_CATEGORY_LABELS[active_category]}</span>
+                <button
+                  aria-label={`移除筛选 ${PLUGIN_CATEGORY_LABELS[active_category]}`}
+                  className={styles.filter_chip_remove}
+                  onClick={() => setActiveCategory(null)}
+                  type="button"
+                >
+                  <Icon name="x" size={12} />
+                </button>
+              </span>
+            )}
             {active_filters.map((key) => {
               const option = filter_options.find((item) => item.key === key);
               if (!option) return null;
@@ -2061,7 +2075,7 @@ export const PluginSettingsPage = observer(function PluginSettingsPage(props: Pl
               aria-label="搜索插件"
               className={styles.search_input}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder={active_filters.length > 0 ? "继续输入关键词筛选…" : "搜索插件…"}
+              placeholder={has_active_filter ? "继续输入关键词筛选…" : "搜索插件…"}
               type="search"
               value={search}
             />
@@ -2081,14 +2095,36 @@ export const PluginSettingsPage = observer(function PluginSettingsPage(props: Pl
             <DropdownMenuTrigger
               aria-label="筛选插件"
               className={styles.filter_circle_btn}
-              data-active={active_filters.length > 0}
+              data-active={has_active_filter}
               iconOnly
-              title="按来源、能力或状态筛选"
+              title="按分类、来源、能力或状态筛选"
               variant="text"
             >
               <Icon name="filter" size={16} />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" aria-label="插件筛选条件" className={styles.filter_menu}>
+              {category_options.length > 0 && (
+                <div className={styles.filter_group}>
+                  <div className={styles.filter_group_label}>分类</div>
+                  {category_options.map((option) => {
+                    const selected_category = active_category === option.key;
+                    return (
+                      <DropdownMenuItem
+                        className={styles.filter_menu_item}
+                        keep_open
+                        key={option.key}
+                        onSelect={() => setActiveCategory((current) => (current === option.key ? null : option.key))}
+                      >
+                        <span className={styles.filter_check}>
+                          {selected_category && <Icon name="check" size={14} />}
+                        </span>
+                        <span className={styles.filter_label}>{option.label}</span>
+                        <span className={styles.filter_count}>{option.count}</span>
+                      </DropdownMenuItem>
+                    );
+                  })}
+                </div>
+              )}
               {filter_groups.map((group) => {
                 const group_items = filter_options.filter((item) => item.group === group);
                 return (
@@ -2114,9 +2150,9 @@ export const PluginSettingsPage = observer(function PluginSettingsPage(props: Pl
                   </div>
                 );
               })}
-              {active_filters.length > 0 && (
+              {has_active_filter && (
                 <div className={styles.filter_footer}>
-                  <DropdownMenuItem onSelect={() => setActiveFilters([])}>
+                  <DropdownMenuItem onSelect={() => { setActiveFilters([]); setActiveCategory(null); }}>
                     清除全部筛选
                   </DropdownMenuItem>
                 </div>
@@ -2124,32 +2160,6 @@ export const PluginSettingsPage = observer(function PluginSettingsPage(props: Pl
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-
-        {/* 分类快速筛选（存在分类元数据时展示） */}
-        {category_options.length > 0 && (
-          <div aria-label="按分类筛选插件" className={styles.category_bar} role="group">
-            <button
-              aria-pressed={active_category === null}
-              className={styles.category_pill}
-              onClick={() => setActiveCategory(null)}
-              type="button"
-            >
-              全部
-            </button>
-            {category_options.map((item) => (
-              <button
-                aria-pressed={active_category === item.key}
-                className={styles.category_pill}
-                key={item.key}
-                onClick={() => setActiveCategory((current) => (current === item.key ? null : item.key))}
-                type="button"
-              >
-                <span>{item.label}</span>
-                <span className={styles.filter_count}>{item.count}</span>
-              </button>
-            ))}
-          </div>
-        )}
 
         {/* 轻量提示行 */}
         {sync_hint && (
