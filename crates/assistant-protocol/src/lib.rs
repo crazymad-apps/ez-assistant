@@ -30,6 +30,11 @@ pub use card::{
     SaveMessageCardSnapshotResult,
 };
 mod ui;
+mod notification;
+pub use notification::{
+    AgentNotificationAction, AgentNotificationLevel, AgentNotificationMode,
+    PublishAgentNotificationRequest, PublishAgentNotificationResult,
+};
 pub use mcp::{
     ListMcpUiResourcesRequest, ListMcpUiResourcesResult, McpUiCsp, McpUiResource,
     McpUiResourceMeta, McpUiResourceSummary, ReadMcpUiResourceRequest, ReadMcpUiResourceResult,

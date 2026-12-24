@@ -14,7 +14,7 @@ import type {
   UiAppDomSnapshot,
 } from '@ez-assistant/protocol';
 import { AppWindowTransport } from './windowTransport';
-import type { AppLinkEndpoint } from './appLinks';
+import { canSendMessageCapability, type AppLinkEndpoint } from './appLinks';
 import type { AppToolBridge } from './appTools';
 import { pickFilesForApp, saveFileFromApp } from './nativeFileBridge';
 
@@ -178,11 +178,12 @@ export class AppPageConnection {
     this.frame.src = url.href;
     parent.append(this.frame);
     if (!this.frame.contentWindow) throw new Error('无法创建应用页面');
+    const can_send_message = canSendMessageCapability(links?.capabilities);
     this.#transport = new AppWindowTransport(
       this.frame.contentWindow,
       origin,
       () => this.#fail('页面已导航或连接已失效，请重新加载'),
-      source.kind === 'resource' && !!tools,
+      source.kind === 'resource' && (!!tools || can_send_message),
     );
     this.#bridge = new AppBridge(
       null,
@@ -190,6 +191,7 @@ export class AppPageConnection {
       {
         ...(tools ? { serverTools: {} } : {}),
         ...(on_model_context ? { updateModelContext: { text: {}, image: {} } } : {}),
+        ...(can_send_message ? { message: { text: {} } } : {}),
         ...(card || links || interaction || on_declared_actions ? {
             experimental: {
               'ez-assistant': {
@@ -201,6 +203,7 @@ export class AppPageConnection {
                 ...(links?.capabilities.includes('open-app') ? { openApp: { version: 1 } } : {}),
                 ...(links?.capabilities.includes('post-message') ? { postMessage: { version: 1 } } : {}),
                 ...(links?.capabilities.includes('set-composer-draft') ? { setComposerDraft: { version: 1 } } : {}),
+                ...(can_send_message ? { sendMessage: { version: 1 } } : {}),
                 pickFiles: { version: 1 },
                 saveFile: { version: 1 },
               },
@@ -213,6 +216,36 @@ export class AppPageConnection {
       if (!this.#ready || this.#closed) throw new Error('应用未连接');
       return tools.call(params, context, this.#transport.consumeToolGesture(context.mcpReq.id));
     };
+    if (links && can_send_message) {
+      this.#bridge.onmessage = async (params, context) => {
+        if (!this.#ready || this.#closed) {
+          return { isError: true, error: '应用未连接' };
+        }
+        if (this.#source_kind === 'resource' && !this.#transport.consumeRequestGesture(context.mcpReq.id)) {
+          return { isError: true, error: '一键发送仅允许由用户在工作台内点击触发' };
+        }
+        if (params.role !== 'user' || !Array.isArray(params.content)) {
+          return { isError: true, error: '仅支持发送用户文本消息' };
+        }
+        const text = params.content
+          .filter((block): block is { type: 'text'; text: string } => block.type === 'text' && typeof block.text === 'string')
+          .map((block) => block.text)
+          .join('\n')
+          .trim();
+        if (!text) {
+          return { isError: true, error: '消息内容不能为空' };
+        }
+        try {
+          const outcome = await links.request('ez-assistant/send-message', { text });
+          return { ...(outcome as Record<string, unknown>) };
+        } catch (cause: unknown) {
+          return {
+            isError: true,
+            error: cause instanceof Error ? cause.message : '消息发送失败',
+          };
+        }
+      };
+    }
     if (on_model_context) {
       this.#bridge.onupdatemodelcontext = async (params) => {
         if (!this.#ready || this.#closed) return {};
@@ -355,22 +388,38 @@ export class AppPageConnection {
       }
       if (
         links &&
-        ['ez-assistant/open-app', 'ez-assistant/post-message', 'ez-assistant/set-composer-draft'].includes(
-          request.method,
-        )
+        [
+          'ez-assistant/open-app',
+          'ez-assistant/post-message',
+          'ez-assistant/set-composer-draft',
+          'ez-assistant/send-message',
+        ].includes(request.method)
       ) {
         void (async () => {
           try {
-            if (!this.#ready || this.#closed || !request.params) throw new Error();
+            if (!this.#ready || this.#closed || !request.params) throw new Error('应用未连接');
+            if (
+              request.method === 'ez-assistant/send-message' &&
+              this.#source_kind === 'resource' &&
+              !this.#transport.consumeRequestGesture(request.id)
+            ) {
+              throw new Error('一键发送仅允许由用户在工作台内点击触发');
+            }
             const result = await links.request(request.method, request.params);
             if (!this.#closed)
               await this.#transport.send({ jsonrpc: '2.0', id: request.id, result: result as Record<string, unknown> });
-          } catch {
+          } catch (cause: unknown) {
             if (!this.#closed)
               await this.#transport.send({
                 jsonrpc: '2.0',
                 id: request.id,
-                error: { code: -32000, message: '应用请求未完成，请核对入口、关联或用户确认' },
+                error: {
+                  code: -32000,
+                  message:
+                    cause instanceof Error && cause.message
+                      ? cause.message
+                      : '应用请求未完成，请核对入口、关联或用户确认',
+                },
               });
           }
         })().catch(() => undefined);

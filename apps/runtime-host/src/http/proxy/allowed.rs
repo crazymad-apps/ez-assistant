@@ -112,6 +112,7 @@ pub(super) fn allowed(request: &CommandRequest) -> bool {
         | RegisterUiAppActions(_)
         | RespondUiAppInspect(_)
         | RespondUiAppAct(_)
+        | PublishAgentNotification(_)
         | ListMessageCards(_)
         | MountMessageCard(_)
         | ReleaseMessageCard(_)

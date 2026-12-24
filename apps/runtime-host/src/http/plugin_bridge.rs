@@ -12,6 +12,7 @@ use std::{
     sync::{Arc, Mutex, RwLock, Weak},
 };
 
+use assistant_protocol::{PublishAgentNotificationRequest, PublishAgentNotificationResult};
 use assistant_runtime::{
     AssistantRuntime, PluginReceptionReply, PluginReceptionRequest, PluginReceptionTargets,
 };
@@ -139,6 +140,10 @@ pub(super) fn router() -> Router<HttpState> {
             "/plugin-bridge/v1/reply",
             post(execute_reply).layer(DefaultBodyLimit::max(MAX_BRIDGE_BODY_BYTES)),
         )
+        .route(
+            "/plugin-bridge/v1/notifications",
+            post(publish_notification).layer(DefaultBodyLimit::max(MAX_BRIDGE_BODY_BYTES)),
+        )
 }
 
 async fn list_targets(
@@ -166,6 +171,20 @@ async fn execute_reply(
         .await
         .map_err(|error| HttpError::invalid_request(error.to_string()))?;
     Ok((StatusCode::OK, Json(reply)))
+}
+
+async fn publish_notification(
+    State(state): State<HttpState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(request): Json<PublishAgentNotificationRequest>,
+) -> Result<(StatusCode, Json<PublishAgentNotificationResult>), HttpError> {
+    let (_plugin_name, runtime, _) = state.plugin_bridge.authenticate(peer, &headers)?;
+    let result = runtime
+        .publish_agent_notification(request)
+        .await
+        .map_err(|error| HttpError::invalid_request(error.to_string()))?;
+    Ok((StatusCode::OK, Json(result)))
 }
 
 #[cfg(test)]

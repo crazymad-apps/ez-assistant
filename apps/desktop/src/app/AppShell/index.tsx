@@ -179,15 +179,15 @@ export const AppShell = observer(function AppShell() {
     left_offset_px,
     on_commit_order: (order) => store.setPaneOrder(order),
   });
-  const can_moki_wander = brand.is_moki
+  const can_moki_sprint = brand.is_moki
     && sidebar_expanded
     && !assistant_settings
-    && !main_pane_hidden
     && !pane_drag
     && !store.settings.is_open
     && !search_dialog_open
     && !store.directory_picker
     && !store.workspace_editor;
+  const can_moki_wander = can_moki_sprint && !main_pane_hidden;
 
   useEffect(() => {
     if (assistant_mode || assistant_settings || schedules_open) return;
@@ -217,6 +217,17 @@ export const AppShell = observer(function AppShell() {
     if (group_selected) return <GroupView />;
     return assistant_debug ? <AssistantDebugView /> : <AssistantView />;
   }
+
+  const activity_navigation_revision = store.activity_inbox.navigation_revision;
+  useEffect(() => {
+    store.activity_inbox.setSchedulesOpen(schedules_open);
+  }, [store, schedules_open]);
+  useEffect(() => {
+    if (activity_navigation_revision > 0) {
+      setSchedulesOpen(false);
+      setSearchDialogOpen(false);
+    }
+  }, [activity_navigation_revision]);
 
   const shell = (
     <main
@@ -392,7 +403,14 @@ export const AppShell = observer(function AppShell() {
   );
 
   return brand.is_moki ? (
-    <MokiWanderProvider canWander={can_moki_wander}>{shell}</MokiWanderProvider>
+    <MokiWanderProvider
+      canSprint={can_moki_sprint}
+      canWander={can_moki_wander}
+      onRecallSprint={() => store.activity_inbox.recallSprint()}
+      sprintAlert={store.activity_inbox.should_sprint}
+    >
+      {shell}
+    </MokiWanderProvider>
   ) : shell;
 });
 

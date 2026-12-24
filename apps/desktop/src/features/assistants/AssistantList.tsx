@@ -199,9 +199,12 @@ export const AssistantModel = observer(function AssistantModel(props: {
   select(value: ModelSelection | null, effort: ReasoningEffortKey | null): Promise<boolean>;
   disabled?: boolean;
   trigger_variant?: 'field';
+  trigger_class_name?: string;
   title?: string;
   /** 未单独选择时的说明；缺省为跟随默认模型。 */
   unset_label?: string;
+  /** 跟随默认模型时的自定义触发按钮文案（不影响有效模型及推理强度解析）。 */
+  default_display_label?: string;
 }) {
   const root = useRootStore();
   const app = root.local_projection.application;
@@ -220,10 +223,10 @@ export const AssistantModel = observer(function AssistantModel(props: {
     if (ok) props.setOpen(false);
     return ok;
   }
-  const model_label = props.value?.model_id ?? props.unset_label ?? '跟随默认模型';
+  const model_label = props.value?.model_id ?? props.unset_label ?? props.default_display_label ?? '跟随默认模型';
   return (
     <ModelPicker
-      trigger_class_name={props.trigger_variant ? undefined : styles.model}
+      trigger_class_name={props.trigger_class_name ?? (props.trigger_variant ? undefined : styles.model)}
       trigger_variant={props.trigger_variant}
       title={props.title ?? '聊天模型'}
       label={props.effort && effective ? model_label + ' · ' + props.effort : model_label}

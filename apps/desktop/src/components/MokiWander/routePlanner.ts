@@ -1,4 +1,4 @@
-import { WORDMARK_SLOT_METRICS, type WanderStop, type WordmarkDockTarget } from "./types";
+import { WORDMARK_SLOT_METRICS, type SprintRunway, type WanderStop, type WordmarkDockTarget } from "./types";
 
 function isVisibleInViewport(el: HTMLElement, vw: number, vh: number): DOMRect | null {
   const rect = el.getBoundingClientRect();
@@ -20,6 +20,32 @@ export function getWordmarkDockTarget(wordmarkHost: HTMLElement): WordmarkDockTa
   return {
     x: rect.left + rect.width * WORDMARK_SLOT_METRICS.centerXRatio,
     y: rect.top + rect.height * WORDMARK_SLOT_METRICS.footBaselineYRatio,
+    size,
+  };
+}
+
+/** 测量整个左侧栏顶部品牌行可供 Moki 左右奔跑的完整跑道。 */
+export function getSprintRunway(wordmarkHost: HTMLElement): SprintRunway | null {
+  const home = getWordmarkDockTarget(wordmarkHost);
+  if (!home) return null;
+  const wordmarkRect = wordmarkHost.getBoundingClientRect();
+  if (wordmarkRect.width <= 0 || wordmarkRect.height <= 0) return null;
+  const sidebarEl =
+    wordmarkHost.closest<HTMLElement>('[data-shell-sidebar="left"]')
+    ?? wordmarkHost.closest<HTMLElement>('[data-moki-brand-row="true"]');
+  const sidebarRect = sidebarEl ? sidebarEl.getBoundingClientRect() : null;
+
+  const leftX = sidebarRect && sidebarRect.width > 0
+    ? Math.max(18, sidebarRect.left + 20)
+    : Math.max(18, wordmarkRect.left + 8);
+  const rightX = sidebarRect && sidebarRect.width > 0
+    ? Math.max(leftX + 80, sidebarRect.right - 22)
+    : Math.max(leftX + 80, wordmarkRect.right + 120);
+  const size = Math.max(home.size * 1.18, 34);
+  return {
+    leftX,
+    rightX,
+    y: home.y + 1.5,
     size,
   };
 }

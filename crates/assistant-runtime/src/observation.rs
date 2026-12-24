@@ -338,6 +338,7 @@ impl ObservationState {
             UiAppOpenRequested { session_id, .. } => (Some(session_id), false),
             UiAppInspectRequested { session_id, .. } => (Some(session_id), false),
             UiAppActRequested { session_id, .. } => (Some(session_id), false),
+            AgentNotification { session_id, .. } => (session_id.as_ref(), false),
             RuntimeShuttingDown => (None, true),
             ConfigChanged => {
                 self.configuration = sequence;

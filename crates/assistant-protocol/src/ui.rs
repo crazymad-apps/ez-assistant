@@ -30,6 +30,7 @@ pub enum PluginUiCapability {
     OpenApp,
     PostMessage,
     SetComposerDraft,
+    SendMessage,
     CallTool,
 }
 

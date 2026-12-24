@@ -814,12 +814,16 @@
           const isActive = activation && Object.getOwnPropertyDescriptor(Object.getPrototypeOf(activation), 'isActive')?.get?.bind(activation);
           const defer = window.setTimeout.bind(window);
           let sequence = 0;
-          window.addEventListener('click', event => {
+          const captureGesture = event => {
             if (!event.isTrusted || !isActive?.()) return;
             const id = ++sequence;
             const notify = active => send({jsonrpc:'2.0',method:'ez-assistant/notifications/sandbox-click',params:{nonce,id,active}}, '*');
             notify(true);
             defer(() => notify(false), 0);
+          };
+          window.addEventListener('click', captureGesture, true);
+          window.addEventListener('keydown', event => {
+            if (event.key === 'Enter' && !event.isComposing) captureGesture(event);
           }, true);
         })()<` + "/script>";
         // 自动高度由应用上报。预留滚动条宽度，避免临界高度下滚动条显隐改变排版，
@@ -901,7 +905,13 @@
       child.contentWindow.postMessage(message, "*");
       return;
     }
-    if (message.method === "tools/call" && "id" in message && active_click) {
+    if (
+      (message.method === "tools/call" ||
+        message.method === "ez-assistant/send-message" ||
+        message.method === "ui/message") &&
+      "id" in message &&
+      active_click
+    ) {
       if (performance.now() <= active_click.expires) {
         message.ez_assistant_gesture = gesture_channel;
       }

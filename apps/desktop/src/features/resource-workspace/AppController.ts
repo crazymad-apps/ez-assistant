@@ -404,7 +404,7 @@ export class AppController {
     this.onDirectoryChange?.();
     if (this.target.type === 'external') {
       if (!approve_external) return;
-      this.capabilities = ['open-app', 'post-message', 'set-composer-draft'];
+      this.capabilities = ['open-app', 'post-message', 'set-composer-draft', 'send-message'];
       this.source = {
         kind: 'external',
         url: this.target.url,

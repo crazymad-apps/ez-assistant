@@ -255,6 +255,29 @@ pub enum RuntimeEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         contact_id: Option<crate::AssistantContactId>,
+        /// 为 true 时表示该条消息仅作静默留档，不点亮通知中心、不唤醒 Moki 且不弹系统通知。
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(as = "Option<bool>", optional)]
+        silent: bool,
+    },
+    /// Agent（via `notify_user`）或受控插件桥主动发布/撤回的跨模式通知事件。
+    AgentNotification {
+        action: crate::AgentNotificationAction,
+        mode: crate::AgentNotificationMode,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        session_id: Option<SessionId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        assistant_id: Option<crate::AssistantId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        title: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        summary: Option<String>,
+        level: crate::AgentNotificationLevel,
+        dedup_key: String,
     },
     AssistantTyping {
         assistant_id: crate::AssistantId,

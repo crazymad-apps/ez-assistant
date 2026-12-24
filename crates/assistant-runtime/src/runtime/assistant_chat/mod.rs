@@ -255,6 +255,7 @@ impl AssistantRuntime {
             assistant_id: id.clone(),
             sequence: message.sequence,
             contact_id: message.contact_id.clone(),
+            silent: false,
         });
         if message.contact_id.is_some() {
             self.publish(RuntimeEvent::AssistantContactsChanged {

@@ -1702,6 +1702,25 @@ pub(super) async fn compile_run_agent(
                     component: "ui app act tool definition",
                 })?,
             );
+            let default_notification_title = if session.assistant_id.is_none() {
+                session
+                    .lock_state()
+                    .ok()
+                    .map(|state| state.title.trim().to_owned())
+                    .filter(|t| !t.is_empty())
+            } else {
+                None
+            };
+            tool_assembly.contribute(
+                RunToolContribution::tool(super::agent_notification::NotifyUserTool::new(
+                    session.clone(),
+                    authorization.events.clone(),
+                    default_notification_title,
+                ))
+                .map_err(|_| RuntimeError::InternalStateUnavailable {
+                    component: "agent notification tool definition",
+                })?,
+            );
         }
         // 管理工具只进入非联系人父 Run，不受连接目录或 mcp_scope 限制，也不复制到 child_base_tools。
         // 接待会话及其工作会话在任何方式下都不装配 MCP 管理类工具。

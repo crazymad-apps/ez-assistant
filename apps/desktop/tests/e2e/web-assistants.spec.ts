@@ -454,7 +454,9 @@ test('从智能体创建、切换模型、头像更新、附件重试和异端�
   await expect(avatar_button).toHaveCSS('width', '64px');
   await form.getByRole('button', { name: '创建', exact: true }).click();
   await expect(page.getByRole('heading', { name: '报表专家', exact: true })).toBeVisible();
-  const model = page.getByRole('button', { name: '聊天模型', exact: true });
+  const info_toggle = page.getByRole('button', { name: '展开助理信息' });
+  if (await info_toggle.count()) await info_toggle.click();
+  const model = page.locator('aside[aria-label="助理信息"]').getByRole('button', { name: '聊天模型', exact: true });
   await model.click();
   await page.getByRole('menuitem', { name: /离线测试服务商/ }).click();
   await page.getByRole('menuitemradio', { name: 'alternate-offline-model', exact: true }).click();

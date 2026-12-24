@@ -121,6 +121,55 @@ $avatar-size: 48px;
   white-space: nowrap;
 }
 
+.model_row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  color: var(--ez-text-secondary);
+  font-size: var(--ez-font-small);
+}
+
+.model_label {
+  flex: 0 0 auto;
+  color: var(--ez-text-secondary);
+  font-size: var(--ez-font-small);
+  line-height: 1.4;
+}
+
+.model_trigger {
+  --ez-control-default-height: 26px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  min-height: 26px;
+  padding: 2px 7px;
+  margin-left: -3px;
+  border: 1px solid transparent;
+  border-radius: var(--ez-radius-small);
+  background: transparent;
+  color: var(--ez-text);
+  font-size: var(--ez-font-small);
+  line-height: 1.35;
+  overflow: hidden;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+
+  &:hover:not(:disabled),
+  &[aria-expanded='true'] {
+    background: var(--ez-surface-subtle, var(--ez-surface-muted));
+    border-color: var(--ez-border);
+  }
+
+  &:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+}
+
 .muted,
 .note {
   color: var(--ez-text-muted);

@@ -36,7 +36,13 @@ export const SessionSidebar = observer(function SessionSidebar({ hidden = false,
 }>) {
   const store = useRootStore();
   const brand = getAppBrand();
-  const { wandering: moki_wandering, triggerWander: trigger_moki_wander } = useMokiWander();
+  const {
+    wandering: moki_wandering,
+    sprinting: moki_sprinting,
+    triggerWander: trigger_moki_wander,
+    recallSprint: recall_moki_sprint,
+  } = useMokiWander();
+  const moki_detached = moki_wandering || moki_sprinting;
   const assistant_mode = store.assistants.mode === "assistant";
   const scroll_ref = useSidebarDrag(store);
   const [reset_scope, setResetScope] = useState<ResetSidebarOrderRequest | null>(null);
@@ -71,25 +77,27 @@ export const SessionSidebar = observer(function SessionSidebar({ hidden = false,
       <div className={styles.native_control_region} data-tauri-drag-region="deep">
         <SessionNavigation assistant_mode={assistant_mode} on_search={on_search} on_toggle={on_toggle} sidebar_open />
       </div>
-      <div className={styles.brand_mode_row}>
+      <div className={styles.brand_mode_row} data-moki-brand-row="true">
         {brand.is_moki ? (
           <button
-            aria-label={moki_wandering ? "喊 Moki 回到标志位置" : "点击让 Moki 跳出来打招呼"}
+            aria-label={moki_sprinting ? "有未读通知，点一下喊 Moki 回槽位休息" : moki_wandering ? "喊 Moki 回到标志位置" : "点击让 Moki 跳出来打招呼"}
             className={styles.wordmark_launcher}
             data-moki-wordmark-home="true"
-            data-wandering={moki_wandering ? "true" : undefined}
-            onClick={trigger_moki_wander}
-            title={moki_wandering ? "点一下喊 Moki 回家" : "点一点，让 Moki 跳出来打招呼"}
+            data-wandering={moki_detached ? "true" : undefined}
+            onClick={moki_sprinting ? recall_moki_sprint : trigger_moki_wander}
+            title={moki_sprinting ? "有新通知！点一下喊 Moki 回槽位休息" : moki_wandering ? "点一下喊 Moki 回家" : "点一点，让 Moki 跳出来打招呼"}
             type="button"
           >
-            <BrandWordmark empty={moki_wandering} height={28} variant={assistant_mode ? "standing" : "wave"} />
+            <BrandWordmark empty={moki_detached} height={28} variant={assistant_mode ? "standing" : "wave"} />
           </button>
         ) : (
           <div className={styles.brand_identity}>
             <BrandWordmark height={24} />
           </div>
         )}
-        <ModePicker on_change={() => on_conversation?.()} />
+        <span data-moki-mode-picker="true">
+          <ModePicker on_change={() => on_conversation?.()} />
+        </span>
       </div>
       <div className={styles.primary_actions}>
         {assistant_mode ? <button className={styles.quick_action} disabled={!store.assistants.client} onClick={() => store.assistants.openDialog({kind: "create"})} type="button"><Icon name="plus" size={17} />新建助理</button> : <button

@@ -1,6 +1,7 @@
 //! AssistantRuntime 生命周期门禁和 Session Registry。
 
 mod approval;
+pub(crate) mod agent_notification;
 mod assistant;
 mod assistant_capability;
 mod assistant_channel;

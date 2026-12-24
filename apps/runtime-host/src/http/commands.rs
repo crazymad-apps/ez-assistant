@@ -1074,6 +1074,12 @@ async fn dispatch_runtime(
             ),
             false,
         ),
+        RuntimeCommand::PublishAgentNotification(request) => (
+            RuntimeCommandResult::PublishAgentNotification(
+                services.runtime.publish_agent_notification(request).await?,
+            ),
+            false,
+        ),
         RuntimeCommand::ListMessageCards(request) => (
             RuntimeCommandResult::ListMessageCards(runtime.list_message_cards(request).await?),
             false,

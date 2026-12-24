@@ -12,9 +12,10 @@ import { ConnectionNotice } from '../../components/ConnectionNotice';
 import { useRootStore } from '../../stores/RootStoreContext';
 import { SessionNavigation } from '../sessions/SessionNavigation';
 import { useOutputFollow } from '../conversation/ConversationView/useOutputFollow';
-import { AssistantModel, Avatar } from './AssistantList';
+import { Avatar } from './AssistantList';
 import { AssistantDraftAttachment } from './AssistantDraftAttachment';
-import { chatFilesPath, failureMessage, chatExcerpt } from './AssistantStore';
+import { AssistantStatusBadge } from './AssistantStatus';
+import { chatFilesPath, chatExcerpt } from './AssistantStore';
 import { ChatFile } from './ChatFile';
 import { ChatText, mergeTextParts } from './ChatText';
 import { useMessageActionHover } from './useMessageActionHover';
@@ -27,13 +28,6 @@ export const AssistantView = observer(function AssistantView() {
   const root = useRootStore();
   const store = root.assistants;
   const item = store.active;
-  const [model_open, setModelOpen] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-  useEffect(() => {
-    setError('');
-    setModelOpen(false);
-  }, [item?.assistant_id]);
   const restricted =
     item &&
     [item.capabilities.deny_shell && '禁止使用 Shell', item.capabilities.deny_file_access && '禁止读写本机文件']
@@ -49,39 +43,14 @@ export const AssistantView = observer(function AssistantView() {
         {item && !store.deleted ? (
           <>
             <h1 title={item.name}>{item.name}</h1>
+            <AssistantStatusBadge assistant_id={item.assistant_id} />
             {restricted && (
               <small tabIndex={0} title={restricted} aria-label={restricted}>
                 受限
               </small>
             )}
-            <AssistantModel
-              value={item.model_selection}
-              effort={item.reasoning_effort}
-              open={model_open}
-              setOpen={setModelOpen}
-              disabled={saving}
-              select={async (model_selection, reasoning_effort) => {
-                const client = store.client;
-                if (!client) return false;
-                setSaving(true);
-                setError('');
-                try {
-                  await client.command({
-                    type: 'update_assistant',
-                    payload: { assistant_id: item.assistant_id, model_selection, reasoning_effort },
-                  });
-                  await store.list();
-                  return true;
-                } catch (cause) {
-                  setError(failureMessage(cause));
-                  return false;
-                } finally {
-                  setSaving(false);
-                }
-              }}
-            />
             <div className={styles.spacer} />
-            {/* 助理设置入口移到右侧栏资料区块；列表右键菜单仍可直接打开设置。 */}
+            {/* 模型切换与助理设置入口均收敛到右侧栏资料区块。 */}
             <Button
               aria-label={store.panel_open ? '收起助理信息' : '展开助理信息'}
               title={store.panel_open ? '收起助理信息' : '展开助理信息'}
@@ -103,9 +72,9 @@ export const AssistantView = observer(function AssistantView() {
           Runtime 连接不可用，当前内容为上次快照。<button onClick={() => root.retryLocalConnection()}>重新连接</button>
         </ConnectionNotice>
       )}
-      {(error || store.notice) && (
+      {store.notice && (
         <p role="status" className={styles.notice}>
-          {error || store.notice}
+          {store.notice}
         </p>
       )}
       {store.deleted ? (
@@ -114,7 +83,7 @@ export const AssistantView = observer(function AssistantView() {
           <Button onClick={() => store.select(store.items[0]?.assistant_id ?? null)}>返回助理列表</Button>
         </div>
       ) : item ? (
-        <Chat key={item.assistant_id} item={item} change_model={() => setModelOpen(true)} />
+        <Chat key={item.assistant_id} item={item} change_model={() => store.requestModelPicker(item.assistant_id)} />
       ) : store.loading ? (
         <div className={styles.empty} role="status">
           正在读取助理…

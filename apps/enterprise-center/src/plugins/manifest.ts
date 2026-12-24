@@ -154,7 +154,7 @@ export function parseManifest(input: Buffer): PluginManifest {
 }
 
 const uiIdentifier = /^[A-Za-z0-9._-]{1,64}$/;
-const uiCapabilities = ['save-snapshot', 'open-app', 'post-message', 'set-composer-draft', 'call-tool'];
+const uiCapabilities = ['save-snapshot', 'open-app', 'post-message', 'set-composer-draft', 'send-message', 'call-tool'];
 const cspFields = ['connectDomains', 'resourceDomains', 'frameDomains', 'baseUriDomains'] as const;
 
 function uiPath(value: unknown): string {
@@ -215,7 +215,7 @@ function parseUi(input: unknown, servers: string[]): { entries: PluginUiEntry[] 
       if (!uri.startsWith('ui://') || Buffer.byteLength(uri) > 1024 || /[\u007f-\u009f]/.test(uri)) throw invalidPackage();
       target = { type: 'mcp', server: resource.server, uri };
     }
-    const capabilities = names(item.capabilities === undefined ? [] : item.capabilities, 5, /^(save-snapshot|open-app|post-message|set-composer-draft|call-tool)$/);
+    const capabilities = names(item.capabilities === undefined ? [] : item.capabilities, 6, /^(save-snapshot|open-app|post-message|set-composer-draft|send-message|call-tool)$/);
     if (capabilities.some(capability => !uiCapabilities.includes(capability))) throw invalidPackage();
     const snapshot_schema = item.snapshot_schema == null ? undefined : text(item.snapshot_schema, 64);
     const readable = names(item.readable_snapshot_schemas === undefined ? [] : item.readable_snapshot_schemas, 32, uiIdentifier);

@@ -414,6 +414,7 @@ impl AssistantRuntime {
                     assistant_id: assistant,
                     sequence,
                     contact_id: delivery.contact_id.clone(),
+                    silent: false,
                 });
                 return Ok(());
             }
@@ -482,6 +483,7 @@ impl AssistantRuntime {
             assistant_id: assistant,
             sequence,
             contact_id: delivery.contact_id.clone(),
+            silent: false,
         });
         Ok(())
     }

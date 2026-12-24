@@ -4,7 +4,7 @@ import type { AssistantContactSnapshot, AssistantListItem } from '@ez-assistant/
 import { Checkbox } from '../../../components/Checkbox';
 import { Icon } from '../../../components/Icon';
 import { useRootStore } from '../../../stores/RootStoreContext';
-import { Avatar } from '../AssistantList';
+import { AssistantModel, Avatar } from '../AssistantList';
 import { failureMessage } from '../AssistantStore';
 import { FilesOverview, FilesView } from './FilesView';
 import { SchedulesSection } from './SchedulesSection';
@@ -45,6 +45,12 @@ export const AssistantInfoPanel = observer(function AssistantInfoPanel({
   // 从搜索页进入文件列表时，返回回到搜索页。
   const [files_entry, setFilesEntry] = useState<{ tab: FilesTab; from: View }>({ tab: 'files', from: 'main' });
   const close = () => store.setPanelOpen(false);
+  const model_picker_request = store.model_picker_request;
+  useEffect(() => {
+    if (model_picker_request && model_picker_request.assistant_id === item.assistant_id && view !== 'main') {
+      setView('main');
+    }
+  }, [model_picker_request, item.assistant_id, view]);
   const locate = (message_id: string) => {
     store.requestJump(item.assistant_id, message_id);
     if (mode === 'overlay') close();
@@ -181,17 +187,29 @@ const MainView = observer(function MainView({
   const store = root.assistants;
   const online = !!store.client;
   const field_id = useId();
+  const [model_open, setModelOpen] = useState(false);
+  const [model_saving, setModelSaving] = useState(false);
+  const [model_error, setModelError] = useState('');
   const [mute_error, setMuteError] = useState('');
   const [muting, setMuting] = useState(false);
   const app = root.local_projection.application;
+  const model_picker_request = store.model_picker_request;
+  useEffect(() => {
+    setModelOpen(false);
+    setModelError('');
+  }, [item.assistant_id]);
+  useEffect(() => {
+    if (!model_picker_request || model_picker_request.assistant_id !== item.assistant_id) return;
+    store.clearModelPickerRequest(model_picker_request.revision);
+    setModelOpen(true);
+  }, [model_picker_request, item.assistant_id, store]);
   const restricted = [
     item.capabilities.deny_shell && '禁止使用 Shell',
     item.capabilities.deny_file_access && '禁止读写本机文件',
   ]
     .filter(Boolean)
     .join('、');
-  const model = item.model_selection?.model_id
-    ?? '跟随默认（' + (app?.model_settings.default_model?.model_id ?? '未设置') + '）';
+  const default_model_display = '跟随默认（' + (app?.model_settings.default_model?.model_id ?? '未设置') + '）';
   const specialists = item.specialist_agents.map((agent) => agent.name);
   const shown = specialists.slice(0, 3).join('、') + (specialists.length > 3 ? ' 等 ' + specialists.length + ' 个' : '');
   async function setMuted(muted: boolean) {
@@ -220,7 +238,42 @@ const MainView = observer(function MainView({
           </span>
           <h2 title={item.name}>{item.name}</h2>
         </div>
-        <p className={styles.fact}>模型：{model}</p>
+        <div className={styles.model_row}>
+          <span className={styles.model_label}>模型：</span>
+          <AssistantModel
+            value={item.model_selection}
+            effort={item.reasoning_effort}
+            open={model_open}
+            setOpen={setModelOpen}
+            disabled={model_saving}
+            default_display_label={default_model_display}
+            trigger_class_name={styles.model_trigger}
+            select={async (model_selection, reasoning_effort) => {
+              const client = store.client;
+              if (!client) return false;
+              setModelSaving(true);
+              setModelError('');
+              try {
+                await client.command({
+                  type: 'update_assistant',
+                  payload: { assistant_id: item.assistant_id, model_selection, reasoning_effort },
+                });
+                await store.list();
+                return true;
+              } catch (cause) {
+                setModelError(failureMessage(cause));
+                return false;
+              } finally {
+                setModelSaving(false);
+              }
+            }}
+          />
+        </div>
+        {model_error && (
+          <p role="alert" className={styles.error}>
+            {model_error}
+          </p>
+        )}
         <p className={styles.fact} title={specialists.join('、') || undefined}>
           专业智能体：{specialists.length ? shown : '未配备'}
         </p>

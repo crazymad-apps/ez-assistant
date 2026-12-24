@@ -3,7 +3,21 @@ import { randomUuid } from '../../platform/randomUuid';
 
 export type AppTarget = UiAppTarget | Readonly<{ type: 'external'; url: string }>;
 export type AppOpenRequest = Readonly<{ target: AppTarget; arguments: Record<string, unknown>; instance_key?: string }>;
+export type AppSendMessageResult = Readonly<{
+  sent: boolean;
+  queued?: boolean;
+  debounced?: boolean;
+  reason?: 'in_flight' | 'cooldown' | 'duplicate';
+}>;
 type Notify = (method: string, params: Record<string, unknown>) => Promise<void>;
+
+export const APP_SEND_COOLDOWN_MS = 800;
+export const APP_SEND_DUPLICATE_WINDOW_MS = 2000;
+
+/** 声明了 `send-message` 或原有 `set-composer-draft` 能力的入口，在真实用户点击手势下均可一键发送。 */
+export function canSendMessageCapability(capabilities?: readonly PluginUiCapability[]): boolean {
+  return Boolean(capabilities?.includes('send-message') || capabilities?.includes('set-composer-draft'));
+}
 
 /** 页面之间的短期双向关联；只有实际参与的两个端点拥有句柄，关闭后不排队重放。 */
 export class AppLinkEndpoint {
@@ -12,11 +26,20 @@ export class AppLinkEndpoint {
   #live = true;
   readonly #lifetime = new AbortController();
   readonly #waiters = new Set<(ready: boolean) => void>();
+  #send_in_flight = false;
+  #last_send_at = 0;
+  #last_send_text = '';
   constructor(
     readonly capabilities: readonly PluginUiCapability[],
     private readonly open: (request: AppOpenRequest) => Promise<AppLinkEndpoint>,
     private readonly draft: (text: string, active: () => boolean, signal: AbortSignal) => Promise<void>,
     private readonly current: () => boolean = () => true,
+    private readonly send?: (
+      text: string,
+      active: () => boolean,
+      signal: AbortSignal,
+    ) => Promise<AppSendMessageResult>,
+    private readonly now: () => number = () => Date.now(),
   ) {}
   get live(): boolean {
     return this.#live && this.current();
@@ -103,6 +126,44 @@ export class AppLinkEndpoint {
       await this.draft(params.text, () => this.live, this.#lifetime.signal);
       if (!this.live) throw new Error('页面已关闭');
       return { filled: true };
+    }
+    if (method === 'ez-assistant/send-message' && canSendMessageCapability(this.capabilities) && this.send) {
+      if (
+        typeof params.text !== 'string' ||
+        !params.text.trim() ||
+        new TextEncoder().encode(params.text).length > 64 * 1024
+      )
+        throw new Error('消息内容无效或过长');
+      const trimmed = params.text.trim();
+      if (this.#send_in_flight) {
+        return { sent: false, debounced: true, reason: 'in_flight' } satisfies AppSendMessageResult;
+      }
+      const ts = this.now();
+      if (this.#last_send_at > 0 && ts - this.#last_send_at < APP_SEND_COOLDOWN_MS) {
+        return { sent: false, debounced: true, reason: 'cooldown' } satisfies AppSendMessageResult;
+      }
+      if (this.#last_send_at > 0 && this.#last_send_text === trimmed && ts - this.#last_send_at < APP_SEND_DUPLICATE_WINDOW_MS) {
+        return { sent: false, debounced: true, reason: 'duplicate' } satisfies AppSendMessageResult;
+      }
+      this.#send_in_flight = true;
+      this.#last_send_at = ts;
+      this.#last_send_text = trimmed;
+      try {
+        const result = await this.send(trimmed, () => this.live, this.#lifetime.signal);
+        if (!this.live) throw new Error('页面已关闭');
+        if (!result.sent && !result.debounced) {
+          this.#last_send_at = 0;
+          this.#last_send_text = '';
+        }
+        return result;
+      } catch (error) {
+        // 发送前即失败（例如断连/校验拒绝）时重置防抖窗口，允许用户立即重试。
+        this.#last_send_at = 0;
+        this.#last_send_text = '';
+        throw error;
+      } finally {
+        this.#send_in_flight = false;
+      }
     }
     throw new Error('页面能力未授权');
   }

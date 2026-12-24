@@ -495,6 +495,56 @@ export class GsapSkeletalMokiDriver implements MokiActorDriver {
       }, [], 0.88);
   }
 
+  /** 有未读通知时的原地加速冲刺姿态：前倾身体、快速交替摆腿摆臂、兴奋笑眼与星光闪烁。 */
+  public sprint(direction: -1 | 1): void {
+    const r = this.refs;
+    const tl = this.replacePose();
+    this.clearFx();
+    this.setEyes("happy");
+
+    gsap.set(r.flipPivot, { rotation: 0 });
+    this.quickFacingRot(direction * 14);
+    this.quickFacingX(direction * 4.5);
+    this.quickLookX(direction * 8.5);
+    this.quickLookY(-1.2);
+
+    tl.to(r.blushLayer, { opacity: 0.45, duration: 0.14 }, 0)
+      .to(r.faceRig, { x: direction * 3.5, y: -1.5, duration: 0.12, ease: "power2.out" }, 0)
+      .to(r.fxSparkles, { opacity: 0.85, scale: 1.04, duration: 0.16, ease: "power2.out" }, 0);
+
+    const stride = gsap.timeline({ repeat: -1 });
+    stride
+      // 左脚蹬地、右脚前跨 + 身体弹起挤压
+      .to(r.root, { scaleX: 0.94, scaleY: 1.07, y: -7, duration: 0.11, ease: "power2.out" }, 0)
+      .to(r.root, { scaleX: 1.08, scaleY: 0.91, y: 0, duration: 0.11, ease: "power2.in" }, 0.11)
+      .to(r.root, { scaleX: 0.94, scaleY: 1.07, y: -7, duration: 0.11, ease: "power2.out" }, 0.22)
+      .to(r.root, { scaleX: 1.08, scaleY: 0.91, y: 0, duration: 0.11, ease: "power2.in" }, 0.33)
+      .to(r.upperBody, { rotation: direction * 11, y: -3.5, duration: 0.11, ease: "sine.inOut" }, 0)
+      .to(r.upperBody, { rotation: direction * 6.5, y: 1.5, duration: 0.11, ease: "sine.inOut" }, 0.11)
+      .to(r.upperBody, { rotation: direction * 11, y: -3.5, duration: 0.11, ease: "sine.inOut" }, 0.22)
+      .to(r.upperBody, { rotation: direction * 6.5, y: 1.5, duration: 0.11, ease: "sine.inOut" }, 0.33)
+      .to(r.footLeft, { x: direction * -9, y: -7, rotation: direction * 36, duration: 0.11, ease: "power1.inOut" }, 0)
+      .to(r.footLeft, { x: direction * 9, y: 1, rotation: direction * -34, duration: 0.11, ease: "power1.inOut" }, 0.11)
+      .to(r.footLeft, { x: direction * -9, y: -7, rotation: direction * 36, duration: 0.11, ease: "power1.inOut" }, 0.22)
+      .to(r.footLeft, { x: direction * 9, y: 1, rotation: direction * -34, duration: 0.11, ease: "power1.inOut" }, 0.33)
+      .to(r.footRight, { x: direction * 9, y: 1, rotation: direction * -34, duration: 0.11, ease: "power1.inOut" }, 0)
+      .to(r.footRight, { x: direction * -9, y: -7, rotation: direction * 36, duration: 0.11, ease: "power1.inOut" }, 0.11)
+      .to(r.footRight, { x: direction * 9, y: 1, rotation: direction * -34, duration: 0.11, ease: "power1.inOut" }, 0.22)
+      .to(r.footRight, { x: direction * -9, y: -7, rotation: direction * 36, duration: 0.11, ease: "power1.inOut" }, 0.33)
+      .to(r.armLeft, { rotation: 66, y: -3, duration: 0.11, ease: "sine.inOut" }, 0)
+      .to(r.armLeft, { rotation: -22, y: 2, duration: 0.11, ease: "sine.inOut" }, 0.11)
+      .to(r.armLeft, { rotation: 66, y: -3, duration: 0.11, ease: "sine.inOut" }, 0.22)
+      .to(r.armLeft, { rotation: -22, y: 2, duration: 0.11, ease: "sine.inOut" }, 0.33)
+      .to(r.armRight, { rotation: 22, y: 2, duration: 0.11, ease: "sine.inOut" }, 0)
+      .to(r.armRight, { rotation: -66, y: -3, duration: 0.11, ease: "sine.inOut" }, 0.11)
+      .to(r.armRight, { rotation: 22, y: 2, duration: 0.11, ease: "sine.inOut" }, 0.22)
+      .to(r.armRight, { rotation: -66, y: -3, duration: 0.11, ease: "sine.inOut" }, 0.33)
+      .to(r.fxSparkles, { opacity: 0.45, scale: 0.88, rotation: -8, duration: 0.22, ease: "sine.inOut" }, 0)
+      .to(r.fxSparkles, { opacity: 0.95, scale: 1.1, rotation: 8, duration: 0.22, ease: "sine.inOut" }, 0.22);
+
+    tl.add(stride, 0.04);
+  }
+
   public dispose(): void {
     this.poseTl?.kill();
     this.poseTl = null;

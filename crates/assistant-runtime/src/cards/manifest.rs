@@ -34,7 +34,7 @@ pub fn validate_plugin_ui(ui: &PluginUi, servers: &[String]) -> RuntimeResult<()
                 .get("$schema")
                 .is_some_and(|v| v.as_str() != Some("https://json-schema.org/draft/2020-12/schema"))
             || crate::mcp::compile_schema(&entry.input_schema).is_err()
-            || entry.capabilities.len() > 5
+            || entry.capabilities.len() > 6
             || entry
                 .capabilities
                 .iter()

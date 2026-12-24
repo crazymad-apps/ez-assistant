@@ -342,6 +342,9 @@ pub(crate) struct PublishInput {
     /// Group only: assistant IDs of group members to @. Each one receives the message and replies in the group.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     mentions: Vec<String>,
+    /// Optional. Set to true when posting a quiet archival/status note to chat without lighting up the notification bell, waking Moki, or popping a system notification.
+    #[serde(default)]
+    silent: bool,
 }
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -359,6 +362,7 @@ pub(crate) struct PublishResolved {
     source: Option<AssistantMessageId>,
     group: Option<assistant_protocol::AssistantGroupId>,
     mentions: Vec<AssistantId>,
+    silent: bool,
 }
 #[derive(Serialize)]
 pub(in crate::runtime) enum PublishFile {
@@ -742,6 +746,7 @@ impl Tool for PublishTool {
             source,
             group,
             mentions,
+            silent: input.silent,
         };
         Ok(if paths.is_empty() {
             ToolResolution::with_facts(resolved, PublishTextFacts, semantic)
@@ -937,6 +942,7 @@ impl Tool for PublishTool {
                 assistant_id: self.assistant.clone(),
                 sequence: message.sequence,
                 contact_id: message.contact_id.clone(),
+                silent: input.silent,
             });
             if message.channel.is_none() {
                 return Ok(message.message_id.to_string());

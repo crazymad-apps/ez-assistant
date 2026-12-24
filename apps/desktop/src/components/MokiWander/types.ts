@@ -1,6 +1,13 @@
 export type JumpStyle = 0 | 1 | 2; // 0: air_hop, 1: air_leap, 2: air_flip
 export type FacingDir = -1 | 0 | 1;
 
+export interface SprintRunway {
+  leftX: number;
+  rightX: number;
+  y: number;
+  size: number;
+}
+
 export interface WordmarkDockTarget {
   x: number;
   y: number;
@@ -60,6 +67,7 @@ export interface MokiActorDriver {
   thinkSway(): void;
   sleepySway(): void;
   celebrateJump(): void;
+  sprint(direction: -1 | 1): void;
   dispose(): void;
 }
 
