@@ -83,6 +83,30 @@ describe("SessionSidebar grouping", () => {
     expect(store.settings.page).toBe("plugins");
   });
 
+  it("opens standalone plugins workspace via on_plugins without opening settings dialog", () => {
+    const store = connectedStore();
+    const on_plugins = vi.fn();
+    const on_conversation = vi.fn();
+    render(
+      <RootStoreProvider store={store}>
+        <ControlledSessionSidebar
+          on_conversation={on_conversation}
+          on_plugins={on_plugins}
+          on_search={() => {}}
+          on_toggle={() => {}}
+          plugins_open
+        />
+      </RootStoreProvider>,
+    );
+
+    const plugins_button = screen.getByRole("button", { name: "插件管理" });
+    expect(plugins_button).toHaveAttribute("aria-current", "page");
+    fireEvent.click(plugins_button);
+    expect(on_plugins).toHaveBeenCalledTimes(1);
+    expect(on_conversation).not.toHaveBeenCalled();
+    expect(store.settings.is_open).toBe(false);
+  });
+
   it("loads another summary page only when requested and keeps existing rows", async () => {
     const store = connectedStore();
     const snapshot = applicationSnapshot();

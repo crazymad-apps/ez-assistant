@@ -26,6 +26,8 @@
   color: var(--ez-text-secondary);
   font-weight: 400;
   overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
 }
 .field_help {
   display: grid;
@@ -33,6 +35,8 @@
   color: var(--ez-text-secondary);
   font-size: var(--ez-font-small);
   line-height: 1.5;
+  -webkit-user-select: text;
+  user-select: text;
 }
 .field_help p {
   margin: 0;

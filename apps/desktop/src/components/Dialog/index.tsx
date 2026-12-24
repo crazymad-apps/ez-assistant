@@ -6,6 +6,7 @@ import {
   type TransitionEventHandler,
 } from "react";
 import { createPortal } from "react-dom";
+import { gsap, MOTION_DURATION, MOTION_EASE, runMotion, useGSAP } from "../Motion";
 import { usePresence, usePresenceBoundary, type PresenceState } from "../Presence";
 
 type DialogProps = PropsWithChildren<Readonly<{
@@ -16,6 +17,7 @@ type DialogProps = PropsWithChildren<Readonly<{
   dialog_class_name: string;
   dismissible?: boolean;
   initial_focus_ref?: RefObject<HTMLElement | null>;
+  motion?: "css" | "gsap";
   on_close: () => void;
   open?: boolean;
   on_exit_transition_end?: TransitionEventHandler<HTMLDivElement>;
@@ -34,13 +36,16 @@ const focusable_selector = [
 
 export function Dialog(props: DialogProps) {
   const open = props.open ?? true;
-  const local_presence = usePresence(open, 120);
+  const gsap_motion = props.motion === "gsap";
+  const local_presence = usePresence(open, gsap_motion ? 180 : 120);
   const boundary_presence = usePresenceBoundary();
   const mounted = props.presence_state || boundary_presence ? true : local_presence.mounted;
   const presence_state = props.presence_state ?? boundary_presence?.state ?? local_presence.state;
   const retained_children_ref = useRef(props.children);
   if (open) retained_children_ref.current = props.children;
+  const backdrop_ref = useRef<HTMLDivElement>(null);
   const dialog_ref = useRef<HTMLElement>(null);
+  const entered_once_ref = useRef(false);
   const opener_ref = useRef<HTMLElement | null>(null);
   const instance_ref = useRef(Symbol("dialog"));
   const on_close_ref = useRef(props.on_close);
@@ -116,6 +121,75 @@ export function Dialog(props: DialogProps) {
     };
   }, [mounted, props.initial_focus_ref]);
 
+  useGSAP(
+    () => {
+      if (!gsap_motion || !mounted) {
+        entered_once_ref.current = false;
+        return;
+      }
+      const backdrop = backdrop_ref.current;
+      const dialog = dialog_ref.current;
+      if (!backdrop || !dialog) return;
+
+      if (presence_state === "exiting") {
+        entered_once_ref.current = false;
+        return runMotion((reduced) => {
+          if (reduced) {
+            gsap.set([backdrop, dialog], { opacity: 0 });
+            return;
+          }
+          gsap.to(backdrop, {
+            opacity: 0,
+            duration: MOTION_DURATION.dialog_exit,
+            ease: MOTION_EASE.exit,
+            overwrite: "auto",
+          });
+          gsap.to(dialog, {
+            opacity: 0,
+            y: 8,
+            scale: 0.96,
+            duration: MOTION_DURATION.dialog_exit,
+            ease: MOTION_EASE.exit,
+            overwrite: "auto",
+          });
+        }, backdrop_ref);
+      }
+
+      if (entered_once_ref.current) return;
+      entered_once_ref.current = true;
+      return runMotion((reduced) => {
+        if (reduced) {
+          gsap.set([backdrop, dialog], { opacity: 1, clearProps: "transform" });
+          return;
+        }
+        gsap.fromTo(
+          backdrop,
+          { opacity: 0 },
+          {
+            opacity: 1,
+            duration: MOTION_DURATION.fast,
+            ease: MOTION_EASE.enter,
+            overwrite: "auto",
+          },
+        );
+        gsap.fromTo(
+          dialog,
+          { opacity: 0, y: 12, scale: 0.945 },
+          {
+            opacity: 1,
+            y: 0,
+            scale: 1,
+            duration: MOTION_DURATION.dialog_enter,
+            ease: MOTION_EASE.spring,
+            clearProps: "transform",
+            overwrite: "auto",
+          },
+        );
+      }, backdrop_ref);
+    },
+    { dependencies: [gsap_motion, mounted, presence_state], scope: backdrop_ref },
+  );
+
   if (!mounted) return null;
 
   const overlay_root = document.querySelector<HTMLElement>("#overlay-root") ?? document.body;
@@ -123,6 +197,7 @@ export function Dialog(props: DialogProps) {
     <div
       className={props.backdrop_class_name}
       data-ez-dialog-backdrop
+      data-gsap-dialog={gsap_motion ? "true" : undefined}
       data-overlay-region="modal"
       data-presence={presence_state}
       onMouseDown={(event) => {
@@ -135,6 +210,7 @@ export function Dialog(props: DialogProps) {
         boundary_presence?.onTransitionEnd(event);
         props.on_exit_transition_end?.(event);
       }}
+      ref={backdrop_ref}
     >
       <section
         aria-describedby={props.aria_describedby}
@@ -144,6 +220,7 @@ export function Dialog(props: DialogProps) {
         aria-modal={presence_state === "exiting" ? undefined : "true"}
         className={props.dialog_class_name}
         data-ez-dialog-content
+        data-gsap-dialog={gsap_motion ? "true" : undefined}
         data-presence={presence_state}
         inert={presence_state === "exiting" ? true : undefined}
         ref={dialog_ref}

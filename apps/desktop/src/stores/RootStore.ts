@@ -110,7 +110,7 @@ export class RootStore {
       if (typeof document !== "undefined" && (document.visibilityState !== "visible" || !document.hasFocus())) {
         return false;
       }
-      if (this.settings.is_open || this.assistants.settings || this.activity_inbox.schedules_open) {
+      if (this.settings.is_open || this.assistants.settings || this.activity_inbox.schedules_open || this.activity_inbox.plugins_open) {
         return false;
       }
       if (destination.type === "collaboration_session") {
@@ -568,9 +568,10 @@ export class RootStore {
         settings_open: this.settings.is_open,
         assistant_settings: Boolean(this.assistants.settings),
         schedules_open: this.activity_inbox.schedules_open,
+        plugins_open: this.activity_inbox.plugins_open,
       }),
       (state) => {
-        if (state.settings_open || state.assistant_settings || state.schedules_open) return;
+        if (state.settings_open || state.assistant_settings || state.schedules_open || state.plugins_open) return;
         if (state.mode === "collaboration" && state.session_id) {
           const client = state.device ? this.network.contexts.get(state.device)?.runtime.client ?? null : this.#local_runtime.client;
           const scope = this.notificationScopeFor(client);

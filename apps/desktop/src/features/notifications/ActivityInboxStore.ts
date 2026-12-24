@@ -64,6 +64,7 @@ export class ActivityInboxStore {
   recalled_at_revision = 0;
   navigation_revision = 0;
   schedules_open = false;
+  plugins_open = false;
 
   #next_id = 1;
   #disposed = false;
@@ -75,6 +76,7 @@ export class ActivityInboxStore {
       recalled_at_revision: observable,
       navigation_revision: observable,
       schedules_open: observable,
+      plugins_open: observable,
       unread_count: computed,
       has_unread: computed,
       should_sprint: computed,
@@ -87,6 +89,7 @@ export class ActivityInboxStore {
       clearAll: action,
       recallSprint: action,
       setSchedulesOpen: action,
+      setPluginsOpen: action,
       markDestinationRead: action,
       bumpNavigationRevision: action,
       dispose: action,
@@ -116,6 +119,10 @@ export class ActivityInboxStore {
 
   setSchedulesOpen(open: boolean): void {
     this.schedules_open = open;
+  }
+
+  setPluginsOpen(open: boolean): void {
+    this.plugins_open = open;
   }
 
   bumpNavigationRevision(): void {

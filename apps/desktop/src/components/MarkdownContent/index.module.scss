@@ -2,6 +2,8 @@
 
 .markdown {
   @include content.content;
+  -webkit-user-select: text;
+  user-select: text;
 
   // 恢复表格滚动层的横向滚动条，覆盖应用重置对滚动条的全局隐藏。
   :global([data-streamdown="table-wrapper"]) > div:last-child {
@@ -59,6 +61,8 @@
   line-height: var(--ez-prose-line-height, 1.72);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .local_link {

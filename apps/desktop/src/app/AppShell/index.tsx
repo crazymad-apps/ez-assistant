@@ -19,6 +19,7 @@ import { DesktopLifecycleDialog } from "../../features/desktop-lifecycle/Desktop
 import { ComposerDock } from "../../features/composer/ComposerDock";
 import { ConversationView } from "../../features/conversation/ConversationView";
 import { SettingsDialog } from "../../features/settings/SettingsDialog";
+import { PluginSettingsPage } from "../../features/settings/SettingsDialog/PluginSettingsPage";
 import { SchedulesPage } from "../../features/schedules/SchedulesPage";
 import { SessionSidebar } from "../../features/sessions/SessionSidebar";
 import { SessionSearchDialog } from "../../features/sessions/SessionSearchDialog";
@@ -49,6 +50,8 @@ export const AppShell = observer(function AppShell() {
   const show_message = useAppMessage();
   const [desktop_platform, setDesktopPlatform] = useState<DesktopPlatform>("unsupported");
   const [schedules_open, setSchedulesOpen] = useState(false);
+  const [plugins_open, setPluginsOpen] = useState(false);
+  const [plugins_reset_revision, setPluginsResetRevision] = useState(0);
   const [search_dialog_open, setSearchDialogOpen] = useState(false);
   const [conversation_navigation_slot, setConversationNavigationSlot] = useState<HTMLDivElement | null>(null);
   const application = store.projection.application;
@@ -122,8 +125,8 @@ export const AppShell = observer(function AppShell() {
 
   const assistant_mode = store.assistants.mode === "assistant";
   const assistant_settings = store.assistants.settings;
-  // 定时任务页和新建助理不显示右侧栏；编辑助理时右侧栏保持原样。
-  const right_slot_hidden = schedules_open || assistant_settings?.kind === "create";
+  // 定时任务页、插件页和新建助理不显示右侧栏；编辑助理时右侧栏保持原样。
+  const right_slot_hidden = schedules_open || plugins_open || assistant_settings?.kind === "create";
   // 助理右侧栏与资源栏共用右侧栏位：宽度足够时并排，否则以覆盖层显示。
   // 选中群时中栏与右侧栏显示群，否则显示助理；两者共用同一个右侧栏展开状态。
   const active_group = store.assistants.selected_group ? store.assistants.active_group : undefined;
@@ -143,7 +146,12 @@ export const AppShell = observer(function AppShell() {
     else if (navigation.right_sidebar_overlay_open) resource_workspace_mode = "overlay";
   }
   const assistant_revision = store.assistants.navigation_revision;
-  useEffect(() => { if (assistant_revision) setSchedulesOpen(false); }, [assistant_revision]);
+  useEffect(() => {
+    if (assistant_revision) {
+      setSchedulesOpen(false);
+      setPluginsOpen(false);
+    }
+  }, [assistant_revision]);
   const assistant_client = store.local_connection.state === "connected" ? store.local_runtime_client : null;
   useEffect(() => {
     store.assistants.connect(assistant_client);
@@ -190,7 +198,7 @@ export const AppShell = observer(function AppShell() {
   const can_moki_wander = can_moki_sprint && !main_pane_hidden;
 
   useEffect(() => {
-    if (assistant_mode || assistant_settings || schedules_open) return;
+    if (assistant_mode || assistant_settings || schedules_open || plugins_open) return;
     function handleLayoutShortcut(event: KeyboardEvent) {
       if (store.settings.is_open || search_dialog_open || store.directory_picker || store.workspace_editor) return;
       if (!(event.metaKey || event.ctrlKey) || event.code !== "Backslash") return;
@@ -204,7 +212,7 @@ export const AppShell = observer(function AppShell() {
     }
     window.addEventListener("keydown", handleLayoutShortcut);
     return () => window.removeEventListener("keydown", handleLayoutShortcut);
-  }, [assistant_mode, assistant_settings, schedules_open, search_dialog_open, can_swap_panes, store]);
+  }, [assistant_mode, assistant_settings, schedules_open, plugins_open, search_dialog_open, can_swap_panes, store]);
 
   const workbench_pane_side: "left" | "right" | "full" = main_pane_hidden
     ? "full"
@@ -223,8 +231,12 @@ export const AppShell = observer(function AppShell() {
     store.activity_inbox.setSchedulesOpen(schedules_open);
   }, [store, schedules_open]);
   useEffect(() => {
+    store.activity_inbox.setPluginsOpen(plugins_open);
+  }, [store, plugins_open]);
+  useEffect(() => {
     if (activity_navigation_revision > 0) {
       setSchedulesOpen(false);
+      setPluginsOpen(false);
       setSearchDialogOpen(false);
     }
   }, [activity_navigation_revision]);
@@ -251,15 +263,29 @@ export const AppShell = observer(function AppShell() {
           resize_handle={sidebar_expanded && <SidebarResizeHandle side="left" />}
         /> : <SessionSidebar
           hidden={!sidebar_expanded}
-          on_search={() => { setSchedulesOpen(false); setSearchDialogOpen(true); }}
+          on_search={() => { setSchedulesOpen(false); setPluginsOpen(false); setSearchDialogOpen(true); }}
           on_toggle={() => store.toggleLeftSidebar()}
           schedules_open={schedules_open}
-          on_schedules={() => setSchedulesOpen(true)}
-          on_conversation={() => setSchedulesOpen(false)}
+          on_schedules={() => { setPluginsOpen(false); setSchedulesOpen(true); }}
+          plugins_open={plugins_open}
+          on_plugins={() => {
+            setSchedulesOpen(false);
+            if (plugins_open) setPluginsResetRevision((value) => value + 1);
+            else setPluginsOpen(true);
+          }}
+          on_conversation={() => { setSchedulesOpen(false); setPluginsOpen(false); }}
         />}
         {!assistant_settings && sidebar_expanded && <SidebarResizeHandle side="left" />}
         {!assistant_settings && (schedules_open ? <SchedulesPage sidebar_open={sidebar_expanded}
           on_toggle_sidebar={() => store.toggleLeftSidebar()} on_close={() => setSchedulesOpen(false)} /> :
+          plugins_open ? <PluginSettingsPage
+            mode="workspace"
+            onDirtyChange={() => undefined}
+            on_close={() => setPluginsOpen(false)}
+            on_toggle_sidebar={() => store.toggleLeftSidebar()}
+            reset_revision={plugins_reset_revision}
+            sidebar_open={sidebar_expanded}
+          /> :
           assistant_mode ? assistantMiddle() : <section
             aria-hidden={main_pane_hidden || undefined}
             className={styles.conversation_area}
@@ -329,7 +355,7 @@ export const AppShell = observer(function AppShell() {
           main_pane_hidden={main_pane_hidden}
           mode={resource_workspace_mode}
           on_close_overlay={() => store.closeRightSidebarOverlay()}
-          on_search_sessions={() => { setSchedulesOpen(false); setSearchDialogOpen(true); }}
+          on_search_sessions={() => { setSchedulesOpen(false); setPluginsOpen(false); setSearchDialogOpen(true); }}
           on_start_pane_drag={(event) => startPaneDrag("workbench", event)}
           on_swap_pane={() => store.swapPaneOrder()}
           on_toggle_left_sidebar={() => store.toggleLeftSidebar()}
