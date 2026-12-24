@@ -261,3 +261,137 @@ it("marks unsupported-platform market plugins clearly and disables installation"
   expect(screen.getByRole("button", { name: "安装插件" })).toBeDisabled();
   expect(command).not.toHaveBeenCalledWith(expect.objectContaining({ type: "resolve_plugin_package" }));
 });
+
+it("renders Antigravity-style featured hero, segmented tabs, embedded filter chips, and rich skill detail in workspace mode", async () => {
+  const workbench_plugin: InstalledPluginSnapshot = {
+    name: "hibrush-studio",
+    display_name: "Hibrush 灵感画廊",
+    description: "AI 灵感瀑布流与提示词工作台",
+    origin: { type: "upload" },
+    version: "1.2.0",
+    sha256: "d".repeat(64),
+    enabled: true,
+    package_state: "available",
+    settings_revision: "rev-hb",
+    configuration: [],
+    external_software: [],
+    skills: ["hibrush-prompt", "hibrush-gallery"],
+    mcp: ["hibrush"],
+    ui: {
+      entries: [{
+        id: "studio",
+        title: "Hibrush 工作台",
+        kind: "app",
+        resource: { type: "package", path: "ui/studio.html" },
+        input_schema: {},
+        capabilities: ["set-composer-draft"],
+        csp: { connectDomains: [], resourceDomains: [], frameDomains: [], baseUriDomains: [] },
+        readable_snapshot_schemas: [],
+      }],
+    },
+  };
+  const market_only: PluginMarketEntry = {
+    name: "weather-radar",
+    display_name: "天气查询",
+    description: "按地名查询实时天气与分时预报",
+    versions: [{
+      version: "0.4.0",
+      sha256: "e".repeat(64),
+      size_bytes: 5120,
+      archive_format: "zip",
+      skills: ["weather-lookup"],
+      mcp: [],
+    }],
+  };
+
+  const command = vi.fn(async (request: { type: string }) => {
+    if (request.type === "list_plugins") return { payload: { plugins: [workbench_plugin], operations: [], cleanup_blocked: false } };
+    if (request.type === "list_plugin_market") return { payload: { plugins: [market_only] } };
+    if (request.type === "list_skills") {
+      return {
+        payload: {
+          snapshot: {
+            available: true,
+            diagnostics: [],
+            skills: [
+              {
+                name: "hibrush-prompt",
+                plugin_name: "hibrush-studio",
+                description: "根据主题生成结构化生图提示词并预填到工作台",
+                source: "plugin",
+                model_invocable: true,
+                user_invocable: true,
+                enabled: true,
+                health: "ready",
+              },
+              {
+                name: "hibrush-gallery",
+                plugin_name: "hibrush-studio",
+                description: "按风格筛选线上灵感画廊素材",
+                source: "plugin",
+                model_invocable: true,
+                user_invocable: true,
+                enabled: true,
+                health: "ready",
+              },
+            ],
+          },
+        },
+      };
+    }
+    throw new Error(`Unexpected command: ${request.type}`);
+  });
+
+  const runtime = { command, listPluginConfigFiles: vi.fn(async () => ({ files: [] })) } as unknown as RuntimeClient;
+  const store = {
+    settings: { mcp: new McpSettingsStore(() => runtime) },
+    local_runtime_client: runtime,
+    local_connection: { capabilities: { mode: "enterprise" } },
+    local_projection: { application: null, is_stale: true },
+  } as unknown as RootStore;
+
+  render(
+    <AppMessageProvider>
+      <RootStoreProvider store={store}>
+        <PluginSettingsPage mode="workspace" onDirtyChange={vi.fn()} sidebar_open />
+      </RootStoreProvider>
+    </AppMessageProvider>,
+  );
+
+  // Featured Hero Banner 展示多个可切换图标卡片
+  expect(await screen.findByRole("region", { name: "精选推荐插件" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "预览精选插件 Hibrush 灵感画廊" }));
+  expect(screen.getByRole("heading", { level: 2, name: "Hibrush 灵感画廊" })).toBeVisible();
+
+  // 使用筛选器添加内嵌 Chip，Hero 自动收起并展示扁平结果流
+  fireEvent.click(screen.getByRole("button", { name: "筛选插件" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /含工作台/ }));
+  expect(screen.getByRole("button", { name: "移除筛选 含工作台" })).toBeVisible();
+  expect(screen.queryByRole("region", { name: "精选推荐插件" })).not.toBeInTheDocument();
+  expect(screen.getByText("共找到 1 个匹配插件")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "查看 天气查询 详情" })).not.toBeInTheDocument();
+
+  // 清空筛选并切换到「已安装」Tab
+  fireEvent.click(screen.getByRole("button", { name: "清空搜索和筛选" }));
+  fireEvent.click(screen.getByRole("tab", { name: /已安装/ }));
+  expect(screen.queryByRole("button", { name: "查看 天气查询 详情" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "查看 Hibrush 灵感画廊 详情" })).toBeVisible();
+
+  // 进入详情页，验证面包屑、实时技能描述、就绪度明细与分区切换
+  fireEvent.click(screen.getByRole("button", { name: "查看 Hibrush 灵感画廊 详情" }));
+  expect(screen.getByRole("navigation", { name: "插件导航" })).toHaveTextContent("插件/hibrush-studio");
+  expect(await screen.findByText("根据主题生成结构化生图提示词并预填到工作台")).toBeVisible();
+  expect(screen.getByText("/hibrush-prompt")).toBeVisible();
+  expect(screen.getByText("右侧工作台 · Hibrush 工作台")).toBeVisible();
+
+  fireEvent.click(screen.getByRole("button", { name: /查看 .* 项明细/ }));
+  expect(screen.getByText("MCP · hibrush")).toBeVisible();
+
+  fireEvent.click(screen.getByRole("tab", { name: "配置与文件" }));
+  expect(screen.getByText(/配置项已收敛至插件右侧工作台/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "卸载插件" })).toBeVisible();
+
+  // 点击面包屑返回插件列表
+  fireEvent.click(screen.getByRole("navigation", { name: "插件导航" }).querySelector("button")!);
+  expect(screen.getByRole("heading", { level: 1, name: "插件" })).toBeVisible();
+});

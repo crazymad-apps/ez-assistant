@@ -1,4 +1,4 @@
-.detail { display: grid; gap: 20px; overflow-wrap: anywhere; }
+.detail { display: grid; gap: 20px; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
 .detail h3, .detail h4, .detail p { margin: 0; }
 .detail h3 { font-size: var(--ez-font-large); }
 .detail h4 { margin-bottom: 8px; }

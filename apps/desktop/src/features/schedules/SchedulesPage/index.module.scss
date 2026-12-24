@@ -297,11 +297,15 @@
   display: grid;
   align-content: center;
   min-height: var(--ez-control-height);
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .read_body {
   max-height: 20rem;
   overflow: auto;
+  -webkit-user-select: text;
+  user-select: text;
 
   > pre {
     margin: 0;

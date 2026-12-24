@@ -43,6 +43,8 @@
   display: grid;
   min-width: 0;
   gap: 6px;
+  -webkit-user-select: text;
+  user-select: text;
 
   > div { display: flex; min-width: 0; align-items: baseline; gap: 8px; }
   strong, small, p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -177,6 +177,7 @@ export const PluginOperationDialog = observer(function PluginOperationDialog(pro
     backdrop_class_name={styles.backdrop}
     dialog_class_name={styles.operation_dialog}
     dismissible={!creating}
+    motion="gsap"
     on_close={close}
   >
     <h3>{action}插件</h3>
